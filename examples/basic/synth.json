@@ -7,6 +7,7 @@
   "vendorCode": "Tend",
   "patchVersion": 1,
   "categories": ["Pads", "Leads", "Bass", "Keys", "Plucks", "Sequences"],
+  "keyswitches": { "lo": 24, "hi": 25, "names": { "24": "Arp off", "25": "Arp on" } },
   "features": {
     "voices": 24,
     "voiceModes": [

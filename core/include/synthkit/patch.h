@@ -35,6 +35,7 @@ struct PatchMeta {
   std::string author;
   std::string category;   // "" = none (API.md §5)
   std::vector<std::string> tags;
+  Json zone;              // the keys this patch covers when added to a multi (API.md §5b); null: the synth's defaultZone
 };
 
 struct LoadResult {

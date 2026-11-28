@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -134,6 +135,27 @@ std::string Division::name() const {
 
 // ============================================================== SynthInfo
 
+// A zone as synth.json's "defaultZone" or a preset's "zone" gives it
+// (API.md §5b): "key" [lo, hi] required, "vel", "keyFade", "velFade" optional.
+bool validZone(const Json& z, std::string& why) {
+  auto pair = [&](const char* name, int min, int max, bool ordered) {
+    const Json& a = z[name];
+    if (!a.isArray() || a.size() != 2 || !a[0].isNumber() || !a[1].isNumber()) { why = std::string("\"") + name + "\" must be two numbers"; return false; }
+    const double x = a[0].number(), y = a[1].number();
+    if (x < min || x > max || y < min || y > max || (ordered && x > y)) {
+      why = std::string("\"") + name + "\" must be " + (ordered ? "lo ≤ hi, " : "") + std::to_string(min) + "…" + std::to_string(max);
+      return false;
+    }
+    return true;
+  };
+  if (!z.isObject()) { why = "must be an object"; return false; }
+  if (!pair("key", 0, 127, true)) return false;
+  if (z.contains("vel") && !pair("vel", 1, 127, true)) return false;
+  if (z.contains("keyFade") && !pair("keyFade", 0, 127, false)) return false;
+  if (z.contains("velFade") && !pair("velFade", 0, 127, false)) return false;
+  return true;
+}
+
 SynthInfo SynthInfo::fromJson(const Json& j) {
   SynthInfo s;
   s.id = j["id"].string();
@@ -158,6 +180,35 @@ SynthInfo SynthInfo::fromJson(const Json& j) {
     if (std::find(s.categories.begin(), s.categories.end(), v) != s.categories.end())
       fail("synth.json: category \"" + v + "\" is listed twice");
     s.categories.push_back(v);
+  }
+
+  // Keyswitches (API.md §4): {"lo", "hi", "names": {"24": "C string", …}}.
+  if (j.contains("keyswitches")) {
+    const Json& k = j["keyswitches"];
+    if (!k.isObject() || !k["lo"].isNumber() || !k["hi"].isNumber())
+      fail("synth.json: \"keyswitches\" needs \"lo\" and \"hi\" (MIDI notes)");
+    const int lo = static_cast<int>(k["lo"].number()), hi = static_cast<int>(k["hi"].number());
+    if (lo < 0 || hi > 127 || lo > hi) fail("synth.json: \"keyswitches\" must be a range of MIDI notes, lo ≤ hi, 0…127");
+    s.keyswitches.lo = lo;
+    s.keyswitches.hi = hi;
+    if (k.contains("names")) {
+      if (!k["names"].isObject()) fail("synth.json: \"keyswitches\".\"names\" must be an object of key → name");
+      for (const auto& [key, label] : k["names"].members()) {
+        char* end = nullptr;
+        const long n = std::strtol(key.c_str(), &end, 10);
+        if (key.empty() || *end || n < lo || n > hi)
+          fail("synth.json: keyswitch name for \"" + key + "\": the key must be a MIDI note in " + std::to_string(lo) + "…" + std::to_string(hi));
+        s.keyswitches.names.emplace_back(static_cast<int>(n), label.string(""));
+      }
+      std::sort(s.keyswitches.names.begin(), s.keyswitches.names.end());
+    }
+  }
+  // The zone a voice gets when it's added to a multi (API.md §5b).
+  if (j.contains("defaultZone")) {
+    const Json& z = j["defaultZone"];
+    std::string why;
+    if (!validZone(z, why)) fail("synth.json: \"defaultZone\" " + why);
+    s.defaultZone = z;
   }
 
   const Json& f = j["features"];
@@ -332,6 +383,12 @@ struct Core {
 
   dsp::Limiter limiter;
   std::atomic<bool> limiterOn{true};
+  std::atomic<bool> ksMark{true};   // mark keyswitch keys as they come in (a Multi's router does it instead)
+  std::vector<MidiEvent> ksEv;      // keyswitches set aside while the arpeggiator runs
+  bool isKeyswitch(const MidiEvent& e) const {
+    return (e.type == MidiEvent::Type::NoteOn || e.type == MidiEvent::Type::NoteOff || e.type == MidiEvent::Type::PolyPressure) &&
+           info.keyswitches.has(e.note);
+  }
   PatchMeta meta;
   Json extra = Json::object();  // patch sections we don't own yet (mod, shapes)
 
@@ -523,6 +580,7 @@ struct Core {
     arp.prepare(sr, maxBlock);
     sequencer.prepare(sr, maxBlock);
     arpEv.assign(outEv.size(), {});
+    ksEv.assign(outEv.size(), {});
     arpVals.assign(static_cast<std::size_t>(store->size()), 0.f);
     limiter.prepare(static_cast<float>(sr));
     mod.prepare(sr, n, values.data());
@@ -575,8 +633,11 @@ struct Core {
       return;
     }
     sendOut = sends != nullptr && bus.shared;
+    const bool mark = ksMark.load(std::memory_order_relaxed);
     for (int i = 0; i < nEv; ++i) {
-      log.record(ev[i], samplesDone + static_cast<uint64_t>(std::max(ev[i].sample, 0)));
+      MidiEvent le = ev[i];
+      if (mark && isKeyswitch(le)) le.keyswitch = true;
+      log.record(le, samplesDone + static_cast<uint64_t>(std::max(ev[i].sample, 0)));
       if (ev[i].isNoteOn()) nNoteOns.fetch_add(1, std::memory_order_relaxed);
       else if (ev[i].isNoteOff()) nNoteOffs.fetch_add(1, std::memory_order_relaxed);
     }
@@ -701,6 +762,7 @@ struct Core {
       e.sample = std::clamp(e.sample < 0 ? 0 : e.sample - offset, 0, n - 1);
       e.beat = blockStart + e.sample / spb;
       e.input = true;  // a key or controller from outside; the synth's own events aren't
+      if (ksMark.load(std::memory_order_relaxed) && isKeyswitch(e)) e.keyswitch = true;   // (API.md §4)
       if (!mapKey(e, n)) continue;
       inEv[static_cast<std::size_t>(inCount++)] = e;
       // Controllers mapped to parameters (ParamDef::cc) move them at the
@@ -788,12 +850,25 @@ struct Core {
     // pattern…: decided per step, so per-voice sources count as 0).
     for (int i = 0; i < store->size(); ++i) arpVals[static_cast<std::size_t>(i)] = store->get(i);
     mod.applyGlobal(arpVals.data());
+    // Keyswitches (API.md §4) aren't notes to arpeggiate or sequence: they
+    // pass by, and rejoin the events after.
+    int ksCount = 0, w = 0;
+    for (int i = 0; i < outCount; ++i) {
+      const MidiEvent& e = outEv[static_cast<std::size_t>(i)];
+      if (e.keyswitch && ksCount < static_cast<int>(ksEv.size())) ksEv[static_cast<std::size_t>(ksCount++)] = e;
+      else outEv[static_cast<std::size_t>(w++)] = e;
+    }
+    outCount = w;
     arp.process(outEv.data(), outCount, arpEv.data(), count, static_cast<int>(arpEv.size()), dropped,
                 arpVals.data(), blockStart, spb, n, transport, jumped);
     outCount = 0;
     sequencer.process(arp.params(), arpEv.data(), count, outEv.data(), outCount, static_cast<int>(outEv.size()), dropped,
                 arpVals.data(), blockStart, spb, n, transport, jumped);
     if (dropped) statDropped.fetch_add(dropped);
+    for (int i = 0; i < ksCount; ++i) {
+      if (outCount >= static_cast<int>(outEv.size())) { statDropped.fetch_add(1); break; }
+      outEv[static_cast<std::size_t>(outCount++)] = ksEv[static_cast<std::size_t>(i)];
+    }
     for (int i = 1; i < outCount; ++i) {
       MidiEvent e = outEv[static_cast<std::size_t>(i)];
       int j = i - 1;
@@ -963,6 +1038,7 @@ struct Core {
   // a retrigger (a second key reaching a sounding note) it adds that note's
   // note-off to the input, so the synth sees one note, as with any re-press.
   bool mapKey(MidiEvent& e, int n) {
+    if (e.keyswitch) return true;        // keyswitches are never transposed or snapped to the scale
     const bool on = e.isNoteOn(), off = e.isNoteOff();
     if (!on && !off && e.type != MidiEvent::Type::PolyPressure) return true;
     const int ch = e.channel & 15;
@@ -1681,6 +1757,7 @@ void Engine::process(float* const* outs, int nOut, int frames, const MidiEvent* 
 void Engine::setBus(const BusInfo& bus) { core_->bus = bus; }
 void Engine::allNotesOff() { core_->reqAllOff.store(1); }
 void Engine::setLimiterEnabled(bool on) { core_->limiterOn.store(on, std::memory_order_relaxed); }
+void Engine::setKeyswitchMarking(bool on) { core_->ksMark.store(on, std::memory_order_relaxed); }
 void Engine::advanceClock(int frames, const HostTransport& transport) { core_->advanceClock(frames, transport); }
 void Engine::panic() { core_->reqPanic.store(1); }
 PatchMeta& Engine::patchMeta() { return core_->meta; }
@@ -1766,6 +1843,7 @@ Json Engine::savePatch() const {
   p["author"] = core_->meta.author;
   p["tags"] = Json(core_->meta.tags);
   if (!core_->meta.category.empty()) p["category"] = core_->meta.category;
+  if (core_->meta.zone.isObject()) p["zone"] = core_->meta.zone;
   Json params = Json::object();
   auto& st = *core_->store;
   for (int i = 0; i < st.size(); ++i) params[st.spec(i).id] = static_cast<double>(st.get(i));
@@ -1823,6 +1901,7 @@ LoadResult Engine::loadPatch(const Json& in) {
   core_->meta.category = j["category"].string("");
   core_->meta.tags.clear();
   for (auto& t : j["tags"].items()) core_->meta.tags.push_back(t.string());
+  core_->meta.zone = j["zone"].isObject() ? j["zone"] : Json();
   core_->extra = Json::object();
   // Modulation the synth supports is loaded; otherwise it's carried through
   // unchanged so nothing is lost by saving.

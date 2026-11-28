@@ -8,6 +8,18 @@ const SK_PART_HUES = [212, 28, 150, 330, 52, 265, 185, 0];
 const skPartColor = (p, a = 1) => `hsl(${SK_PART_HUES[p % SK_PART_HUES.length]} 62% 56% / ${a})`;
 const skKeyLabel = (n) => skNoteName(n);
 
+// The synth's keyswitch range (API.md §4: {lo, hi, names}), or null. Those keys
+// skip zones: they reach every voice listening on their channel.
+function skKeyswitches(info) { const k = info.synth.keyswitches; return k && k.lo >= 0 ? k : null; }
+// The zone a voice playing `patch` gets when it's added or laid out as a layer
+// (API.md §5b): its preset's "zone", else synth.json's "defaultZone", else every key.
+function skDefaultZone(info, patch, part) {
+  const z = (patch && patch.zone) || info.synth.defaultZone || {};
+  const out = { part, key: [0, 127], vel: [1, 127] };
+  for (const k of ["key", "vel", "keyFade", "velFade"]) if (Array.isArray(z[k]) && z[k].length === 2) out[k] = [z[k][0], z[k][1]];
+  return out;
+}
+
 class LayersPanel {
   constructor(app) {
     this.app = app;
@@ -60,7 +72,11 @@ class LayersPanel {
     this.rects = h("div", { class: "zrects" });
     const ticks = h("div", { class: "zticks", "aria-hidden": "true" });
     for (let n = 0; n < 128; n += 12) ticks.append(h("span", { style: `left:${(n / 128) * 100}%`, text: skKeyLabel(n) }));
-    this.map.append(ticks, this.rects);
+    // The keyswitches' keys: no zone decides who hears them (API.md §4).
+    const ks = skKeyswitches(this.model.info);
+    const band = ks ? h("div", { class: "zks", "aria-hidden": "true", title: `Keyswitches (${skKeyLabel(ks.lo)}–${skKeyLabel(ks.hi)}): every voice hears them, whatever its zones`,
+      style: `left:${(ks.lo / 128) * 100}%;width:${((ks.hi - ks.lo + 1) / 128) * 100}%` }, h("span", { text: "keyswitches" })) : null;
+    this.map.append(ticks, ...(band ? [band] : []), this.rects);
     this.map.addEventListener("pointerdown", (e) => this.mapDown(e));
     this.map.addEventListener("pointermove", (e) => this.mapMove(e));
     this.map.addEventListener("pointerup", (e) => this.mapUp(e));
@@ -233,12 +249,17 @@ class LayersPanel {
     const n = this.parts;
     const r = this.quickBtn.getBoundingClientRect();
     const set = (build, label) => ({ label, run: () => { this.sel = -1; this.edit((l) => { l.zones = build(l); }); } });
+    const ks = skKeyswitches(this.model.info);
     const split = () => {
-      // Equal slices of the keyboard, cut at Cs.
-      const cuts = Array.from({ length: n + 1 }, (_, i) => (i === 0 ? 0 : i === n ? 128 : Math.round((i * 128) / n / 12) * 12));
+      // Equal slices of the keyboard, cut at Cs; never inside the keyswitches
+      // (they reach every voice anyway): a cut there moves just above them.
+      const cut = (c) => (ks && c > ks.lo && c <= ks.hi ? ks.hi + 1 : c);
+      const cuts = Array.from({ length: n + 1 }, (_, i) => (i === 0 ? 0 : i === n ? 128 : cut(Math.round((i * 128) / n / 12) * 12)));
       return this.l.parts.map((_, p) => this.newZone(p, { key: [cuts[p], cuts[p + 1] - 1] }));
     };
-    const layers = () => this.l.parts.map((_, p) => this.newZone(p));
+    // Layers: each voice over the keys its preset covers (its default zone).
+    const patches = this.model.multiSave().parts || [];
+    const layers = () => this.l.parts.map((_, p) => skDefaultZone(this.model.info, (patches[p] || {}).patch, p));
     const channels = () => this.l.parts.map((_, p) => this.newZone(p, { channel: p }));
     const velocity = () => {
       const w = Math.floor(127 / n), fade = Math.min(12, Math.floor(w / 2));
@@ -248,7 +269,7 @@ class LayersPanel {
       }));
     };
     this.app.menu(r.left, r.bottom + 4, [
-      set(layers, "Layer: every voice on every key"),
+      set(layers, "Layer: every voice over its keys"),
       set(split, "Split: a slice of the keyboard each"),
       set(velocity, "Velocity layers: soft to hard, crossfaded"),
       set(channels, "One MIDI channel per voice"),

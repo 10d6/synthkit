@@ -269,8 +269,9 @@ class Rack {
 
   // ---- adding and removing voices ----------------------------------------------------------
 
-  // Adds a voice playing `patch` (from preset entry `entry`), layered over the
-  // whole keyboard, as voice 1: the newest voice is at the top, and the others
+  // Adds a voice playing `patch` (from preset entry `entry`), layered over its
+  // keys (its default zone: the preset's "zone", the synth's "defaultZone", or
+  // the whole keyboard), as voice 1: the newest voice is at the top, and the others
   // move down a place (in a plugin, host automation stays with the place, as
   // when a voice is removed). It starts closed. From one voice, that voice
   // closes too (a multi's voices start closed); in a multi, the open voice
@@ -284,7 +285,7 @@ class Rack {
     const was = m.part, edited = m.lastEdited, open = this.openPart;
     const ms = m.multiSave();
     ms.parts.unshift({ patch });
-    ms.zones = [{ part: 0, key: [0, 127], vel: [1, 127] }, ...(ms.zones || []).map((z) => ({ ...z, part: z.part + 1 }))];
+    ms.zones = [skDefaultZone(m.info, patch, 0), ...(ms.zones || []).map((z) => ({ ...z, part: z.part + 1 }))];
     this.openPart = this.isMulti() && open >= 0 ? open + 1 : -1;
     this.busy = true;
     const res = m.loadMulti(ms, { label: `adding “${patch.name || "a voice"}”` });

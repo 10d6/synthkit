@@ -76,10 +76,19 @@ struct Basic : Synth {
     delayCleared = b.add("delay.cleared");
   }
 
+  // Keyswitches (synth.json "keyswitches", API.md §4): C1 turns the
+  // arpeggiator off, C#1 on. They're swallowed here, so they make no sound.
+  Param arpOn;
   void processEvents(EventContext& ctx) override {
     for (auto& m : ctx.messages())
       if (m.is(clearDelay)) clearPending = true;
-    for (auto& e : ctx.in()) ctx.out(e);
+    for (auto& e : ctx.in()) {
+      if (e.keyswitch) {
+        if (e.isNoteOn()) ctx.setParam(arpOn, e.note == 25 ? 1 : 0);
+        continue;
+      }
+      ctx.out(e);
+    }
   }
 
   // ---- global: tempo-synced stereo delay
@@ -89,6 +98,7 @@ struct Basic : Synth {
   float sr = 48000;
 
   void prepare(const PrepareInfo& info) override {
+    arpOn = info.param("arp.on");
     sr = static_cast<float>(info.sampleRate);
     dl.prepare(sr, 2.5f);
     dr.prepare(sr, 2.5f);

@@ -615,6 +615,12 @@ button, input, select { font: inherit; color: inherit; }
 .add-voice-select { min-width: 16em; }
 .add-voice-note { font-size: 12px; color: var(--ink-soft); }
 .layers[hidden] { display: none; }
+/* Keyswitches (API.md §4): tinted on the keyboard, a band on the zone map */
+.key.is-keyswitch.key-white:not(.is-down) { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, var(--key)) 0 5px, var(--key) 5px 10px); }
+.key.is-keyswitch.key-black:not(.is-down) { background: color-mix(in srgb, var(--accent) 40%, var(--key-black)); }
+.zks { position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: 0;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink-soft) 16%, transparent) 0 4px, transparent 4px 9px); }
+.zks span { position: absolute; bottom: 2px; left: 3px; font-size: 10px; color: var(--ink-soft); white-space: nowrap; }
 /* The Room: the shared bus (bus.js) */
 .room[hidden] { display: none; }
 .room-state { color: var(--ink-soft); font-weight: 400; }

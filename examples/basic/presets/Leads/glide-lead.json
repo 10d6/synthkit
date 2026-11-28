@@ -4,6 +4,7 @@
   "patchVersion": 1,
   "name": "Glide Lead",
   "author": "synthkit",
+  "zone": { "key": [55, 96] },
   "tags": [
     "lead",
     "mono"

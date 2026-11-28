@@ -119,6 +119,13 @@ check the synth against it.
   check fails on a factory preset whose category isn't one of them (catching
   typos). Categories are display names, not identifiers: renaming one only
   means moving or editing its presets. See *Categories* in §5.
+- `keyswitches` (optional): keys that switch something (an articulation, a
+  string) instead of playing, `{ "lo": 24, "hi": 35, "names": { "25": "G
+  string", … } }` (MIDI notes, inclusive; `names` are optional labels for the
+  page's keyboard). See *Keyswitches* in §4.
+- `defaultZone` (optional): the keys a voice covers when it's added to a
+  multi, `{ "key": [55, 103] }` (with `vel`, `keyFade`, `velFade` too, as a
+  multi's zone). A preset's own `"zone"` comes first (§5, §5b).
 
 | Feature | Default | Meaning |
 |---|---|---|
@@ -427,6 +434,21 @@ size (the kit checks this, §10).
   nothing changes. The notes the sequencer adds follow its own scale, not this
   one. A synth that wants the keys as played can read `sk.transpose` and undo
   it, or leave these off its page.
+- **Keyswitches.** Keys in `synth.json`'s `keyswitches` range (§2) arrive
+  marked `MidiEvent::keyswitch`, with their note-offs and poly pressure. They
+  skip `sk.transpose` and `sk.scale` (they're the keys as played), the
+  arpeggiator and the sequencer never take them as notes, and in a multi they
+  skip the zones (§5b). The mark is set once, where the key comes in, so a
+  key that a transpose or a zone moves *into* the range is an ordinary note:
+  check `e.keyswitch`, not the note number. What a switch does is the synth's:
+  `processEvents` usually acts on it (`ctx.setParam`, §4a) and drops it; one
+  passed on with `ctx.out(e)` reaches the voices as a note, as any key does.
+  ```cpp
+  for (auto& e : ctx.in()) {
+    if (e.keyswitch) { if (e.isNoteOn()) ctx.setParam(articulation, e.note - 29); continue; }
+    ctx.out(e);
+  }
+  ```
 - **Output.** `master` gain, then `sk.pan` (a balance: −1 is the left side
   only, centre leaves both sides as they are, and a side turns down by
   cos(|pan|·90°)), then a safety limiter (−0.3 dBFS ceiling). NaN or
@@ -525,7 +547,7 @@ void processEvents(EventContext& ctx) override {
 | `ctx.bus()` | a multi's shared effects bus, as this part sees it (§5b) |
 
 Events are `MidiEvent`s (`type`, `note`, `vel`, `gain` (§5b), `cc`, `value`, `channel`,
-`sample`, `beat`, `tag`, `arp` and `arpLane` (§4b), `input`, plus `isNoteOn()`, `isNoteOff()`, `isCC(n)`). Build
+`sample`, `beat`, `tag`, `arp` and `arpLane` (§4b), `input`, `keyswitch` (§4), plus `isNoteOn()`, `isNoteOff()`, `isCC(n)`). Build
 them with `NoteOn{note, vel, ch}`, `NoteOff{note, ch}`, `CC{number, value, ch}`.
 `input` is true for an event that came in from outside (the host, the page, a
 MIDI keyboard): `ctx.in()`'s events have it, and `ctx.out(e)` keeps it; events
@@ -888,6 +910,11 @@ old patches.
   leaves the tempo as it was.
 - `"mod"` holds the matrix routes (§6) and `"shapes"` the shape curves (§6a).
   A synth without those features keeps them unchanged through load and save.
+- `"zone"`, optional: the keys this sound covers when it's added to a multi
+  (§5b), as `synth.json`'s `defaultZone` (§2), which it overrides: a cello
+  preset `{ "key": [36, 88] }`, a violin one `{ "key": [55, 103] }`. It's kept
+  through load and save, so a voice saved as a preset keeps it. `--check`
+  fails on a zone that isn't one, or a preset that's silent in its middle.
 
 ### Categories
 
@@ -1045,7 +1072,12 @@ Taking a part out of use (`layout().parts` goes down) stops its notes at
 once. Poly pressure follows the key; CCs, pitch bend and channel pressure go
 to every part with a zone that listens to the event's channel (all, for a
 zone with `channel` −1), so a controller reaches each part like a keyboard
-connected to it directly.
+connected to it directly. **Keyswitches** (§4) do the same: a keyswitch key
+skips the zones (their ranges, velocities, fades and `transpose`) and reaches
+every part listening on its channel, at full level, and its note-off follows
+it there like any note's, whatever the layout is by then. So a switch below a
+split changes both sides. (A part added while a switch is held doesn't get it:
+switches that set a parameter, as usual, are in its patch already.)
 
 **`MidiEvent::gain`.** A note-on level from 0 to 1 on top of velocity (default
 1). Velocity keeps shaping the sound through the synth's own velocity paths;
@@ -1120,7 +1152,9 @@ is open at a time, and opening it selects its part: everything else on the
 page (panels, modulation, the arp, undo) edits **the selected part**, so a
 synth's panels need no change for multis. A strip edits its own part whether
 or not it's open. *Add voice*, a one-row panel above the voices, adds a
-preset as another voice layered over the keyboard, as **voice 1**: the newest
+preset as another voice layered over its keys (its **default zone**: the
+preset's `"zone"`, else `synth.json`'s `defaultZone`, else the whole
+keyboard), as **voice 1**: the newest
 voice is at the top and the others move down a place. It starts closed; from
 one voice (which becomes a multi), that voice closes too, while in a multi the
 open voice stays open. × removes a voice, and the ones after it move up a
@@ -1147,8 +1181,11 @@ velocity (up), coloured by voice, with their fades shaded; drag one to move
 it, drag an edge to resize, or use the numbers below (key and velocity
 ranges, fades, curve, MIDI channel, transpose, gain). Arrow keys nudge the
 focused zone (Shift resizes, Alt steps by an octave). *Set up…* arranges the
-voices as layers, a split, velocity layers or one MIDI channel each, in one
-undoable step. A zone is always selected: at first the zone of the voice last
+voices as layers (each over its default zone), a split, velocity layers or
+one MIDI channel each, in one undoable step; a split never cuts inside the
+keyswitches. The keyswitch range shows on the map as a hatched band, and on
+the keyboard as tinted keys named by `keyswitches.names`; the page's info has
+`synth.keyswitches` and `synth.defaultZone`. A zone is always selected: at first the zone of the voice last
 edited (its panels, its strip, its name), else of the voice last added, else
 of the last voice. A voice's own *Transpose* (its strip) is the one to use;
 the editor shows a zone's `transpose` only when it has one (from an older or
@@ -1241,7 +1278,7 @@ plays the Hall. `--check` (§10) checks that a factory multi with the bus on
 is heard: its render minus the same render with the bus off, against the dry
 sound.
 
-**Not here yet.** Program change, round-robin, keyswitches and per-part outputs.
+**Not here yet.** Program change, round-robin and per-part outputs.
 
 ## 6. Modulation
 
@@ -2119,7 +2156,7 @@ browser. It's JSON, one event per line:
 | `midiInputs`, `midiInputChosen` | the page's MIDI inputs and the one chosen ("all" or an id): one keyboard listed twice means every key arrives twice |
 | `voicesShown`, `keysLit` | the voice count and the lit keys at the time |
 | `pageMidi` | the last 1000 messages the page got: `[seconds before, from, "status data1 data2" (hex), 1 if passed on]`. `from` is the input's name, `screen keys` (on-screen and computer keyboard) or `page controls` (wheels, pedals, knobs). Clock and active sensing are left out. In the plugin the DAW's MIDI doesn't pass the page: see `engine` |
-| `engine.parts[]` | per part in use: `counts` (`noteOns`, `noteOffs`, `represses`, `doubled`, `unmatchedOffs`, `eventsLogged`), `voices`, `seconds` since start, and `events`, the last 512 the part was given: `[seconds before, kind, channel 1–16, note or cc, value]`, with kinds `on`, `off`, `cc`, `bend`, `pressure`, `polyPressure`, and the engine's own findings `repress` (a key pressed again while held, §4), `doubled`, `unmatchedOff` (a note-off for no held voice: stolen, or never on), `allNotesOff`, `panic` |
+| `engine.parts[]` | per part in use: `counts` (`noteOns`, `noteOffs`, `represses`, `doubled`, `unmatchedOffs`, `eventsLogged`), `voices`, `seconds` since start, and `events`, the last 512 the part was given: `[seconds before, kind, channel 1–16, note or cc, value]`, with kinds `on`, `off`, `cc`, `bend`, `pressure`, `polyPressure`, and the engine's own findings `repress` (a key pressed again while held, §4), `doubled`, `unmatchedOff` (a note-off for no held voice: stolen, or never on), `allNotesOff`, `panic`, and `keyswitch` / `keyswitchOff` for keys in the synth's keyswitch range (§4) |
 | `engine.router` | a Multi's (§5b): `represses`, `doubled` and their `events` (it deals with a re-press before the parts see it) |
 | `engine.plugin` | in the plugin: `format` (VST3, AU…), `host`, `sampleRate`, `blockSize` |
 

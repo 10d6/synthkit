@@ -18,6 +18,7 @@ class Keyboard {
   constructor(app) {
     this.app = app;
     this.base = skStore.get("synthkit:keyboard:base", 36);  // lowest C on screen
+    this.ks = skKeyswitches(app.model.info);                // keys that switch rather than play (API.md §4): tinted, named
     this.typingOctave = skStore.get("synthkit:keyboard:typing", 60);
     this.velocity = skStore.get("synthkit:keyboard:velocity", 100);
     this.pointers = new Map();     // pointerId -> note
@@ -162,7 +163,10 @@ class Keyboard {
     let wi = 0;
     for (let n = low; n <= high; n++) {
       const black = SK_BLACK.has(n % 12);
-      const k = h("div", { class: "key " + (black ? "key-black" : "key-white"), "data-note": n, "aria-label": skNoteName(n) });
+      const ksName = this.ks && n >= this.ks.lo && n <= this.ks.hi ? (this.ks.names || {})[n] || "keyswitch" : null;
+      const k = h("div", { class: "key " + (black ? "key-black" : "key-white") + (ksName ? " is-keyswitch" : ""), "data-note": n,
+        "aria-label": skNoteName(n) + (ksName ? ` (${ksName})` : "") });
+      if (ksName) k.title = `${skNoteName(n)}: ${ksName}`;
       if (black) k.style.left = `calc(${(wi / wcount) * 100}% - var(--black-w) / 2)`;
       else {
         k.style.left = `${(wi / wcount) * 100}%`;
