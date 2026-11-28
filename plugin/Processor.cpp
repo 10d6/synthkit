@@ -76,29 +76,134 @@ juce::StringArray Parameter::getAllValueStrings() const {
 
 // ---- MixParameter -----------------------------------------------------------------
 
-static const char* const kMixIds[] = {"mute", "solo"};
-static const char* const kMixNames[] = {"Mute", "Solo"};
+namespace {
+const char* const kMixIds[] = {"mute", "solo", "send", "on", "space", "level", "decay", "size", "damping"};
+const char* const kMixNames[] = {"Mute", "Solo", "Send", "On", "Space", "Level", "Decay", "Size", "Damping"};
+constexpr double kSendOff = -40;   // a send or bus level at the bottom is off (-120 in the layout)
+
+juce::String mixId(int part, MixParameter::Kind k) {
+  return part < 0 ? juce::String("mix.bus.") + kMixIds[k] : "mix.p" + juce::String(part + 1) + "." + kMixIds[k];
+}
+juce::String mixName(int part, MixParameter::Kind k) {
+  return part < 0 ? juce::String("Room ") + kMixNames[k] : "P" + juce::String(part + 1) + " " + kMixNames[k];
+}
+}  // namespace
 
 MixParameter::MixParameter(int part, Kind kind)
-    : juce::AudioProcessorParameterWithID(juce::ParameterID{"mix.p" + juce::String(part + 1) + "." + kMixIds[kind], 1},
-                                          "P" + juce::String(part + 1) + " " + kMixNames[kind]),
+    : juce::AudioProcessorParameterWithID(juce::ParameterID{mixId(part, kind), 1}, mixName(part, kind)),
       part_(part),
       kind_(kind) {
   norm_.store(getDefaultValue());
 }
 
-juce::String MixParameter::getText(float norm, int) const { return norm >= 0.5f ? "On" : "Off"; }
+// Real values to and from the host's 0…1.
+float MixParameter::toNorm(double v) const {
+  switch (kind_) {
+    case Send: case BusLevel: return static_cast<float>(juce::jlimit(0.0, 1.0, (std::max(v, kSendOff) - kSendOff) / (6 - kSendOff)));
+    case BusSpace: return static_cast<float>(juce::jlimit(0.0, 1.0, v / (sk::dsp::kReverbSpaceCount - 1)));
+    case BusDecay: return static_cast<float>(juce::jlimit(0.0, 1.0, std::log(v / 0.25) / std::log(16.0)));
+    case BusSize: return static_cast<float>(juce::jlimit(0.0, 1.0, std::log(v / 0.5) / std::log(4.0)));
+    case BusDamping: return static_cast<float>(juce::jlimit(0.0, 1.0, v / 100));
+    default: return v >= 0.5 ? 1.f : 0.f;
+  }
+}
+double MixParameter::fromNorm(float n) const {
+  n = juce::jlimit(0.f, 1.f, n);
+  switch (kind_) {
+    case Send: case BusLevel: { const double db = kSendOff + n * (6 - kSendOff); return db <= kSendOff + 1e-6 ? -120.0 : db; }
+    case BusSpace: return std::round(n * (sk::dsp::kReverbSpaceCount - 1));
+    case BusDecay: return 0.25 * std::pow(16.0, n);
+    case BusSize: return 0.5 * std::pow(4.0, n);
+    case BusDamping: return n * 100.0;
+    default: return n >= 0.5f ? 1 : 0;
+  }
+}
+
+float MixParameter::getDefaultValue() const {
+  const sk::BusSettings b;
+  switch (kind_) {
+    case Send: return toNorm(sk::PartSettings{}.sendDb);
+    case BusSpace: return toNorm(b.space);
+    case BusLevel: return toNorm(b.levelDb);
+    case BusDecay: return toNorm(b.decay);
+    case BusSize: return toNorm(b.size);
+    case BusDamping: return toNorm(b.damping);
+    default: return 0;
+  }
+}
+
+int MixParameter::getNumSteps() const {
+  if (isBoolean()) return 2;
+  if (kind_ == BusSpace) return sk::dsp::kReverbSpaceCount;
+  return AudioProcessorParameter::getNumSteps();
+}
+bool MixParameter::isDiscrete() const { return isBoolean() || kind_ == BusSpace; }
+
+juce::StringArray MixParameter::getAllValueStrings() const {
+  juce::StringArray out;
+  if (kind_ == BusSpace)
+    for (int i = 0; i < sk::dsp::kReverbSpaceCount; ++i) out.add(sk::dsp::kReverbSpaces[i].name);
+  return out;
+}
+
+juce::String MixParameter::getText(float norm, int) const {
+  const double v = fromNorm(norm);
+  switch (kind_) {
+    case Send: case BusLevel: return v <= -120 ? juce::String("Off") : juce::String(v, 1) + " dB";
+    case BusSpace: return sk::dsp::kReverbSpaces[juce::jlimit(0, sk::dsp::kReverbSpaceCount - 1, static_cast<int>(v))].name;
+    case BusDecay: case BusSize: return juce::String(juce::roundToInt(v * 100)) + " %";
+    case BusDamping: return juce::String(juce::roundToInt(v)) + " %";
+    default: return norm >= 0.5f ? "On" : "Off";
+  }
+}
 
 float MixParameter::getValueForText(const juce::String& text) const {
-  return text.trim().toLowerCase().startsWith("on") || text.getIntValue() > 0 ? 1.f : 0.f;
+  const juce::String t = text.trim().toLowerCase();
+  switch (kind_) {
+    case Send: case BusLevel: return t.startsWith("off") ? 0.f : toNorm(t.getDoubleValue());
+    case BusSpace:
+      for (int i = 0; i < sk::dsp::kReverbSpaceCount; ++i)
+        if (t == juce::String(sk::dsp::kReverbSpaces[i].name).toLowerCase()) return toNorm(i);
+      return toNorm(t.getIntValue());
+    case BusDecay: case BusSize: return toNorm(t.getDoubleValue() / 100);
+    case BusDamping: return toNorm(t.getDoubleValue());
+    default: return t.startsWith("on") || t.getIntValue() > 0 ? 1.f : 0.f;
+  }
 }
 
-float MixParameter::fromLayout(const sk::PartSettings& s) const {
-  return (kind_ == Mute ? s.mute : s.solo) ? 1.f : 0.f;
+float MixParameter::fromLayout(const sk::MultiLayout& l) const {
+  const sk::PartSettings& s = l.part[static_cast<std::size_t>(juce::jlimit(0, sk::kMaxParts - 1, part_))];
+  const sk::BusSettings& b = l.bus;
+  switch (kind_) {
+    case Mute: return s.mute ? 1.f : 0.f;
+    case Solo: return s.solo ? 1.f : 0.f;
+    case Send: return toNorm(s.sendDb);
+    case BusOn: return b.on ? 1.f : 0.f;
+    case BusSpace: return toNorm(b.space);
+    case BusLevel: return toNorm(b.levelDb);
+    case BusDecay: return toNorm(b.decay);
+    case BusSize: return toNorm(b.size);
+    case BusDamping: return toNorm(b.damping);
+    default: return 0;
+  }
 }
 
-void MixParameter::toLayout(float norm, sk::PartSettings& s) const {
-  (kind_ == Mute ? s.mute : s.solo) = norm >= 0.5f;
+void MixParameter::toLayout(float norm, sk::MultiLayout& l) const {
+  sk::PartSettings& s = l.part[static_cast<std::size_t>(juce::jlimit(0, sk::kMaxParts - 1, part_))];
+  sk::BusSettings& b = l.bus;
+  const double v = fromNorm(norm);
+  switch (kind_) {
+    case Mute: s.mute = norm >= 0.5f; break;
+    case Solo: s.solo = norm >= 0.5f; break;
+    case Send: s.sendDb = static_cast<float>(v); break;
+    case BusOn: b.on = norm >= 0.5f; break;
+    case BusSpace: b.space = static_cast<int>(v); break;
+    case BusLevel: b.levelDb = static_cast<float>(v); break;
+    case BusDecay: b.decay = static_cast<float>(v); break;
+    case BusSize: b.size = static_cast<float>(v); break;
+    case BusDamping: b.damping = static_cast<float>(v); break;
+    default: break;
+  }
 }
 
 // ---- Processor ------------------------------------------------------------------
@@ -123,12 +228,18 @@ Processor::Processor()
     }
   }
   if (multi_) {
+    // Mute and solo per part first (as before the bus, so their places don't
+    // move), then each part's send, then the shared bus (API.md §5b).
+    auto add = [&](int part, MixParameter::Kind k) {
+      auto* m = new MixParameter(part, k);
+      mix_.push_back(m);
+      addParameter(m);
+    };
     for (int part = 0; part < parts; ++part)
-      for (int k = 0; k < MixParameter::kinds; ++k) {
-        auto* m = new MixParameter(part, static_cast<MixParameter::Kind>(k));
-        mix_.push_back(m);
-        addParameter(m);
-      }
+      for (auto k : {MixParameter::Mute, MixParameter::Solo}) add(part, k);
+    for (int part = 0; part < parts; ++part) add(part, MixParameter::Send);
+    for (auto k : {MixParameter::BusOn, MixParameter::BusSpace, MixParameter::BusLevel, MixParameter::BusDecay, MixParameter::BusSize, MixParameter::BusDamping})
+      add(-1, k);
     mixAgreed_.assign(mix_.size(), 0.f);
   }
   events_.reserve(4096);
@@ -173,7 +284,7 @@ void Processor::timerCallback() {
   syncMix();
 }
 
-// The host's mute/solo and the layout are two copies of one thing;
+// The host's mix parameters (mute, solo, send, the bus) and the layout are two copies of one thing;
 // whichever moved since they last agreed wins.
 void Processor::syncMix() {
   if (!multi_) return;
@@ -182,14 +293,13 @@ void Processor::syncMix() {
   bool fromHost = false;
   for (std::size_t k = 0; k < mix_.size(); ++k) {
     auto* m = mix_[k];
-    auto& s = lay.part[static_cast<std::size_t>(m->part())];
     const float host = m->getValue();
     if (std::fabs(host - mixAgreed_[k]) > 1e-6f) {
-      m->toLayout(host, s);
+      m->toLayout(host, lay);
       mixAgreed_[k] = host;
       fromHost = true;
     } else {
-      const float now = m->fromLayout(s);
+      const float now = m->fromLayout(lay);
       if (std::fabs(now - mixAgreed_[k]) > 1e-4f) {
         m->beginChangeGesture();
         m->setValue(now);
@@ -210,7 +320,7 @@ void Processor::seedMix() {
   std::lock_guard<std::mutex> g(engineMutex_);
   const auto& lay = multi_->layout();
   for (std::size_t k = 0; k < mix_.size(); ++k) {
-    mix_[k]->setValue(mix_[k]->fromLayout(lay.part[static_cast<std::size_t>(mix_[k]->part())]));
+    mix_[k]->setValue(mix_[k]->fromLayout(lay));
     mixAgreed_[k] = mix_[k]->getValue();
   }
 }

@@ -659,6 +659,26 @@ int runCheck(const fs::path& synthDir, const fs::path& outDir) {
             fail(t.name + ": silent for note " + std::to_string(note) + ", velocity " + std::to_string(vel) + " (peak " + db(peakBetween(zr, 0, 0.7)) + ")");
         }
 
+        // The shared bus (API.md §5b), when it's on, is heard: the render
+        // minus the same render with the bus off is the room alone.
+        if (saved["bus"]["on"].boolean(false)) {
+          Json off = saved;
+          off["bus"]["on"] = false;
+          auto bm = multiFor(off, nullptr, name);
+          Render br = render(*bm, s, o);
+          audioSeconds += static_cast<double>(br.l.size()) / 48000.0; cpuSeconds += br.cpu;
+          double room = 0, dry = 0;
+          const std::size_t n = std::min(r.l.size(), br.l.size()), dryEnd = std::min<std::size_t>(n, 48000);
+          for (std::size_t i = 0; i < n; ++i) {
+            const double d = static_cast<double>(r.l[i]) - br.l[i];
+            room += d * d;
+            if (i < dryEnd) dry += static_cast<double>(br.l[i]) * br.l[i];
+          }
+          const double rel = 10 * std::log10((room / std::max<std::size_t>(n, 1) + 1e-20) / (dry / std::max<std::size_t>(dryEnd, 1) + 1e-20));
+          if (rel < -30) fail(name + ": its shared bus is on but barely heard (the room is " + db(static_cast<float>(rel)) + " against the dry sound)");
+          else info(name + ": the shared bus's room is " + db(static_cast<float>(rel)) + " against the dry sound");
+        }
+
         // Block size makes no difference.
         float worst = 0;
         auto m512 = multiFor(mj, nullptr, name);

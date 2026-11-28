@@ -69,6 +69,14 @@ class Engine {
   // (audio thread, in place of process).
   void setLimiterEnabled(bool on);
   void advanceClock(int frames, const HostTransport& transport);
+  // The shared effects bus (API.md §5b), audio thread, before process: what
+  // the synth's contexts report, and process with `sends` (two channels of
+  // `frames`) also writes the part's send there: the synth's ctx.send(), or
+  // its output, through the same master and pan. Zeros when !bus.shared.
+  void setBus(const BusInfo& bus);
+  void process(float* const* outs, int numOutputs, int frames,
+               const MidiEvent* events, int numEvents, const HostTransport& transport,
+               float* const* sends);
 
   Json savePatch() const;
   LoadResult loadPatch(const Json& patch);

@@ -44,30 +44,35 @@ class Parameter : public juce::AudioProcessorParameterWithID {
   int part_;
 };
 
-// A part's mute or solo (part of the multi's layout, not of any engine; a
-// part's level and pan are its patch's master and sk.pan, host parameters
-// like the rest of its patch). The host sets the value here; the message thread applies it to
-// the layout, and a change made in the window shows up here (Processor::syncMix).
+// A part's mute, solo or send, or a setting of the shared bus (part of the
+// multi's layout, not of any engine; a part's level and pan are its patch's
+// master and sk.pan, host parameters like the rest of its patch). The host
+// sets the value here; the message thread applies it to the layout, and a
+// change made in the window shows up here (Processor::syncMix).
 class MixParameter : public juce::AudioProcessorParameterWithID {
  public:
-  enum Kind { Mute, Solo, kinds };
+  // Per part: Mute, Solo, Send. The bus (part -1): the rest.
+  enum Kind { Mute, Solo, Send, BusOn, BusSpace, BusLevel, BusDecay, BusSize, BusDamping, kinds };
   MixParameter(int part, Kind kind);
 
   float getValue() const override { return norm_.load(std::memory_order_relaxed); }
   void setValue(float norm) override { norm_.store(juce::jlimit(0.f, 1.f, norm), std::memory_order_relaxed); }
-  float getDefaultValue() const override { return 0; }
+  float getDefaultValue() const override;
   juce::String getText(float norm, int maxLen) const override;
   float getValueForText(const juce::String& text) const override;
-  int getNumSteps() const override { return 2; }
-  bool isDiscrete() const override { return true; }
-  bool isBoolean() const override { return true; }
+  int getNumSteps() const override;
+  bool isDiscrete() const override;
+  bool isBoolean() const override { return kind_ == Mute || kind_ == Solo || kind_ == BusOn; }
+  juce::StringArray getAllValueStrings() const override;
 
   int part() const { return part_; }
   Kind kind() const { return kind_; }
-  float fromLayout(const sk::PartSettings& s) const;                  // normalised
-  void toLayout(float norm, sk::PartSettings& s) const;
+  float fromLayout(const sk::MultiLayout& l) const;                   // normalised
+  void toLayout(float norm, sk::MultiLayout& l) const;
 
  private:
+  float toNorm(double v) const;
+  double fromNorm(float n) const;
   std::atomic<float> norm_{0};
   int part_;
   Kind kind_;

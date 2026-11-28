@@ -41,7 +41,14 @@ struct Rt {
   std::array<Z, kMaxZones> zones{};
   std::array<float, kMaxParts> gainL{}, gainR{};
   std::array<uint32_t, kMaxParts> listens{};   // input channels (bit n) whose CCs, bend and pressure reach the part
+  // The shared bus (API.md §5b): what each part is told, its send gain, and the bus itself.
+  std::array<BusInfo, kMaxParts> bus{};
+  std::array<float, kMaxParts> send{};
+  BusSettings busSet;
+  float busGain = 0;
 };
+
+float sendGain(float db) { return db <= -120.f ? 0.f : dsp::dbToGain(db); }
 
 Rt makeRt(const MultiLayout& l) {
   Rt rt;
@@ -63,11 +70,27 @@ Rt makeRt(const MultiLayout& l) {
     for (const Zone& z : l.zones)
       if (z.part == p) mask |= z.channel < 0 ? 0xFFFFu : 1u << z.channel;
     rt.listens[static_cast<std::size_t>(p)] = mask;
+    const BusInfo bi = busInfo(l.bus, s);
+    rt.bus[static_cast<std::size_t>(p)] = bi;
+    rt.send[static_cast<std::size_t>(p)] = bi.shared && p < l.parts ? sendGain(s.sendDb) : 0.f;
   }
+  rt.busSet = l.bus;
+  rt.busGain = busInfo(l.bus, PartSettings{}).wetGain;
   return rt;
 }
 
 }  // namespace
+
+BusInfo busInfo(const BusSettings& bus, const PartSettings& part) {
+  BusInfo b;
+  b.shared = bus.on && !part.ownFx;
+  b.space = bus.space;
+  b.levelDb = bus.levelDb;
+  b.wetGain = bus.levelDb <= -120.f ? 0.f : kBusWet * dsp::dbToGain(bus.levelDb);
+  b.decay = bus.decay;
+  b.size = bus.size;
+  return b;
+}
 
 int multiScaleCount() { return arpScaleCount(); }
 const char* multiScaleName(int index) { return arpScale(index).name; }
@@ -133,6 +156,12 @@ struct Multi::Impl {
   std::array<int, kMaxParts> drain{};
   std::array<float, kMaxParts> prevL{}, prevR{};
   std::vector<float> partL, partR, mixL, mixR;
+  // The shared bus: each part's send, their sum, and the reverb.
+  std::vector<float> sendL, sendR, busL, busR;
+  std::array<float, kMaxParts> prevSend{};
+  float prevBusGain = 0;
+  dsp::Reverb reverb;
+  bool busRinging = false;    // the reverb is still sounding (it returned true last time)
   dsp::Limiter limiter;
   std::atomic<int> reqAllOff{0}, reqPanic{0};
   std::atomic<float> statPeak{0}, statLimDb{0};
@@ -278,6 +307,35 @@ struct Multi::Impl {
     k.count = static_cast<uint8_t>(w);
   }
 
+  // The shared bus for one chunk: the parts' sends (busL/R) through the
+  // reverb, added to the mix at the bus level. The reverb is fed while there's
+  // something to feed it, so after the last note it rings out, stops and
+  // costs nothing; with the bus off, nothing reaches it.
+  void runBus(int n, bool fed) {
+    if (!fed && !busRinging) { prevBusGain = rt->busGain; return; }
+    const BusSettings& b = rt->busSet;
+    float wetL[kControlBlock], wetR[kControlBlock];
+    const float g0 = prevBusGain, g1 = rt->busGain, inv = 1.f / static_cast<float>(n);
+    bool ringing = false;
+    for (int at = 0; at < n; at += kControlBlock) {
+      const int len = std::min(kControlBlock, n - at);
+      bool signal = false;
+      if (fed)
+        for (int i = 0; i < len && !signal; ++i)
+          signal = std::fabs(busL[static_cast<std::size_t>(at + i)]) > 1e-7f || std::fabs(busR[static_cast<std::size_t>(at + i)]) > 1e-7f;
+      dsp::Reverb::Settings st{b.space, b.decay, b.size, b.damping, b.predelayMs, 0.f, b.lowCutHz, b.highCutHz, signal};
+      if (!reverb.process(st, busL.data() + at, busR.data() + at, wetL, wetR, len)) continue;
+      ringing = true;
+      for (int i = 0; i < len; ++i) {
+        const float g = g0 + (g1 - g0) * static_cast<float>(at + i + 1) * inv;
+        mixL[static_cast<std::size_t>(at + i)] += wetL[i] * g;
+        mixR[static_cast<std::size_t>(at + i)] += wetR[i] * g;
+      }
+    }
+    busRinging = ringing;
+    prevBusGain = g1;
+  }
+
   void clearRoutes() {
     for (Key& k : keys) k.count = 0;
     std::fill(held.begin(), held.end(), uint8_t{0});
@@ -321,6 +379,12 @@ void Multi::prepare(double sampleRate, int maxBlock) {
   m.partR.assign(n, 0.f);
   m.mixL.assign(n, 0.f);
   m.mixR.assign(n, 0.f);
+  m.sendL.assign(n, 0.f);
+  m.sendR.assign(n, 0.f);
+  m.busL.assign(n, 0.f);
+  m.busR.assign(n, 0.f);
+  m.reverb.prepare(static_cast<float>(sampleRate));   // allocates: here only
+  m.busRinging = false;
   for (auto& v : m.events) { v.clear(); v.reserve(kEventsPerPart); }
   m.limiter.prepare(static_cast<float>(sampleRate));
   m.clearRoutes();
@@ -328,7 +392,9 @@ void Multi::prepare(double sampleRate, int maxBlock) {
   for (int p = 0; p < kMaxParts; ++p) {
     m.prevL[static_cast<std::size_t>(p)] = m.rt->gainL[static_cast<std::size_t>(p)];
     m.prevR[static_cast<std::size_t>(p)] = m.rt->gainR[static_cast<std::size_t>(p)];
+    m.prevSend[static_cast<std::size_t>(p)] = m.rt->send[static_cast<std::size_t>(p)];
   }
+  m.prevBusGain = m.rt->busGain;
   m.prepared = true;
 }
 
@@ -373,9 +439,13 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
 
     std::fill(m.mixL.begin(), m.mixL.begin() + n, 0.f);
     std::fill(m.mixR.begin(), m.mixR.begin() + n, 0.f);
+    std::fill(m.busL.begin(), m.busL.begin() + n, 0.f);
+    std::fill(m.busR.begin(), m.busR.begin() + n, 0.f);
+    bool busFed = false;
     for (int p = 0; p < nParts; ++p) {
       Engine& e = *m.engines[static_cast<std::size_t>(p)];
       const auto sp = static_cast<std::size_t>(p);
+      e.setBus(p < m.rt->parts ? m.rt->bus[sp] : BusInfo{});
       if (p >= m.rt->parts) {
         if (m.drain[sp] > 0) {
           float* o[2] = {m.partL.data(), m.partR.data()};
@@ -388,8 +458,23 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
       }
       float* o[2] = {m.partL.data(), m.partR.data()};
       auto& pe = m.events[sp];
-      e.process(o, 2, n, pe.data(), static_cast<int>(pe.size()), t);
+      const bool sends = m.rt->bus[sp].shared;
+      float* so[2] = {m.sendL.data(), m.sendR.data()};
+      if (sends) e.process(o, 2, n, pe.data(), static_cast<int>(pe.size()), t, so);
+      else e.process(o, 2, n, pe.data(), static_cast<int>(pe.size()), t);
       const float gl0 = m.prevL[sp], gr0 = m.prevR[sp], gl1 = m.rt->gainL[sp], gr1 = m.rt->gainR[sp];
+      // Its send, after its mute and solo and at its send level, ramped like them.
+      const float s0 = m.prevSend[sp] * gl0, s1 = m.rt->send[sp] * gl1;
+      if (sends && (s0 > 0 || s1 > 0)) {
+        busFed = true;
+        const float inv = 1.f / static_cast<float>(n);
+        for (int i = 0; i < n; ++i) {
+          const float g = s0 + (s1 - s0) * static_cast<float>(i + 1) * inv;
+          m.busL[static_cast<std::size_t>(i)] += m.sendL[static_cast<std::size_t>(i)] * g;
+          m.busR[static_cast<std::size_t>(i)] += m.sendR[static_cast<std::size_t>(i)] * g;
+        }
+      }
+      m.prevSend[sp] = m.rt->send[sp];
       if (gl0 == gl1 && gr0 == gr1) {
         for (int i = 0; i < n; ++i) {
           m.mixL[static_cast<std::size_t>(i)] += m.partL[static_cast<std::size_t>(i)] * gl1;
@@ -409,7 +494,9 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
     for (int p = m.rt->parts; p < nParts; ++p) {   // an unused part keeps its gains at rest
       m.prevL[static_cast<std::size_t>(p)] = m.rt->gainL[static_cast<std::size_t>(p)];
       m.prevR[static_cast<std::size_t>(p)] = m.rt->gainR[static_cast<std::size_t>(p)];
+      m.prevSend[static_cast<std::size_t>(p)] = m.rt->send[static_cast<std::size_t>(p)];
     }
+    m.runBus(n, busFed);
 
     for (int i = 0; i < n; ++i) {
       float l = m.mixL[static_cast<std::size_t>(i)], r = m.mixR[static_cast<std::size_t>(i)];
@@ -439,9 +526,22 @@ std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
   MultiLayout l;
   l.parts = std::clamp(in.parts, 1, maxParts());
   if (l.parts != in.parts) warnings.push_back("parts limited to " + std::to_string(l.parts));
+  auto finite = [](float v, float def) { return std::isfinite(v) ? v : def; };
   for (int p = 0; p < kMaxParts; ++p) {
-    l.part[static_cast<std::size_t>(p)] = in.part[static_cast<std::size_t>(p)];
+    PartSettings s = in.part[static_cast<std::size_t>(p)];
+    s.sendDb = std::clamp(finite(s.sendDb, 0.f), -120.f, 6.f);
+    l.part[static_cast<std::size_t>(p)] = s;
   }
+  BusSettings b = in.bus;
+  b.space = std::clamp(b.space, 0, dsp::kReverbSpaceCount - 1);
+  b.levelDb = std::clamp(finite(b.levelDb, -6.f), -120.f, 6.f);
+  b.decay = std::clamp(finite(b.decay, 1.f), 0.25f, 4.f);
+  b.size = std::clamp(finite(b.size, 1.f), 0.5f, 2.f);
+  b.damping = std::clamp(finite(b.damping, 50.f), 0.f, 100.f);
+  b.predelayMs = std::clamp(finite(b.predelayMs, 0.f), 0.f, 200.f);
+  b.lowCutHz = std::clamp(finite(b.lowCutHz, 20.f), 20.f, 2000.f);
+  b.highCutHz = std::clamp(finite(b.highCutHz, 20000.f), 1000.f, 20000.f);
+  l.bus = b;
   int index = 0;
   for (Zone z : in.zones) {
     ++index;
@@ -581,9 +681,26 @@ Json Multi::layoutJson() const {
     Json o = Json::object();
     if (s.mute) o["mute"] = true;
     if (s.solo) o["solo"] = true;
+    if (s.sendDb != 0.f) o["send"] = s.sendDb;
+    if (s.ownFx) o["fx"] = "own";
     parts.push(o);
   }
   j["parts"] = parts;
+  const BusSettings& b = l.bus, def;
+  if (b.on || b.space != def.space || b.levelDb != def.levelDb || b.decay != def.decay || b.size != def.size || b.damping != def.damping ||
+      b.predelayMs != def.predelayMs || b.lowCutHz != def.lowCutHz || b.highCutHz != def.highCutHz) {
+    Json jb = Json::object();
+    jb["on"] = b.on;
+    jb["space"] = dsp::kReverbSpaces[std::clamp(b.space, 0, dsp::kReverbSpaceCount - 1)].name;
+    jb["level"] = b.levelDb;
+    jb["decay"] = b.decay;
+    jb["size"] = b.size;
+    jb["damping"] = b.damping;
+    jb["predelay"] = b.predelayMs;
+    jb["lowCut"] = b.lowCutHz;
+    jb["highCut"] = b.highCutHz;
+    j["bus"] = jb;
+  }
   Json zones = Json::array();
   for (const Zone& z : l.zones) zones.push(zoneToJson(z));
   j["zones"] = zones;
@@ -600,6 +717,28 @@ std::vector<std::string> Multi::setLayoutJson(const Json& in) {
     PartSettings& s = l.part[static_cast<std::size_t>(p)];
     s.mute = jp["mute"].boolean(false);
     s.solo = jp["solo"].boolean(false);
+    s.sendDb = static_cast<float>(jp["send"].number(0));
+    s.ownFx = jp["fx"].string("") == "own";
+  }
+  if (in["bus"].isObject()) {
+    const Json& jb = in["bus"];
+    BusSettings& b = l.bus;
+    b.on = jb["on"].boolean(false);
+    if (jb["space"].isString()) {
+      b.space = -1;
+      for (int k = 0; k < dsp::kReverbSpaceCount; ++k)
+        if (jb["space"].string() == dsp::kReverbSpaces[k].name) b.space = k;
+      if (b.space < 0) { bad.push_back("bus: no space \"" + jb["space"].string() + "\"; using Hall"); b.space = 2; }
+    } else if (jb["space"].isNumber()) {
+      b.space = static_cast<int>(jb["space"].number(2));
+    }
+    b.levelDb = static_cast<float>(jb["level"].number(b.levelDb));
+    b.decay = static_cast<float>(jb["decay"].number(b.decay));
+    b.size = static_cast<float>(jb["size"].number(b.size));
+    b.damping = static_cast<float>(jb["damping"].number(b.damping));
+    b.predelayMs = static_cast<float>(jb["predelay"].number(b.predelayMs));
+    b.lowCutHz = static_cast<float>(jb["lowCut"].number(b.lowCutHz));
+    b.highCutHz = static_cast<float>(jb["highCut"].number(b.highCutHz));
   }
   if (in["ui"].isObject()) impl_->ui = in["ui"];
   if (in["zones"].isArray()) {
@@ -628,6 +767,7 @@ Json Multi::save(const std::string& name) const {
   }
   j["parts"] = parts;
   j["zones"] = lay["zones"];
+  if (lay.contains("bus")) j["bus"] = lay["bus"];
   if (lay.contains("ui")) j["ui"] = lay["ui"];
   return j;
 }

@@ -18,6 +18,9 @@ namespace sk {
 
 constexpr int kMaxParts = 8;
 constexpr int kMaxZones = 64;
+// The bus's wet gain at level 0 dB: a clear room (about 10 dB under the dry
+// sound for sustained notes at full send), with headroom up to +6 dB.
+constexpr float kBusWet = 0.25f;
 
 // One rule: notes inside these ranges play `part`. Like an SFZ region or an
 // Ableton rack zone: ranges are inclusive, and a note can match several zones
@@ -43,6 +46,21 @@ struct Zone {
 // sk.transpose, sk.scale, sk.scaleKey: API.md §3), so they go with the patch.
 struct PartSettings {
   bool mute = false, solo = false;
+  float sendDb = 0;      // its send to the shared bus, post-fader (-120 = none … +6)
+  bool ownFx = false;    // plays through its own effects only, never the bus
+};
+
+// The multi's shared effects bus: one dsp::Reverb (API.md §8b) that every
+// part sends to. Off by default, so a multi sounds as its parts do.
+struct BusSettings {
+  bool on = false;
+  int space = 2;               // dsp::kReverbSpaces index (Hall)
+  float levelDb = -6;          // the wet signal (-120 … +6; 0 dB = kBusWet)
+  float decay = 1;             // × the space's RT60 (0.25 … 4)
+  float size = 1;              // × its delays (0.5 … 2)
+  float damping = 50;          // 0 … 100
+  float predelayMs = 0;        // 0 … 200
+  float lowCutHz = 20, highCutHz = 20000;
 };
 
 // The scales a patch can be kept in (sk.scale: the sequencer's list; 0 is Chromatic).
@@ -57,7 +75,11 @@ struct MultiLayout {
   int parts = 1;                      // parts in use, 1…maxParts (the rest are idle)
   std::array<PartSettings, kMaxParts> part{};
   std::vector<Zone> zones;            // at most kMaxZones
+  BusSettings bus;
 };
+
+// What a part playing in the bus is told about it (GlobalContext::bus()).
+BusInfo busInfo(const BusSettings& bus, const PartSettings& part);
 
 class Multi {
  public:

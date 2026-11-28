@@ -1,0 +1,15 @@
+{
+  "format": "sk.multi",
+  "version": 1,
+  "synth": "sk-basic",
+  "name": "Pluck and pad in a hall",
+  "parts": [
+    { "preset": "Plucks/pluck", "send": 0 },
+    { "preset": "Pads/warm-pad", "level": -4, "send": -4 }
+  ],
+  "zones": [
+    { "part": 0, "key": [60, 127] },
+    { "part": 1, "key": [0, 127] }
+  ],
+  "bus": { "on": true, "space": "Hall", "level": 0, "decay": 1.2, "damping": 55, "predelay": 12 }
+}
