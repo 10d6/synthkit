@@ -14,6 +14,17 @@ struct SynthInfo {
   std::string id, name, vendor, version, pluginCode, vendorCode;
   int patchVersion = 1;
   std::vector<std::string> categories;   // preset categories, in display order (API.md §5)
+  // Keys that switch something rather than play (API.md §4): they skip zones,
+  // transpose, scale and the arpeggiator, reach every part listening on their
+  // channel, and arrive marked MidiEvent::keyswitch. lo = -1: none.
+  struct Keyswitches {
+    int lo = -1, hi = -1;
+    std::vector<std::pair<int, std::string>> names;   // (key, label) for the page's keyboard
+    bool has(int note) const { return lo >= 0 && note >= lo && note <= hi; }
+  } keyswitches;
+  // The zone a voice added to a multi gets, unless its preset has a "zone"
+  // (API.md §5b): {"key": [lo, hi], "keyFade"?, "vel"?, "velFade"?}. Null: every key.
+  Json defaultZone;
   struct Features {
     int voices = 8;
     std::vector<std::string> voiceModes{"poly"};
@@ -68,6 +79,9 @@ class Engine {
   // and a part that isn't playing can keep its clock in step without rendering
   // (audio thread, in place of process).
   void setLimiterEnabled(bool on);
+  // For a Multi, whose router marks keyswitches (MidiEvent::keyswitch) before
+  // the parts see them: the engine's own marking off (thread-safe; on by default).
+  void setKeyswitchMarking(bool on);
   void advanceClock(int frames, const HostTransport& transport);
   // The shared effects bus (API.md §5b), audio thread, before process: what
   // the synth's contexts report, and process with `sends` (two channels of
@@ -133,6 +147,11 @@ class Engine {
  private:
   std::unique_ptr<detail::Core> core_;
 };
+
+// A zone as synth.json's "defaultZone" or a preset's "zone" gives it (API.md
+// §5b): "key" [lo, hi] (0…127) required; "vel", "keyFade", "velFade" optional.
+// False, with the reason, when it isn't one.
+bool validZone(const Json& zone, std::string& why);
 
 // Provided by the build (SK_SYNTH + embedded synth.json/presets).
 struct EmbeddedPreset {

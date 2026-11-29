@@ -589,6 +589,34 @@ int runCheck(const fs::path& synthDir, const fs::path& outDir) {
     }
     if (same) pass("a multi of one part sounds the same as the engine, for every preset");
 
+    // Default zones (API.md §5b): the zone a preset is given when it's added
+    // to a multi (its own "zone", else synth.json's "defaultZone") is a real
+    // zone, and the preset sounds in the middle of it.
+    int zoned = 0, zonesBefore = gFailures;
+    for (const auto& [name, pj] : loaded) {   // (const: reading "zone" mustn't add one)
+      if (pj.contains("zone") && !pj["zone"].isObject()) { fail(name + ": \"zone\" must be an object"); continue; }
+      const Json& z = pj.contains("zone") ? pj["zone"] : si.defaultZone;
+      if (z.isNull()) continue;
+      std::string why;
+      if (!sk::validZone(z, why)) { fail(name + ": its \"zone\" " + why); continue; }
+      ++zoned;
+      Scenario t;
+      t.name = name + " in its zone";
+      t.patch = pj;
+      t.length = 0.9;
+      const int note = (static_cast<int>(z["key"][0].number()) + static_cast<int>(z["key"][1].number())) / 2;
+      const int vel = z["vel"].isArray() ? (static_cast<int>(z["vel"][0].number()) + static_cast<int>(z["vel"][1].number())) / 2 : 100;
+      TimedEvent on; on.seconds = 0; on.e = sk::NoteOn{note, vel / 127.f}; t.events.push_back(on);
+      TimedEvent offe; offe.seconds = 0.7; offe.e = sk::NoteOff{note}; t.events.push_back(offe);
+      auto eng = engineFor(t);
+      Render zr = render(*eng, t, {});
+      audioSeconds += t.length; cpuSeconds += zr.cpu;
+      if (peakBetween(zr, 0, 0.7) < -60)
+        fail(name + ": silent in the middle of its zone (note " + std::to_string(note) + ", peak " + db(peakBetween(zr, 0, 0.7)) + ")");
+    }
+    if (zoned > 0 && gFailures == zonesBefore)
+      pass(std::to_string(zoned) + " preset(s) with a default zone: valid, and sounding in the middle of it");
+
     std::vector<fs::path> multis;
     if (fs::exists(synthDir / "multis"))
       for (auto& f : fs::directory_iterator(synthDir / "multis"))

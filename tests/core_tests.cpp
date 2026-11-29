@@ -79,8 +79,10 @@ struct TestSynth : Synth {
   }
   std::unique_ptr<Voice> makeVoice() override { return std::make_unique<TestVoice>(*this); }
   double tune(int note, const NoteContext&) override { return note + table.read().cents[static_cast<std::size_t>(note)] / 100.0; }
+  std::vector<MidiEvent> seen;   // what processEvents was given (when reserved)
   void processEvents(EventContext& ctx) override {
     for (auto& e : ctx.in()) {
+      if (seen.size() < seen.capacity()) seen.push_back(e);
       if (!swallowInput) ctx.out(e);
       if (triggerShapeOnNote && e.isNoteOn() && e.note == 72) ctx.trigger(1);
       if (scheduleFifth && e.isNoteOn()) {
@@ -2983,6 +2985,95 @@ TEST(multi_bus_saves_and_loads) {
   bad["bus"]["space"] = "Cave";
   auto w = r2.m->setLayoutJson(bad);
   CHECK(w.size() == 1 && r2.m->layout().bus.space == 2);
+}
+
+// ---- keyswitches (API.md §4) and default zones (§5b)
+
+// testInfo's extra goes inside "features": this closes it and adds the range
+// at the top level (24…35, as String Model's).
+static const char* kKeys = R"(,"multi":true,"arp":true},"keyswitches":{"lo":24,"hi":35,"names":{"25":"G string","29":"Arco"})";
+
+static const MidiEvent* seenNote(const TestSynth& s, int note, bool on = true) {
+  for (const auto& e : s.seen)
+    if (e.note == note && (on ? e.isNoteOn() : e.isNoteOff())) return &e;
+  return nullptr;
+}
+
+TEST(keyswitches_parse_and_validate) {
+  SynthInfo i = testInfo(kKeys);
+  CHECK(i.keyswitches.lo == 24 && i.keyswitches.hi == 35 && i.keyswitches.has(25) && !i.keyswitches.has(36) && !i.keyswitches.has(23));
+  CHECK(i.keyswitches.names.size() == 2 && i.keyswitches.names[0].first == 25 && i.keyswitches.names[1].second == "Arco");
+  CHECK(!testInfo().keyswitches.has(0));
+  auto info = [](const char* ks) { return SynthInfo::fromJson(Json::parse(std::string(R"({"id":"t","keyswitches":)") + ks + "}")); };
+  CHECK(info(R"({"lo":24,"hi":24})").keyswitches.has(24));   // (the helper parses)
+  CHECK_THROWS(info(R"({"lo":40,"hi":30})"));
+  CHECK_THROWS(info(R"({"lo":24,"hi":35,"names":{"60":"no"}})"));
+  CHECK_THROWS(info(R"([24,35])"));
+}
+
+TEST(keyswitches_skip_transpose_scale_and_arp) {
+  Harness h(256, kKeys);
+  h.synth->seen.reserve(64);
+  auto& p = h.eng->params();
+  p.set(h.param("sk.transpose"), 12);
+  p.set(h.param("sk.scale"), multiScaleIndex("Major"));
+  arpOn(h);
+  h.run(24000, {{0, on(25)}, {100, on(61)}, {12000, off(25)}, {12000, off(61)}});
+  const MidiEvent* ks = seenNote(*h.synth, 25);
+  const MidiEvent* key = seenNote(*h.synth, 72);   // 61 + 12 = 73 (C#5), snapped down to C5 in C major
+  CHECK(ks && ks->keyswitch && ks->input);
+  CHECK(key && !key->keyswitch);
+  CHECK(seenNote(*h.synth, 25, false) && seenNote(*h.synth, 25, false)->keyswitch);
+  // The arpeggiator plays the key, never the switch: 25 starts once, as itself.
+  int ksStarts = 0, arpStarts = 0;
+  for (auto& st : gLog.starts) { if (st.note == 25) { ++ksStarts; CHECK(!st.arp); } if (st.arp) ++arpStarts; }
+  CHECK(ksStarts == 1 && arpStarts >= 2);
+  // Diagnostics call it a keyswitch.
+  CHECK(h.eng->diagnostics().dump(0).find("\"keyswitch\"") != std::string::npos);
+}
+
+TEST(keyswitches_reach_every_part_listening) {
+  MultiRig r(3, kKeys);
+  for (int p = 0; p < 3; ++p) static_cast<TestSynth&>(r.m->part(p).synth()).seen.reserve(64);
+  Zone low = zone(0, 36, 59), high = zone(1, 60, 127), other = zone(2, 0, 127);
+  other.channel = 5;                        // listens on channel 6 only
+  high.transpose = -36;                     // its key 61 lands on 25: a note, not a switch
+  r.layout(3, {low, high, other});
+  for (int p = 0; p < 3; ++p) {
+    auto& ps = r.m->part(p).params();
+    ps.set(ps.find("sk.transpose"), 7);    // a part's own transpose leaves switches alone too
+  }
+  r.run(4800, {{0, on(25)}, {10, on(61)}});
+  auto seen = [&](int p) -> TestSynth& { return static_cast<TestSynth&>(r.m->part(p).synth()); };
+  CHECK(seenNote(seen(0), 25) && seenNote(seen(0), 25)->keyswitch);
+  CHECK(seenNote(seen(1), 25) && seenNote(seen(1), 25)->keyswitch && seenNote(seen(1), 25)->gain == 1.f);
+  CHECK(!seenNote(seen(2), 25));            // not on its channel
+  // Part 2's key 61 through its zone's -36: the engine sees 25 + 7 = 32, unmarked.
+  CHECK(seenNote(seen(1), 32) && !seenNote(seen(1), 32)->keyswitch);
+  // The zones change while the switch is held; its note-off still reaches both parts.
+  r.layout(3, {zone(0, 0, 127), zone(1, 0, 127), other});
+  r.run(4800, {{0, off(25)}, {0, off(61)}});
+  CHECK(seenNote(seen(0), 25, false) && seenNote(seen(0), 25, false)->keyswitch);
+  CHECK(seenNote(seen(1), 25, false) && seenNote(seen(1), 25, false)->keyswitch);
+  CHECK(!seenNote(seen(2), 25, false));
+}
+
+TEST(default_zones_validate_and_stay_with_the_patch) {
+  std::string why;
+  CHECK(validZone(Json::parse(R"({"key":[36,88]})"), why));
+  CHECK(validZone(Json::parse(R"({"key":[36,88],"vel":[1,100],"keyFade":[0,4]})"), why));
+  CHECK(!validZone(Json::parse(R"({"key":[88,36]})"), why) && why.find("key") != std::string::npos);
+  CHECK(!validZone(Json::parse(R"({"vel":[1,100]})"), why));
+  CHECK(!validZone(Json::parse(R"({"key":[0,200]})"), why));
+  SynthInfo i = SynthInfo::fromJson(Json::parse(R"({"id":"t","defaultZone":{"key":[55,103]}})"));
+  CHECK(i.defaultZone["key"][0].number() == 55);
+  CHECK_THROWS(SynthInfo::fromJson(Json::parse(R"({"id":"t","defaultZone":{"key":[55]}})")));
+  // A preset's zone is kept in the patch: loaded, saved, and gone when a patch has none.
+  Harness h;
+  CHECK(h.eng->loadPatch(Json::parse(R"({"name":"Cello","zone":{"key":[36,88]},"params":{}})")).ok);
+  CHECK(h.eng->savePatch()["zone"]["key"][1].number() == 88);
+  CHECK(h.eng->loadPatch(Json::parse(R"({"name":"Plain","params":{}})")).ok);
+  CHECK(!h.eng->savePatch().contains("zone"));
 }
 
 TEST(multi_needs_the_feature) {

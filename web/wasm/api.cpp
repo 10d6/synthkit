@@ -118,6 +118,18 @@ SK_EXPORT(sk_info) const char* sk_info() {
   s["maxParts"] = gMulti ? gMulti->maxParts() : 1;
   s["tempoInPatch"] = info.features.tempoInPatch;
   s["categories"] = sk::Json(info.categories);
+  // Keyswitches (API.md §4) and the zone a voice gets in a multi (§5b), for the
+  // keyboard, the zone editor and Add voice.
+  if (info.keyswitches.lo >= 0) {
+    sk::Json ks = sk::Json::object();
+    ks["lo"] = info.keyswitches.lo;
+    ks["hi"] = info.keyswitches.hi;
+    sk::Json names = sk::Json::object();
+    for (const auto& [key, name] : info.keyswitches.names) names[std::to_string(key)] = name;
+    ks["names"] = names;
+    s["keyswitches"] = ks;
+  }
+  if (info.defaultZone.isObject()) s["defaultZone"] = info.defaultZone;
   j["synth"] = s;
   sk::Json params = sk::Json::array();
   auto& ps = gEngine->params();

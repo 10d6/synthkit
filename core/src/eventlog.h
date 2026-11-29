@@ -29,6 +29,8 @@ enum class LogKind : uint8_t {
   Unmatched,   // the engine: a note-off that found no held voice (stolen, already off, or never on)
   AllNotesOff,
   Panic,
+  KeyswitchOn,   // a key in the synth's keyswitch range (API.md §4)
+  KeyswitchOff,
 };
 
 inline const char* logKindName(LogKind k) {
@@ -44,6 +46,8 @@ inline const char* logKindName(LogKind k) {
     case LogKind::Unmatched: return "unmatchedOff";
     case LogKind::AllNotesOff: return "allNotesOff";
     case LogKind::Panic: return "panic";
+    case LogKind::KeyswitchOn: return "keyswitch";
+    case LogKind::KeyswitchOff: return "keyswitchOff";
   }
   return "?";
 }
@@ -65,9 +69,10 @@ class EventLog {
   }
   void record(const MidiEvent& ev, uint64_t time) {
     using T = MidiEvent::Type;
+    const bool ks = ev.keyswitch;
     switch (ev.type) {
-      case T::NoteOn: record(ev.vel > 0 ? LogKind::NoteOn : LogKind::NoteOff, ev.channel, ev.note, ev.vel, time); break;
-      case T::NoteOff: record(LogKind::NoteOff, ev.channel, ev.note, ev.vel, time); break;
+      case T::NoteOn: record(ev.vel > 0 ? (ks ? LogKind::KeyswitchOn : LogKind::NoteOn) : (ks ? LogKind::KeyswitchOff : LogKind::NoteOff), ev.channel, ev.note, ev.vel, time); break;
+      case T::NoteOff: record(ks ? LogKind::KeyswitchOff : LogKind::NoteOff, ev.channel, ev.note, ev.vel, time); break;
       case T::CC: record(LogKind::CC, ev.channel, ev.cc, ev.value, time); break;
       case T::PitchBend: record(LogKind::PitchBend, ev.channel, 0, ev.value, time); break;
       case T::ChannelPressure: record(LogKind::ChannelPressure, ev.channel, 0, ev.value, time); break;

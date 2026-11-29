@@ -86,8 +86,9 @@ async function main() {
   await page.selectOption(".add-voice-select", await addOpt("Mono Bass"));
   let lay = await ev(() => window.synthkit.model.layout());
   rs = await rackState();
-  check(lay.parts.length === 2 && lay.zones.length === 2 && lay.zones[0].part === 0 && JSON.stringify(lay.zones[0].key) === "[0,127]" && lay.zones[1].part === 1,
-    "Add voice adds a voice layered over every key, as voice 1 (the others move down)", lay);
+  check(lay.parts.length === 2 && lay.zones.length === 2 && lay.zones[0].part === 0 && JSON.stringify(lay.zones[0].key) === "[28,67]" &&
+    lay.zones[1].part === 1 && JSON.stringify(lay.zones[1].key) === "[0,127]",
+    "Add voice adds a voice layered over its preset's keys (Mono Bass's zone), as voice 1 (the others move down)", lay);
   check(rs.open.every((o) => !o) && rs.part === 1 && rs.layers && await ev(() => document.querySelector(".layers .zmap").offsetParent !== null),
     "from one voice: the new voice is at the top, both closed (the voice being edited closes too); Layers and splits shows, open", rs);
   check(await ev(() => { const r = window.synthkit.app.rack.root; return !!(r.querySelector(".add-voice").compareDocumentPosition(r.querySelector(".voice")) & Node.DOCUMENT_POSITION_FOLLOWING); }) &&
@@ -480,6 +481,68 @@ async function main() {
     return out;
   });
   check(levels[48] > 0.01 && levels[48] / Math.max(levels[72], 1e-9) > 100, "a split rendered in the worklet: the low key is loud, the high key (part 2, −50 dB) is quiet", levels);
+
+  // ---- keyswitches (API.md §4) and default zones (§5b) ---------------------------------
+  const ksPage = await ev(() => {
+    const sk = window.synthkit, m = sk.model, kb = sk.app.keyboard;
+    const was = kb.base;
+    kb.base = 24;
+    kb.layout();
+    const key = (n) => document.querySelector(`.key[data-note="${n}"]`);
+    const out = {
+      info: m.info.synth.keyswitches,
+      tinted: [24, 25, 26].map((n) => key(n).classList.contains("is-keyswitch")),
+      title: key(24).title,
+      band: !!document.querySelector(".zmap .zks"),
+    };
+    kb.base = was;
+    kb.layout();
+    return out;
+  });
+  check(ksPage.info && ksPage.info.lo === 24 && ksPage.info.hi === 25 && ksPage.info.names["25"] === "Arp / Seq on",
+    "the page knows the synth's keyswitches (synth.json)", ksPage.info);
+  check(ksPage.tinted.join() === "true,true,false" && /Arp \/ Seq off/.test(ksPage.title), "the keyboard marks the keyswitch keys and names them", ksPage);
+  check(ksPage.band, "the zone map shows the keyswitch range");
+
+  // Basic's keyswitches, played: C1 turns Seq Breathing's sequencer off, and
+  // C#1 brings the sequencer back (not the arpeggiator, with its own pattern).
+  const ksPlay = await ev(async () => {
+    const sk = window.synthkit, m = sk.model;
+    const e = sk.app.presets.entries().find((x) => x.name === "Seq Breathing");
+    m.loadPatch(JSON.parse(JSON.stringify(e.patch)));
+    const until = async (want) => { for (let i = 0; i < 60 && Math.round(m.get("arp.on")) !== want; i++) await new Promise((r) => setTimeout(r, 50)); return Math.round(m.get("arp.on")); };
+    const start = Math.round(m.get("arp.on"));
+    sk.app.sendMidi([0x90, 24, 100]); sk.app.sendMidi([0x80, 24, 0]);
+    const off = await until(0);
+    sk.app.sendMidi([0x90, 25, 100]); sk.app.sendMidi([0x80, 25, 0]);
+    const back = await until(2);
+    return { start, off, back };
+  });
+  check(ksPlay.start === 2 && ksPlay.off === 0 && ksPlay.back === 2,
+    "Seq Breathing: C1 turns the sequencer off and C#1 back on (the sequencer, as it was), and the page follows", ksPlay);
+
+  const zoned = await ev(() => {
+    const sk = window.synthkit, m = sk.model, rack = sk.app.rack;
+    const pr = sk.app.presets;
+    m.loadMulti({ format: "sk.multi", synth: m.info.synth.id, parts: [{ patch: m.savePatch() }], zones: [{ part: 0, key: [0, 127] }] }, { label: "one" });
+    rack.soundLoaded();
+    const bass = pr.entries().find((e) => e.name === "Mono Bass");
+    rack.addPatch(JSON.parse(JSON.stringify(bass.patch)), bass);
+    const l = m.layout();
+    return { zones: l.zones, bassZone: bass.patch.zone };
+  });
+  check(zoned.bassZone && JSON.stringify(zoned.zones[0].key) === "[28,67]" && zoned.zones[0].part === 0 && JSON.stringify(zoned.zones[1].key) === "[0,127]",
+    "Add voice gives a preset with a \"zone\" its own keys (Mono Bass: E1–G4); the other voice keeps its zone", zoned.zones);
+
+  const setUp = async (label) => {
+    await page.locator(".layers .btn", { hasText: "Set up" }).click();
+    await page.locator(".menu [role=menuitem]", { hasText: label }).first().click();
+    return ev(() => window.synthkit.model.layout().zones.map((z) => z.key));
+  };
+  const asLayers = await setUp("Layer:");
+  check(JSON.stringify(asLayers) === "[[28,67],[0,127]]", "Set up… → layers puts each voice over its own keys", asLayers);
+  const asSplit = await setUp("Split:");
+  check(JSON.stringify(asSplit) === "[[0,59],[60,127]]", "Set up… → split still cuts at C4 (outside the keyswitches)", asSplit);
 
   // ---- the Room: the shared bus (API.md §5b) ----------------------------------------
   const room = await ev(() => {

@@ -125,7 +125,7 @@ float zoneFade(int pos, int lo, int hi, int in, int out, bool linear) {
 // ============================================================== Impl
 
 struct Multi::Impl {
-  struct Route { uint8_t part = 0, note = 0; uint32_t serial = 0; };
+  struct Route { uint8_t part = 0, note = 0; uint32_t serial = 0; bool keyswitch = false; };
   struct Key { uint8_t count = 0; uint64_t lastPress = 0; std::array<Route, kMaxRoutes> r{}; };
 
   std::vector<std::unique_ptr<Engine>> engines;
@@ -212,7 +212,12 @@ struct Multi::Impl {
 
   Key& key(const MidiEvent& e) { return keys[static_cast<std::size_t>((e.channel & 15) * 128 + (e.note & 127))]; }
 
-  void route(const MidiEvent& e, int sample) {
+  void route(const MidiEvent& in, int sample) {
+    MidiEvent e = in;
+    // Keyswitches (API.md §4): marked here, once; the parts don't mark again.
+    if ((e.type == MidiEvent::Type::NoteOn || e.type == MidiEvent::Type::NoteOff || e.type == MidiEvent::Type::PolyPressure) &&
+        info.keyswitches.has(e.note))
+      e.keyswitch = true;
     switch (e.type) {
       case MidiEvent::Type::NoteOn:
         if (e.vel > 0) { noteOn(e, sample); break; }
@@ -256,6 +261,33 @@ struct Multi::Impl {
     }
     k.lastPress = at;
     ++serial;
+    // A route: the part plays `o`; its note-off will follow the note-on there.
+    auto addRoute = [&](int part, const MidiEvent& o) {
+      if (o.keyswitch) {
+        // Not counted with the notes held on the part: the engine doesn't
+        // transpose a keyswitch, so it's never the same note as a key a zone
+        // moved onto that number. (A switch pressed again is a re-press, above.)
+        push(part, o, sample);
+        k.r[k.count++] = Route{static_cast<uint8_t>(part), static_cast<uint8_t>(o.note), serial, true};
+        return;
+      }
+      uint8_t& h = heldOf(part, e.channel, o.note);
+      if (h > 0) {   // already sounding: retrigger
+        MidiEvent off = o;
+        off.type = MidiEvent::Type::NoteOff;
+        push(part, off, sample);
+      }
+      if (h < 255) ++h;
+      push(part, o, sample);
+      k.r[k.count++] = Route{static_cast<uint8_t>(part), static_cast<uint8_t>(o.note), serial};
+    };
+    // A keyswitch skips the zones: every part listening on its channel gets
+    // it as it is (as CCs do), at full level.
+    if (e.keyswitch) {
+      for (int p = 0; p < rt->parts && k.count < kMaxRoutes; ++p)
+        if (rt->listens[static_cast<std::size_t>(p)] & (1u << (e.channel & 15))) addRoute(p, e);
+      return;
+    }
     for (int i = 0; i < rt->zoneCount; ++i) {
       const Rt::Z& rz = rt->zones[static_cast<std::size_t>(i)];
       const Zone& z = rz.z;
@@ -267,15 +299,7 @@ struct Multi::Impl {
       MidiEvent o = e;
       o.note = std::clamp(e.note + z.transpose, 0, 127);   // (the part's own transpose and scale are its engine's)
       o.gain = e.gain * g;
-      uint8_t& h = heldOf(z.part, e.channel, o.note);
-      if (h > 0) {   // already sounding: retrigger
-        MidiEvent off = o;
-        off.type = MidiEvent::Type::NoteOff;
-        push(z.part, off, sample);
-      }
-      if (h < 255) ++h;
-      push(z.part, o, sample);
-      k.r[k.count++] = Route{static_cast<uint8_t>(z.part), static_cast<uint8_t>(o.note), serial};
+      addRoute(z.part, o);
     }
   }
 
@@ -293,10 +317,13 @@ struct Multi::Impl {
     for (int i = 0; i < k.count; ++i) {
       const Route r = k.r[static_cast<std::size_t>(i)];
       if (!oldestOnly || r.serial == oldest) {
-        uint8_t& h = heldOf(r.part, e.channel, r.note);
-        if (h > 0) --h;
-        if (h > 0) continue;   // another key still holds this note (dropped from the table all the same)
+        if (!r.keyswitch) {
+          uint8_t& h = heldOf(r.part, e.channel, r.note);
+          if (h > 0) --h;
+          if (h > 0) continue;   // another key still holds this note (dropped from the table all the same)
+        }
         MidiEvent o = e;
+        o.keyswitch = r.keyswitch;
         o.type = MidiEvent::Type::NoteOff;
         o.note = r.note;
         push(r.part, o, sample);
@@ -353,7 +380,10 @@ Multi::Multi(const EngineFactory& make, int maxParts) : impl_(std::make_unique<I
   impl_->layout.zones.push_back(Zone{});
   for (auto& s : impl_->slots) s = makeRt(impl_->layout);
   impl_->rt = &impl_->slots[0];
-  for (auto& e : impl_->engines) e->setLimiterEnabled(false);
+  for (auto& e : impl_->engines) {
+    e->setLimiterEnabled(false);
+    e->setKeyswitchMarking(false);   // the router marks them (API.md §4)
+  }
 }
 
 Multi::~Multi() = default;

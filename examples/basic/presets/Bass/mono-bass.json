@@ -4,6 +4,7 @@
   "patchVersion": 1,
   "name": "Mono Bass",
   "author": "synthkit",
+  "zone": { "key": [28, 67] },
   "tags": [
     "bass",
     "mono"
