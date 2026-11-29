@@ -1,0 +1,22 @@
+{
+  "patch": "Plucks/pluck",
+  "params": {
+    "delay.mix": 0,
+    "reverb.mix": 60,
+    "reverb.space": 2
+  },
+  "length": 5,
+  "events": [
+    { "t": 0, "on": 60, "vel": 110 },
+    { "t": 0, "on": 64, "vel": 110 },
+    { "t": 0.2, "off": 60 },
+    { "t": 0.2, "off": 64 }
+  ],
+  "expect": {
+    "soundBy": 0.05,
+    "silentAfter": 4.8,
+    "levelAt": [
+      { "t": 1.2, "above": -60 }
+    ]
+  }
+}

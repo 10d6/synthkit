@@ -9,9 +9,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace sk;
@@ -1428,6 +1431,100 @@ TEST(reverb_stops_when_off) {
   CHECK(blocks * 32 < static_cast<int>(ringOut * sr) + 64);
   CHECK(!rv.process(st, l.data(), r.data(), wl.data(), wr.data(), 32));
   CHECK(wl[0] == 0 && wr[31] == 0);
+}
+
+// The spaces are built once per (sampleRate, weightHz) and shared (API.md §8b). An impulse
+// through one space, 300 blocks, folded into an FNV-1a hash of every sample's bits.
+static uint64_t reverbHash(dsp::Reverb& rv, int type, uint64_t h = 1469598103934665603ull) {
+  float l[32], r[32], wl[32], wr[32];
+  for (int b = 0; b < 300; ++b) {
+    for (int i = 0; i < 32; ++i) { l[i] = (b == 0 && i == 0) ? 1.f : 0.f; r[i] = (b == 0 && i == 3) ? 0.5f : 0.f; }
+    dsp::Reverb::Settings st{type, 1.f, 1.f, 50.f, 5.f, 0.f, 20.f, 20000.f, b < 100};
+    rv.process(st, l, r, wl, wr, 32);
+    for (int i = 0; i < 32; ++i)
+      for (float v : {wl[i], wr[i]}) {
+        uint32_t u;
+        std::memcpy(&u, &v, 4);
+        h = (h ^ u) * 1099511628211ull;
+      }
+  }
+  return h;
+}
+
+TEST(reverb_spaces_are_shared_and_render_the_same) {
+  for (int type = 0; type < dsp::kReverbSpaceCount; ++type) {
+    dsp::Reverb a, b;
+    a.prepare(48000.f);
+    const uint64_t ha = reverbHash(a, type);
+    // prepared after another reverb at the same rate has played: playing mustn't touch what's shared
+    b.prepare(48000.f);
+    CHECK(reverbHash(b, type) == ha);
+    a.prepare(48000.f);   // and again after playing: as new
+    CHECK(reverbHash(a, type) == ha);
+    // another weighting levels the spaces differently: its own build
+    dsp::Reverb c;
+    c.prepare(48000.f, 2000.f);
+    CHECK(reverbHash(c, type) != ha);
+  }
+#if defined(__x86_64__) && defined(__linux__)
+  // Bit for bit what the reverb rendered when every Reverb built its own spaces (synthkit
+  // 40e6ea3): the same with GCC and Clang at any optimisation (x86-64 doesn't contract to FMA).
+  uint64_t h = 1469598103934665603ull;
+  for (int type = 0; type < dsp::kReverbSpaceCount; ++type) {
+    dsp::Reverb rv;
+    rv.prepare(48000.f);
+    h = reverbHash(rv, type, h);
+  }
+  CHECK(h == 0xf63fb669f649ebdcull);
+#endif
+}
+
+#if !SK_SINGLE_THREADED
+TEST(reverb_prepares_on_many_threads_at_once) {
+  // Plugin instances prepare on the host's threads: they wait for one build and share it.
+  dsp::Reverb rv[4];
+  uint64_t h[4] = {};
+  std::vector<std::thread> t;
+  for (int i = 0; i < 4; ++i) t.emplace_back([&, i] { rv[i].prepare(47000.f); h[i] = reverbHash(rv[i], 1); });
+  for (auto& th : t) th.join();
+  CHECK(h[0] == h[1] && h[1] == h[2] && h[2] == h[3]);
+}
+#endif
+
+TEST(wa_convolver_shares_an_impulse) {
+  // A convolver sharing another's response plays exactly like it, with its own state: running
+  // them interleaved, on different inputs, doesn't disturb either.
+  dsp::Rng rng(11);
+  const int irLen = 9000, n = 20000;
+  std::vector<float> irL(irLen), irR(irLen), x(n), y(n);
+  for (int i = 0; i < irLen; ++i) { irL[i] = rng.bipolar() * 0.01f; irR[i] = rng.bipolar() * 0.01f; }
+  for (int i = 0; i < n; ++i) { x[i] = rng.bipolar(); y[i] = rng.bipolar(); }
+  const float* chans[2] = {irL.data(), irR.data()};
+  wa::Convolver a, b, alone;
+  a.setImpulse(chans, 2, irLen, 48000, true);
+  alone.setImpulse(chans, 2, irLen, 48000, true);
+  b.shareImpulse(a);
+  double worstA = 0, worstB = 0;
+  wa::Convolver bAlone;
+  bAlone.setImpulse(chans, 2, irLen, 48000, true);
+  for (int i = 0; i < n; ++i) {
+    float al = x[i], ar = x[i], bl = y[i], br = -y[i];
+    float sl = x[i], sr = x[i], tl = y[i], tr = -y[i];
+    a.process(al, ar);
+    b.process(bl, br);
+    alone.process(sl, sr);
+    bAlone.process(tl, tr);
+    worstA = std::max(worstA, static_cast<double>(std::max(std::fabs(al - sl), std::fabs(ar - sr))));
+    worstB = std::max(worstB, static_cast<double>(std::max(std::fabs(bl - tl), std::fabs(br - tr))));
+  }
+  CHECK(worstA == 0 && worstB == 0);
+  // a mono response stays mono when shared
+  wa::Convolver m, ms;
+  m.setImpulse(chans, 1, irLen, 48000, false);
+  ms.shareImpulse(m);
+  float l = 0, r = 0;
+  for (int i = 0; i < 2000; ++i) ms.processMono(x[i], l, r);
+  CHECK(l == r && l != 0);
 }
 
 TEST(wa_convolver_is_exact_convolution) {

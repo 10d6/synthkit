@@ -36,6 +36,7 @@ struct Basic : Synth {
   Param wave1, pw1, wave2, semi2, fine2, level2, subLevel, noiseLevel, drift;
   Param filterType, cutoff, reso, drive, keytrack, envAmount, filterVel;
   Param delayMix, delayTime, delayFeedback, delayTone;
+  Param reverbMix, reverbSpace, reverbDecay;
 
   void defineParams(ParamBuilder& b) override {
     const std::vector<std::string> waves = {"Saw", "Square", "Triangle", "Sine"};
@@ -62,6 +63,12 @@ struct Basic : Synth {
     delayTime = b.add("delay.time").name("Delay Time").choices({"1/4", "1/8.", "1/8", "1/8T", "1/16"}).def(1).group("Delay");
     delayFeedback = b.add("delay.feedback").name("Feedback").range(0, 0.9).def(0.35).group("Delay");
     delayTone = b.add("delay.tone").name("Delay Tone").range(500, 16000).log().def(4000).unit("Hz").group("Delay");
+
+    std::vector<std::string> spaces;
+    for (const auto& sp : dsp::kReverbSpaces) spaces.push_back(sp.name);
+    reverbMix = b.add("reverb.mix").name("Reverb Mix").range(0, 100).def(0).unit("%").group("Reverb");
+    reverbSpace = b.add("reverb.space").name("Reverb Space").choices(spaces).def(2).group("Reverb");
+    reverbDecay = b.add("reverb.decay").name("Reverb Decay").range(0.25, 4).log().def(1).unit("x").group("Reverb");
   }
 
   std::unique_ptr<Voice> makeVoice() override { return std::make_unique<BasicVoice>(*this); }
@@ -107,8 +114,15 @@ struct Basic : Synth {
   dsp::Smoother time;
   float sr = 48000;
 
+  // ---- global: a reverb after the delay (dsp::Reverb, API.md §8b). In a multi
+  // playing into the shared bus (§5b) it stands aside: the kit sends this
+  // part's output to the multi's Room (its one reverb) instead.
+  dsp::Reverb reverb;
+  float revL[kControlBlock], revR[kControlBlock], wetL[kControlBlock], wetR[kControlBlock];
+
   void prepare(const PrepareInfo& info) override {
     arpOn = info.param("arp.on");
+    reverb.prepare(static_cast<float>(info.sampleRate));   // allocates: here only
     sr = static_cast<float>(info.sampleRate);
     dl.prepare(sr, 2.5f);
     dr.prepare(sr, 2.5f);
@@ -144,6 +158,27 @@ struct Basic : Synth {
       dr.write(dcr.highpass(tr.lowpass(r * 0.3f + el * fb)));
       io.left[i] = l + el * mix;
       io.right[i] = r + er * mix;
+    }
+    processReverb(ctx, io);
+  }
+
+  void processReverb(GlobalContext& ctx, Buffer& io) {
+    constexpr float kWet = 0.25f;
+    const bool shared = ctx.bus().shared;   // the multi's Room has this part's output
+    Ramp mix = ctx.ramp(reverbMix);
+    const int n = std::min(io.frames, kControlBlock);
+    bool on = false;
+    for (int i = 0; i < n; ++i) {
+      revL[i] = io.left[i];
+      revR[i] = io.right[i];
+      on = on || (!shared && mix.at(i) > 0);
+    }
+    const float decay = ctx.get(reverbDecay);
+    dsp::Reverb::Settings st{ctx.choice(reverbSpace), decay, 1.f, 50.f, 10.f, 0.f, 80.f, 16000.f, on};
+    if (!reverb.process(st, revL, revR, wetL, wetR, n)) return;   // rung out: costs nothing
+    for (int i = 0; i < n; ++i) {
+      io.left[i] += mix.at(i) * 0.01f * kWet * wetL[i];
+      io.right[i] += mix.at(i) * 0.01f * kWet * wetR[i];
     }
   }
 };

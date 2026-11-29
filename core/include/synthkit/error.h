@@ -21,6 +21,21 @@
 #define SK_SINGLE_THREADED 0
 #endif
 
+#if !SK_SINGLE_THREADED
+#include <mutex>
+#endif
+
+namespace sk::detail {
+// A mutex where there are threads (natively), nothing in the browser build.
+#if SK_SINGLE_THREADED
+struct Mutex { void lock() {} void unlock() {} };
+struct Lock { explicit Lock(Mutex&) {} };
+#else
+using Mutex = std::mutex;
+using Lock = std::lock_guard<std::mutex>;
+#endif
+}  // namespace sk::detail
+
 namespace sk {
 
 using ErrorHandler = void (*)(const char* message);

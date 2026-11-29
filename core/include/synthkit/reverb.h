@@ -9,9 +9,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 #include "synthkit/dsp.h"
+#include "synthkit/error.h"
 #include "synthkit/webaudio.h"
 
 namespace sk {
@@ -244,10 +246,91 @@ struct ReverbSpaceState {
   bool idle = true;
 };
 
+namespace detail {
+
+// What prepare builds for one space. It depends only on the sample rate and weightHz and is
+// read-only once built, so it's built once per process for each pair and every Reverb shares it.
+struct ReverbSpaceBuild {
+  wa::Convolver early;    // holds the early reflections' response: reverbs share it (shareImpulse)
+  ReverbTail late;        // as the levelling left it (cleared): each reverb starts from a copy
+  float erGain = 1, lateGain = 1;
+};
+
+struct ReverbBuild {
+  float sampleRate = 0, weightHz = 0;
+  ReverbSpaceBuild space[kReverbSpaceCount];
+};
+
+inline void buildReverbSpace(const ReverbSpace& d, float sr, float weightHz, ReverbSpaceBuild& s) {
+  std::vector<float> l, r;
+  reverbEarly(d, sr, l, r);
+  // energies weighted like the instrument's spectrum (a one-pole low-pass at weightHz), so the
+  // spaces sound about as loud as each other at the same mix
+  const float wc = std::exp(-kTwoPi * weightHz / sr);
+  double el = 0;
+  {
+    float zl = 0, zr = 0;
+    for (std::size_t i = 0; i < l.size() + static_cast<std::size_t>(0.05f * sr); ++i) {
+      float xl = i < l.size() ? l[i] : 0.f, xr = i < l.size() ? r[i] : 0.f;
+      zl = zl * wc + (1 - wc) * xl;
+      zr = zr * wc + (1 - wc) * xr;
+      el += 0.5 * (zl * zl + zr * zr);
+    }
+  }
+  const float* ch[2] = {l.data(), r.data()};
+  s.early.setImpulse(ch, 2, static_cast<int>(l.size()), static_cast<double>(sr), false);
+  s.late.prepare(sr, d.mfp);
+  // the tail's energy for an impulse, at Decay, Size and Damping as defaults: run to 0.6 × its
+  // RT60, the rest added as the geometric series its last two tenths decay by (within 0.0001 dB
+  // of running to 1.5 × RT60, as the piano does, at 40 % of the time: preparing is quicker to start)
+  s.late.set(d.rt, d.rt * d.hfRatio, 1.f, 1);
+  double et = 0, e1 = 0, e2 = 0;
+  const int n = static_cast<int>(d.rt * 0.6f * sr), w = static_cast<int>(d.rt * 0.1f * sr);
+  float zl = 0, zr = 0;
+  for (int i = 0; i < n; ++i) {
+    float a = i == 0 ? 1.f : 0.f, ol, orr;
+    s.late.process(a, a, ol, orr);
+    zl = zl * wc + (1 - wc) * ol;
+    zr = zr * wc + (1 - wc) * orr;
+    const double e = 0.5 * (zl * zl + zr * zr);
+    et += e;
+    if (i >= n - w) e2 += e;
+    else if (i >= n - 2 * w) e1 += e;
+  }
+  if (e1 > 0 && e2 < e1) et += e2 * (e2 / e1) / (1 - e2 / e1);
+  s.late.clear();
+  // every space the same energy for an impulse (early + tail = 1), split by erDb
+  double erShare = std::pow(10.0, d.erDb / 10.0), total = (1.0 + erShare) * std::pow(10.0, -d.trimDb / 10.0);
+  s.lateGain = static_cast<float>(std::sqrt(1.0 / total / std::max(et, 1e-12)));
+  s.erGain = static_cast<float>(std::sqrt(erShare / total / std::max(el, 1e-12)));
+}
+
+// The build for (sampleRate, weightHz): made by the first Reverb::prepare that asks, then shared.
+// Guarded by a mutex natively (hosts prepare plugin instances on their own threads); the browser
+// build is single-threaded. Builds stay for the life of the process (a few MB each; one per sample
+// rate in use, in practice one or two).
+inline const ReverbBuild& reverbBuild(float sampleRate, float weightHz) {
+  static sk::detail::Mutex mutex;
+  static std::vector<std::unique_ptr<ReverbBuild>> builds;
+  sk::detail::Lock lock(mutex);
+  for (const auto& b : builds)
+    if (b->sampleRate == sampleRate && b->weightHz == weightHz) return *b;
+  auto b = std::make_unique<ReverbBuild>();
+  b->sampleRate = sampleRate;
+  b->weightHz = weightHz;
+  for (int k = 0; k < kReverbSpaceCount; ++k) buildReverbSpace(kReverbSpaces[k], sampleRate, weightHz, b->space[k]);
+  builds.push_back(std::move(b));
+  return *builds.back();
+}
+
+}  // namespace detail
+
 class Reverb {
  public:
   // weightHz: the spaces are levelled for an impulse weighted by a one-pole low-pass there (about the
-  // instrument's spectrum: 800 Hz suits a piano's or a cello's)
+  // instrument's spectrum: 800 Hz suits a piano's or a cello's). The spaces are built once per
+  // process for each (sampleRate, weightHz) and shared (detail::reverbBuild): a reverb keeps only
+  // its own delay lines and convolver state, so the second and later prepares are quick.
   void prepare(float sampleRate, float weightHz = 800.f) {
     sr = sampleRate;
     int ring = 1;
@@ -255,50 +338,14 @@ class Reverb {
     inL.assign(static_cast<std::size_t>(ring), 0.f);
     inR.assign(static_cast<std::size_t>(ring), 0.f);
     ringMask = ring - 1;
+    const detail::ReverbBuild& built = detail::reverbBuild(sr, weightHz);
     for (int k = 0; k < kReverbSpaceCount; ++k) {
-      const ReverbSpace& d = kReverbSpaces[k];
+      const detail::ReverbSpaceBuild& b = built.space[k];
       ReverbSpaceState& s = spaces[k];
-      std::vector<float> l, r;
-      reverbEarly(d, sr, l, r);
-      // energies weighted like the instrument's spectrum (a one-pole low-pass at weightHz), so the
-      // spaces sound about as loud as each other at the same mix
-      const float wc = std::exp(-kTwoPi * weightHz / sr);
-      double el = 0;
-      {
-        float zl = 0, zr = 0;
-        for (std::size_t i = 0; i < l.size() + static_cast<std::size_t>(0.05f * sr); ++i) {
-          float xl = i < l.size() ? l[i] : 0.f, xr = i < l.size() ? r[i] : 0.f;
-          zl = zl * wc + (1 - wc) * xl;
-          zr = zr * wc + (1 - wc) * xr;
-          el += 0.5 * (zl * zl + zr * zr);
-        }
-      }
-      const float* ch[2] = {l.data(), r.data()};
-      s.early.setImpulse(ch, 2, static_cast<int>(l.size()), static_cast<double>(sr), false);
-      s.late.prepare(sr, d.mfp);
-      // the tail's energy for an impulse, at Decay, Size and Damping as defaults: run to 0.6 × its
-      // RT60, the rest added as the geometric series its last two tenths decay by (within 0.0001 dB
-      // of running to 1.5 × RT60, as the piano does, at 40 % of the time: preparing is quicker to start)
-      s.late.set(d.rt, d.rt * d.hfRatio, 1.f, 1);
-      double et = 0, e1 = 0, e2 = 0;
-      const int n = static_cast<int>(d.rt * 0.6f * sr), w = static_cast<int>(d.rt * 0.1f * sr);
-      float zl = 0, zr = 0;
-      for (int i = 0; i < n; ++i) {
-        float a = i == 0 ? 1.f : 0.f, ol, orr;
-        s.late.process(a, a, ol, orr);
-        zl = zl * wc + (1 - wc) * ol;
-        zr = zr * wc + (1 - wc) * orr;
-        const double e = 0.5 * (zl * zl + zr * zr);
-        et += e;
-        if (i >= n - w) e2 += e;
-        else if (i >= n - 2 * w) e1 += e;
-      }
-      if (e1 > 0 && e2 < e1) et += e2 * (e2 / e1) / (1 - e2 / e1);
-      s.late.clear();
-      // every space the same energy for an impulse (early + tail = 1), split by erDb
-      double erShare = std::pow(10.0, d.erDb / 10.0), total = (1.0 + erShare) * std::pow(10.0, -d.trimDb / 10.0);
-      s.lateGain = static_cast<float>(std::sqrt(1.0 / total / std::max(et, 1e-12)));
-      s.erGain = static_cast<float>(std::sqrt(erShare / total / std::max(el, 1e-12)));
+      s.early.shareImpulse(b.early);
+      s.late = b.late;
+      s.erGain = b.erGain;
+      s.lateGain = b.lateGain;
       s.feed = 0;
       s.ringing = 0;
       s.idle = true;
