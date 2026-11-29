@@ -1087,6 +1087,23 @@ and the sequencer, so an arpeggiated or sequenced note keeps the level of the
 key that started it. A synth's `processEvents` can read it or set it on events
 it creates.
 
+**A synth that sounds in `processGlobal`** (its voices silent, as key
+trackers for a physical model) gets no zone level from the engine: the voices
+it would scale make no sound. It reads `e.gain` on each note-on in
+`processEvents` and applies it itself, **as a level, not a velocity**, so a
+crossfade keeps the timbre: scale what that note puts out (a string's output,
+say) by its gain, ramped if it can change while the note sounds. `--check`
+(§10) plays every preset through a zone at −12 dB and fails unless it's at
+least 9 dB quieter than at 0 dB, so a synth that forgets is caught.
+
+```cpp
+void processEvents(EventContext& ctx) override {
+  for (auto& e : ctx.in())
+    if (e.isNoteOn()) strings[stringFor(e)].noteLevel = e.gain;   // applied in processGlobal
+  // …
+}
+```
+
 **Changing the layout.** `setLayout()` can be called while playing from one
 control thread; the audio thread picks it up at the next block (a triple
 buffer, nothing locks), and level, pan, mute and solo changes ramp over the
@@ -2122,7 +2139,9 @@ applies to every part, and `"msg"` events aren't available. `--check` also
 loads every `multis/*.json`: no warnings, a save/load round trip, sound from
 each zone alone, silence after all-notes-off, the same loudness at block
 sizes 512 and 37, and no allocation on the audio thread. And it renders every
-preset as the only part of a multi, which must match the engine exactly.
+preset as the only part of a multi, which must match the engine exactly, and
+through a zone at −12 dB, which must be at least 9 dB quieter (a synth that
+sounds in `processGlobal` applies `MidiEvent::gain` itself, §5b).
 
 ```
 python3 synthkit/tools/stress.py build/<name>_render 100 --multi multis/<multi>.json delay.mix=0
