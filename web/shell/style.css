@@ -615,6 +615,18 @@ button, input, select { font: inherit; color: inherit; }
 .add-voice-select { min-width: 16em; }
 .add-voice-note { font-size: 12px; color: var(--ink-soft); }
 .layers[hidden] { display: none; }
+/* The Room: the shared bus (bus.js) */
+.room[hidden] { display: none; }
+.room-state { color: var(--ink-soft); font-weight: 400; }
+.room-ctls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.room-ctls .ctl { min-width: 56px; }
+.room-ctls .ctl-label, .room-ctls .ctl-value { font-size: 11px; }
+.room:not(.is-on) .room-ctls .ctl:not(.ctl-toggle) { opacity: 0.55; }
+/* A voice's send to the Room, and Own (its own effects instead) */
+.voice-send { display: flex; align-items: center; gap: 6px; }
+.voice-send[hidden] { display: none; }
+.voice-send.is-idle .ctl { opacity: 0.45; }
+.voice-own { width: auto; padding: 0 6px; font-size: 11px; }
 .layers .zones { margin-top: 0; padding: 0; border: 0; background: none; }
 .sound-tag { font-size: 0.6875rem; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 @media (max-width: 720px) {

@@ -104,6 +104,17 @@ class VoiceContext {
   detail::Slot* slot_ = nullptr;
 };
 
+// A Multi's shared effects bus (API.md §5b), as one part sees it. Read-only.
+// In a plain engine, or a part playing through its own effects, `shared` is
+// false and the rest is the bus's settings (or the defaults).
+struct BusInfo {
+  bool shared = false;     // this part plays into the multi's bus: write ctx.send(), skip your own room
+  int space = 2;           // dsp::kReverbSpaces index
+  float levelDb = -120;    // the bus's level (dB; 0 dB is a wet gain of kBusWet, 0.25)
+  float wetGain = 0;       // the same as the gain on the reverb's output
+  float decay = 1, size = 1;
+};
+
 // What processGlobal sees.
 class GlobalContext {
  public:
@@ -119,6 +130,11 @@ class GlobalContext {
   void setSource(ModSource s, float v); // global value of a custom source
   // Send a message to the page (API.md §9b). False if the queue is full.
   bool post(MessageId m, std::initializer_list<float> values = {});
+  // The shared effects bus (API.md §5b). send(): this block's send signal,
+  // zeroed on the first call; ADD into it. When it's never called, the kit
+  // sends the part's output. Always valid; used only when bus().shared.
+  const BusInfo& bus() const;
+  Buffer send();
   const Transport& transport() const;
   double sampleRate() const;
   int frames() const { return frames_; }
@@ -194,6 +210,7 @@ class EventContext {
   };
   Messages messages() const;
   bool post(MessageId m, std::initializer_list<float> values = {});
+  const BusInfo& bus() const;                           // the shared effects bus (API.md §5b)
 
  private:
   friend struct detail::Core;

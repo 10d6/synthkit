@@ -1,6 +1,8 @@
 // Headless-Chromium checks for the sound bar and the rack (API.md §5b, §9)
 // on a synth with features.multi:
-//   node web/test/multi-test.cjs <synth.html> <out dir> [multi scenario.json]
+//   node web/test/multi-test.cjs <synth.html> <out dir> [multi scenario.json …]
+// The first scenario is written as web-render.f32, the others as
+// web-render-<name>.f32, for web/test/compare.py against the native renderer.
 // Voices (strips, opening, adding, removing, renaming) and their independent
 // state, the zone editor (fields, dragging,
 // keyboard), undo, saved multis, the session, edits reaching the audio
@@ -11,7 +13,7 @@ const fs = require("fs");
 const path = require("path");
 
 async function main() {
-  const [html, outDir, scenarioPath] = process.argv.slice(2);
+  const [html, outDir, ...scenarioPaths] = process.argv.slice(2);
   fs.mkdirSync(outDir, { recursive: true });
   const url = "file://" + path.resolve(html);
   const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -49,7 +51,7 @@ async function main() {
   check(rs.voices === 1 && rs.open[0] && !rs.layers && !rs.flags && !rs.remove && await page.locator(".add-voice").isVisible() &&
     await ev(() => document.querySelector(".voice-pick").hidden),
     "one voice: open, no Layers and splits, mute/solo, × or preset picker (the sound bar picks); Add voice below it", rs);
-  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 3, "factory multis are embedded in the page");
+  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 4, "factory multis are embedded in the page");
   // The strip, left to right.
   const order = await ev(() => {
     const strip = document.querySelector(".voice-strip");
@@ -479,9 +481,65 @@ async function main() {
   });
   check(levels[48] > 0.01 && levels[48] / Math.max(levels[72], 1e-9) > 100, "a split rendered in the worklet: the low key is loud, the high key (part 2, −50 dB) is quiet", levels);
 
+  // ---- the Room: the shared bus (API.md §5b) ----------------------------------------
+  const room = await ev(() => {
+    const sk = window.synthkit, m = sk.model;
+    const entry = m.info.multis.find((e) => e.path.endsWith("pluck-and-pad-in-a-hall.json"));
+    m.loadMulti(entry.multi, { label: "the hall" });
+    sk.app.rack.soundLoaded();
+    const panel = document.querySelector(".room");
+    return {
+      shown: !!panel && !panel.hidden && !document.querySelector(".room-body").hidden,
+      state: panel ? panel.querySelector(".room-state").textContent : "",
+      spaces: (m.info.spaces || []).length,
+      sends: [...document.querySelectorAll(".voice-send")].filter((e) => !e.hidden).length,
+      knobs: document.querySelectorAll(".room-ctls .ctl").length,
+      bus: m.layout().bus,
+    };
+  });
+  check(room.shown && /Hall/.test(room.state) && room.spaces === 5 && room.sends === 2 && room.knobs === 9 && room.bus.on && room.bus.level === 0,
+    "a multi with the room on shows the Room (on, Hall) and a Send on each voice", room);
+  await page.screenshot({ path: path.join(outDir, "multi-room.png"), fullPage: true });
+
+  const roomEdits = await ev(async () => {
+    const sk = window.synthkit, m = sk.model, lm = sk.app.rack.room.lm;
+    lm.set("level", -12);
+    lm.set("space", 3);
+    const afterKnobs = m.layout().bus;
+    const state = document.querySelector(".room-state").textContent;
+    await new Promise((r) => setTimeout(r, 800));   // later than quick repeats, which merge into one step
+    document.querySelectorAll(".voice-own")[0].click();
+    const own = m.layout().parts[0].fx;
+    const idle = document.querySelectorAll(".voice-send")[0].classList.contains("is-idle");
+    m.history.undo();
+    const undone = m.layout().parts[0].fx;
+    sk.app.rack.rows[1].sendModel.set("send", -40);   // the bottom of voice 2's Send: off
+    const off = m.layout().parts[1].send;
+    return { level: afterKnobs.level, space: afterKnobs.space, own, idle, undone: undone === undefined, off, state, still: m.layout().bus.space };
+  });
+  check(roomEdits.level === -12 && roomEdits.space === "Cathedral" && /Cathedral/.test(roomEdits.state),
+    "the Room's knobs change the multi's bus (level, space)", roomEdits);
+  check(roomEdits.own === "own" && roomEdits.idle && roomEdits.undone && roomEdits.still === "Cathedral", "Own sends a voice through its own effects (its Send greys out), and undoes", roomEdits);
+  check(roomEdits.off === -120, "a Send at the bottom of its knob is off", roomEdits);
+
+  const roomSound = await ev(async () => {
+    const sk = window.synthkit;
+    const multi = sk.model.multiSave();
+    const rms = (a, from, to) => { let s = 0; for (let i = from; i < to; i++) s += a[i] * a[i]; return Math.sqrt(s / (to - from)); };
+    const tail = async (on) => {
+      const mm = JSON.parse(JSON.stringify(multi));
+      mm.bus.on = on;
+      for (const p of mm.parts) p.patch.params["delay.mix"] = 0;   // only the room rings on
+      const r = await sk.renderOffline({ multi: JSON.stringify(mm), seconds: 3, events: [{ t: 0, d: [0x90, 72, 100] }, { t: 0.3, d: [0x80, 72, 64] }] });
+      return rms(r.left, 48000 * 1.5, 48000 * 2.5);
+    };
+    return { on: await tail(true), off: await tail(false) };
+  });
+  check(roomSound.on > 1e-4 && roomSound.on > roomSound.off * 10, "rendered in the worklet, the room rings on after the notes; without it, they stop", roomSound);
+
   // A multi scenario (the render tool's format) through the worklet, written
   // for comparison with the native renderer.
-  if (scenarioPath) {
+  for (const [si, scenarioPath] of scenarioPaths.entries()) {
     const sc = JSON.parse(fs.readFileSync(scenarioPath, "utf8"));
     const out = await ev(async (sc) => {
       const sk = window.synthkit;
@@ -492,8 +550,9 @@ async function main() {
     }, sc);
     const n = out.left.length, buf = Buffer.alloc(n * 8);
     for (let i = 0; i < n; i++) { buf.writeFloatLE(out.left[i], i * 8); buf.writeFloatLE(out.right[i], i * 8 + 4); }
-    fs.writeFileSync(path.join(outDir, "web-render.f32"), buf);
-    pass(`multi scenario rendered through the worklet: ${(n / 48000).toFixed(2)} s`);
+    const file = si === 0 ? "web-render.f32" : `web-render-${path.basename(scenarioPath, ".json")}.f32`;
+    fs.writeFileSync(path.join(outDir, file), buf);
+    pass(`multi scenario ${path.basename(scenarioPath)} rendered through the worklet: ${(n / 48000).toFixed(2)} s`);
   }
 
   check(errors.length === 0, "no console errors", errors);

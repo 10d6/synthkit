@@ -152,6 +152,10 @@ SK_EXPORT(sk_info) const char* sk_info() {
   sk::Json scales = sk::Json::array();
   for (int i = 0; i < sk::multiScaleCount(); ++i) scales.push(sk::multiScaleName(i));
   j["scales"] = scales;
+  // The shared bus's spaces (API.md §5b, §8b), in kReverbSpaces order.
+  sk::Json spaces = sk::Json::array();
+  for (int i = 0; i < sk::dsp::kReverbSpaceCount; ++i) spaces.push(sk::dsp::kReverbSpaces[i].name);
+  j["spaces"] = spaces;
   j["custom"] = sk::Json(gEngine->customIds());
   j["messages"] = sk::Json(gEngine->messageIds());
   sk::Json mod = sk::Json::object();

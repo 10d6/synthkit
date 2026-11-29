@@ -1,0 +1,26 @@
+{
+  "multi": "pluck-and-pad-in-a-hall",
+  "length": 10,
+  "events": [
+    { "t": 0, "on": 48 },
+    { "t": 0, "on": 72 },
+    { "t": 1, "off": 48 },
+    { "t": 1, "off": 72 },
+    { "t": 1.5, "on": 79 },
+    { "t": 1.7, "off": 79 },
+    { "t": 2, "on": 55 },
+    { "t": 2, "on": 76 },
+    { "t": 2.6, "off": 55 },
+    { "t": 2.6, "off": 76 }
+  ],
+  "expect": {
+    "soundBy": 0.05,
+    "silentAfter": 9.5,
+    "limiterBelow": 1,
+    "levelAt": [
+      { "t": 0.5, "above": -50 },
+      { "t": 1.8, "above": -60 },
+      { "t": 4.0, "above": -80 }
+    ]
+  }
+}

@@ -452,7 +452,8 @@ uses the result.
 per control block after the voices are mixed, and edits `io` in place (reverb,
 delay, chorus…). `GlobalContext` has `get/choice/on/ramp`, `modwheel()`,
 `cc(n)`, `activeVoices()`, `lfo(n)`, `shape(n)`, `setSource(src, v)` (§6),
-`post(message, {values})` (§9b), `transport()`, `sampleRate()`.
+`post(message, {values})` (§9b), `bus()` and `send()` (a multi's shared
+effects bus, §5b), `transport()`, `sampleRate()`.
 
 **Escape hatches.** The kit's defaults are meant to be overridden when a synth
 needs something unusual:
@@ -521,6 +522,7 @@ void processEvents(EventContext& ctx) override {
 | `ctx.setSource(src, v)` | set a custom mod source's global value (§6) |
 | `ctx.setParam(p, value)` | move a parameter: in effect from the start of this block (unlike a `cc()` mapping, which moves at the CC's own sample, §3); the page and the host follow |
 | `ctx.messages()`, `ctx.post(m, {values})` | messages from the page since the last block, and sending one back (§9b) |
+| `ctx.bus()` | a multi's shared effects bus, as this part sees it (§5b) |
 
 Events are `MidiEvent`s (`type`, `note`, `vel`, `gain` (§5b), `cc`, `value`, `channel`,
 `sample`, `beat`, `tag`, `arp` and `arpLane` (§4b), `input`, plus `isNoteOn()`, `isNoteOff()`, `isCC(n)`). Build
@@ -1150,7 +1152,14 @@ undoable step. A zone is always selected: at first the zone of the voice last
 edited (its panels, its strip, its name), else of the voice last added, else
 of the last voice. A voice's own *Transpose* (its strip) is the one to use;
 the editor shows a zone's `transpose` only when it has one (from an older or
-hand-written multi), so it can be seen and set back to 0. The session restores
+hand-written multi), so it can be seen and set back to 0. Under it, the
+**Room** holds the shared bus: on/off, Space, Level, Decay, Size, Damping,
+Pre-delay, Low cut and High cut (its header says the space, or "off"; open or
+closed is saved like *Layers and splits*, `ui.roomOpen`). Each voice's strip
+has a **Send** knob (its bottom is off) and **Own** (the voice plays through
+its own effects, not the room); the Send greys out while it does nothing. The
+room being on, or a send or Own set, makes the sound a multi (*Save* keeps a
+multi). The page's info has the spaces' names (`spaces`). The session restores
 the sound, its name, its selected part and each part's preset. A synth's own page (§9a) mounts the sound bar with
 `sk.mount(el, "presets")` and the rack with `sk.mount(el, "rack")`;
 `sk.presets` works on the selected part's patch, and `sk.part` /
@@ -1165,15 +1174,74 @@ sees every part's parameters: part 1 keeps the synth's own IDs and names
 part's level and pan are `p<n>.master` and `p<n>.sk.pan`. Each part also has
 host parameters `mix.p<n>.mute` and `.solo` ("P<n> Mute", "P<n> Solo"), kept
 in step with the layout: the host moving one changes the layout (the page
-follows), and the window changing it moves the parameter. Zones, fades and channels are not host parameters; they are saved
+follows), and the window changing it moves the parameter. The shared bus adds
+`mix.p<n>.send` ("P<n> Send", −40…+6 dB, off at the bottom) and
+`mix.bus.on`, `.space`, `.level`, `.decay`, `.size` and `.damping` ("Room
+On", "Room Space"…), listed after every part's mute and solo so the older
+parameters keep their places, and kept in step the same way. Own effects and
+the bus's pre-delay and filters are saved with the project, not automatable. Zones, fades and channels are not host parameters; they are saved
 with the project. The project stores a whole multi (see Plugins, below), and
 a project saved before the multi loads into part 1 alone. Adding a voice in
 the window (it becomes part 1) moves every part down a place, and removing
 one moves the parts after it up a place, their host parameters with them:
 automation stays with the place (`p3.…` drives whatever is now part 3).
 
-**Not here yet.** Program change, round-robin, keyswitches, per-part outputs and a shared
-effects bus.
+**The shared bus.** A multi has one shared effects bus, a `dsp::Reverb`
+(§8b) that every part sends to, so a quartet has one room (and one room's
+cost) instead of four. It's **off by default**, so a multi without one, and a
+multi of one part, sound exactly as before. `MultiLayout::bus`
+(`BusSettings`) holds `on`, `space` (a `kReverbSpaces` index, Hall by
+default), `levelDb` (−120…+6; 0 dB is a wet gain of `kBusWet`, 0.25: a clear
+room, about 10 dB under the dry sound for held notes), `decay` (×, 0.25…4),
+`size` (×, 0.5…2), `damping` (0…100), `predelayMs`, `lowCutHz` and
+`highCutHz`. Each part's `PartSettings` has `sendDb` (−120…+6, default 0:
+everything) and `ownFx`. Level, send, mute and solo changes ramp over a block.
+After the last note the room rings out and stops, costing nothing.
+
+- **A part's send is post-fader.** The kit sends the part's output (after
+  `processGlobal`) through the part's `master` and `sk.pan`, then its mute or
+  solo, at `sendDb`. So a kit synth needs nothing: its own effects (Basic's
+  delay) stay, and their output goes to the room too.
+- **A part on its own effects** (`ownFx`, or any part while the bus is off)
+  sends nothing and plays exactly as it would without a bus.
+- **A synth that makes its own room** reads `ctx.bus()` (`BusInfo`) in
+  `processGlobal` or `processEvents`. `bus().shared` is true when this part
+  plays into the bus: then it skips its own reverb and, if what should reach
+  the room isn't its output (a body's radiated power, say), writes that into
+  `ctx.send()`, a zeroed buffer of the block's frames to ADD into. A synth
+  that calls `send()` replaces the kit's send for that block; the kit still
+  applies `master`, `sk.pan`, mute, solo and `sendDb` to it. When `shared` is
+  false, it runs its own room as before and `send()` is ignored (it's always
+  safe to call). `bus()` also gives `space`, `levelDb`, `wetGain` (the gain
+  on the reverb's output), `decay` and `size`, for things like a distance trim.
+
+```cpp
+void processGlobal(GlobalContext& ctx, Buffer& io) override {
+  if (ctx.bus().shared) {
+    Buffer s = ctx.send();
+    for (int i = 0; i < s.frames; ++i) s.add(i, roomFeedL[i], roomFeedR[i]);
+  } else {
+    runOwnRoom(io);                     // as before the bus
+  }
+}
+```
+
+In a saved multi the bus is `"bus"` (left out while it's at its defaults),
+and a part's send and own effects are `"send"` (dB, left out at 0) and
+`"fx": "own"`:
+
+```json
+"parts": [ { "preset": "Plucks/pluck" }, { "preset": "Pads/warm-pad", "send": -4, "fx": "own" } ],
+"bus": { "on": true, "space": "Hall", "level": 0, "decay": 1.2, "size": 1, "damping": 55,
+         "predelay": 12, "lowCut": 20, "highCut": 20000 }
+```
+
+`space` is a space's name (`kReverbSpaces[i].name`); an unknown one warns and
+plays the Hall. `--check` (§10) checks that a factory multi with the bus on
+is heard: its render minus the same render with the bus off, against the dry
+sound.
+
+**Not here yet.** Program change, round-robin, keyswitches and per-part outputs.
 
 ## 6. Modulation
 
@@ -1515,6 +1583,10 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
   mix 0 costs nothing. Changing `type` fades the input over to the new space in
   10 ms while the old one rings out.
 - **Cost**: about 2.6 % of a native core for one space; two while one rings out.
+- **In a multi**, the kit has one of these as the shared bus (§5b). A synth
+  with its own room that can be a multi checks `ctx.bus().shared` and, when
+  it's set, writes its room's feed into `ctx.send()` instead of running its
+  own: one room for every part, never two.
 
 ## 9. UI layout
 

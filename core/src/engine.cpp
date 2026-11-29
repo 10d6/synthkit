@@ -262,6 +262,12 @@ struct Core {
   std::vector<char> smoothed;
   std::array<float, kControlBlock> scratchL{}, scratchR{};
   std::vector<float> mixL, mixR;
+  // The shared effects bus (API.md §5b): what the Multi says, and this block's send.
+  BusInfo bus;
+  std::vector<float> sendL, sendR;
+  std::array<float, kControlBlock> sendScratchL{}, sendScratchR{};
+  bool sendOut = false;      // this block writes a send (a Multi asked, and bus.shared)
+  bool sendTouched = false;  // the synth called ctx.send() in this control block
 
   float modwheel = 0, aftertouch = 0, bend = 0, bendTarget = 0;
   float ccs[128] = {};
@@ -503,6 +509,8 @@ struct Core {
     }
     mixL.assign(static_cast<std::size_t>(maxBlock), 0);
     mixR.assign(static_cast<std::size_t>(maxBlock), 0);
+    sendL.assign(static_cast<std::size_t>(maxBlock), 0);
+    sendR.assign(static_cast<std::size_t>(maxBlock), 0);
     inEv.assign(1024, {});
     ccMoves.assign(inEv.size(), {});
     outEv.assign(static_cast<std::size_t>(1024 + info.features.eventQueue), {});
@@ -557,13 +565,16 @@ struct Core {
 
   // ------------------------------------------------------------ process
 
-  void process(float* const* outs, int nOut, int total, const MidiEvent* ev, int nEv, const HostTransport& host) {
+  void process(float* const* outs, int nOut, int total, const MidiEvent* ev, int nEv, const HostTransport& host,
+               float* const* sends = nullptr) {
     ScopedNoDenormals nd;
     epoch.blocks.fetch_add(1, std::memory_order_acq_rel);
+    if (sends) for (int c = 0; c < 2; ++c) std::memset(sends[c], 0, sizeof(float) * static_cast<std::size_t>(total));
     if (!prepared) {
       for (int c = 0; c < nOut; ++c) std::memset(outs[c], 0, sizeof(float) * static_cast<std::size_t>(total));
       return;
     }
+    sendOut = sends != nullptr && bus.shared;
     for (int i = 0; i < nEv; ++i) {
       log.record(ev[i], samplesDone + static_cast<uint64_t>(std::max(ev[i].sample, 0)));
       if (ev[i].isNoteOn()) nNoteOns.fetch_add(1, std::memory_order_relaxed);
@@ -575,6 +586,11 @@ struct Core {
       int first = ei;
       while (ei < nEv && ev[ei].sample < done + n) ++ei;
       block(outs, nOut, done, n, ev + first, ei - first, host);
+      if (sendOut)
+        for (int i = 0; i < n; ++i) {
+          sends[0][done + i] = sendL[static_cast<std::size_t>(i)];
+          sends[1][done + i] = sendR[static_cast<std::size_t>(i)];
+        }
       done += n;
     }
     samplesDone += static_cast<uint64_t>(total);
@@ -717,6 +733,10 @@ struct Core {
 
     std::fill(mixL.begin(), mixL.begin() + n, 0.f);
     std::fill(mixR.begin(), mixR.begin() + n, 0.f);
+    if (sendOut) {
+      std::fill(sendL.begin(), sendL.begin() + n, 0.f);
+      std::fill(sendR.begin(), sendR.begin() + n, 0.f);
+    }
     int pos = 0, oi = 0, mi = 0;
     while (pos < n) {
       transport.beat = blockStart + pos / spb;
@@ -903,6 +923,7 @@ struct Core {
     gctx.values_ = gvals;
     gctx.prev_ = gprev;
     gctx.frames_ = len;
+    sendTouched = false;
     synth->processGlobal(gctx, io);
 
     Ramp master{dsp::dbToGain(gprev[pMaster]), dsp::dbToGain(gvals[pMaster]), len};
@@ -912,6 +933,18 @@ struct Core {
     Ramp panL{side(pan0, false), side(pan1, false), len}, panR{side(pan0, true), side(pan1, true), len};
     float peak = 0;
     const bool limit = limiterOn.load(std::memory_order_relaxed);
+    if (sendOut) {
+      // The part's send (API.md §5b): the synth's own (ctx.send()) or its
+      // output, through the same master and pan, so the send is post-fader.
+      const float* sl = sendTouched ? sendScratchL.data() : io.left;
+      const float* sr2 = sendTouched ? sendScratchR.data() : io.right;
+      for (int i = 0; i < len; ++i) {
+        const float g = master.at(i);
+        float l = sl[i] * g * panL.at(i), r = sr2[i] * g * panR.at(i);
+        sendL[static_cast<std::size_t>(pos + i)] = std::isfinite(l) ? l : 0.f;
+        sendR[static_cast<std::size_t>(pos + i)] = std::isfinite(r) ? r : 0.f;
+      }
+    }
     for (int i = 0; i < len; ++i) {
       float g = master.at(i);
       float l = io.left[i] * g * panL.at(i), r = io.right[i] * g * panR.at(i);
@@ -1527,6 +1560,16 @@ EventContext::Messages EventContext::messages() const {
   return {core_->msgIn.data(), core_->msgIn.data() + core_->msgCount};
 }
 double GlobalContext::sampleRate() const { return core_->sr; }
+const BusInfo& GlobalContext::bus() const { return core_->bus; }
+Buffer GlobalContext::send() {
+  const int n = std::clamp(frames_, 0, kControlBlock);
+  if (!core_->sendTouched) {
+    std::fill(core_->sendScratchL.begin(), core_->sendScratchL.begin() + n, 0.f);
+    std::fill(core_->sendScratchR.begin(), core_->sendScratchR.begin() + n, 0.f);
+    core_->sendTouched = true;
+  }
+  return Buffer{core_->sendScratchL.data(), core_->sendScratchR.data(), n};
+}
 
 EventContext::Range EventContext::in() const {
   return Range{core_->inEv.data(), core_->inEv.data() + core_->inCount};
@@ -1552,6 +1595,7 @@ void EventContext::trigger(int shape) {
   core_->mod.trigger(shape - 1, core_->transport, held.data(), static_cast<int>(held.size()));
 }
 double EventContext::sampleRate() const { return core_->sr; }
+const BusInfo& EventContext::bus() const { return core_->bus; }
 int EventContext::pending() const {
   int n = 0;
   for (auto& q : core_->queue) n += q.used;
@@ -1630,6 +1674,11 @@ void Engine::releaseResources() {
 void Engine::process(float* const* outs, int nOut, int frames, const MidiEvent* ev, int nEv, const HostTransport& t) {
   core_->process(outs, nOut, frames, ev, nEv, t);
 }
+void Engine::process(float* const* outs, int nOut, int frames, const MidiEvent* ev, int nEv, const HostTransport& t,
+                     float* const* sends) {
+  core_->process(outs, nOut, frames, ev, nEv, t, sends);
+}
+void Engine::setBus(const BusInfo& bus) { core_->bus = bus; }
 void Engine::allNotesOff() { core_->reqAllOff.store(1); }
 void Engine::setLimiterEnabled(bool on) { core_->limiterOn.store(on, std::memory_order_relaxed); }
 void Engine::advanceClock(int frames, const HostTransport& transport) { core_->advanceClock(frames, transport); }

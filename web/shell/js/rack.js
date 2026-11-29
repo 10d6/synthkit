@@ -8,7 +8,7 @@
 //
 // One voice outside a multi starts open; voices of a multi start closed. Add
 // voice (multi synths) turns one voice into a multi, or adds to one; a multi
-// gets Layers and splits (multi.js) at the top.
+// gets Layers and splits (multi.js) and the Room (bus.js: the shared bus) at the top.
 
 // The strip's settings: the patch's own parameters (API.md §3), so a voice
 // keeps them when it's saved, loaded or added from a preset.
@@ -90,10 +90,11 @@ class Rack {
     // voice that's one of these loses nothing, so it doesn't ask.
     this.kept = new Set();
     this.layers = this.multi ? new LayersPanel(app) : null;
+    this.room = this.multi ? new RoomPanel(app) : null;
     this.list = h("div", { class: "rack-voices" });
     this.addVoice = this.multi ? new AddVoice(this) : null;
-    // Top to bottom: Layers and splits, Add voice, then the voices (newest first).
-    this.root = h("div", { class: "rack" }, this.layers && this.layers.root, this.addVoice && this.addVoice.root, this.list);
+    // Top to bottom: Layers and splits, the Room, Add voice, then the voices (newest first).
+    this.root = h("div", { class: "rack" }, this.layers && this.layers.root, this.room && this.room.root, this.addVoice && this.addVoice.root, this.list);
     this.wasMulti = this.isMulti();
     this.openPart = this.wasMulti ? -1 : 0;
     this.build();
@@ -109,11 +110,14 @@ class Rack {
 
   get parts() { return this.multi ? this.model.layout().parts.length : 1; }
 
-  // More than one voice, or one that doesn't play every key and velocity:
-  // the multi's controls (Layers and splits, mute, solo, remove) show.
+  // More than one voice, or one that doesn't play every key and velocity, or
+  // the shared room on (or a voice's send set): the multi's controls (Layers
+  // and splits, the Room, mute, solo, send, remove) show, and Save keeps a multi.
   isMulti(l = this.multi ? this.model.layout() : null) {
     if (!l) return false;
     if (l.parts.length > 1) return true;
+    if (l.bus && l.bus.on) return true;
+    if (l.parts.some((pt) => pt && (typeof pt.send === "number" || pt.fx === "own"))) return true;
     const z = l.zones;
     if (z.length !== 1) return true;
     const [kl, kh] = z[0].key || [0, 127], [vl, vh] = z[0].vel || [1, 127];
@@ -139,6 +143,7 @@ class Rack {
     const multi = this.isMulti();
     this.root.classList.toggle("is-multi", multi);
     if (this.layers) this.layers.root.hidden = !multi;
+    if (this.room) this.room.root.hidden = !multi;
     for (const r of this.rows) r.showMulti(multi);
     if (this.addVoice) this.addVoice.refresh();
   }
@@ -347,6 +352,14 @@ class Rack {
     this.showOpen();
   }
 
+  // Own effects (API.md §5b): voice p skips the shared room.
+  setOwnFx(p) {
+    const l = this.model.layout();
+    if (!l.parts[p]) return;
+    if (l.parts[p].fx === "own") delete l.parts[p].fx; else l.parts[p].fx = "own";
+    this.model.setLayout(l);
+  }
+
   setFlag(p, flag) {
     const l = this.model.layout();
     if (!l.parts[p]) return;
@@ -451,6 +464,14 @@ class VoiceRow {
     this.pickSel.addEventListener("keydown", (e) => e.stopPropagation());
 
     this.muteBtn = h("button", { type: "button", class: "voice-flag", title: `Mute voice ${p + 1}`, "aria-label": `Mute voice ${p + 1}`, onclick: () => this.rack.setFlag(p, "mute") }, "M");
+    // Its send to the shared room (bus.js), and Own: its own effects instead.
+    this.sendModel = skSendModel(m, p);
+    this.unsubs.push(() => this.sendModel.destroy());
+    const sendKnob = new StripKnob(skLayoutApp(this.app, this.sendModel), this.sendModel.param("send"), { label: "Send", size: "small" });
+    this.unsubs.push(sendKnob.unsub);
+    this.ownBtn = h("button", { type: "button", class: "voice-flag voice-own", title: `Voice ${p + 1} plays through its own effects, not the shared room`,
+      "aria-label": `Own effects for voice ${p + 1}`, onclick: () => this.rack.setOwnFx(p) }, "Own");
+    this.sendBox = h("div", { class: "voice-send" }, sendKnob.root, this.ownBtn);
     this.soloBtn = h("button", { type: "button", class: "voice-flag", title: `Solo voice ${p + 1}`, "aria-label": `Solo voice ${p + 1}`, onclick: () => this.rack.setFlag(p, "solo") }, "S");
 
     const knob = (key, label, extra = {}) => {
@@ -502,7 +523,8 @@ class VoiceRow {
         knob("pan", "Pan"),
         this.transpose ? field("Transpose", this.transpose) : null,
         this.scale ? field("Scale", this.scale, this.key) : null,
-        knob("tune", "Tune", { origin: 440, info: "Fine tuning, in cents (A4 = 440 Hz at 0)." })),
+        knob("tune", "Tune", { origin: 440, info: "Fine tuning, in cents (A4 = 440 Hz at 0)." }),
+        this.sendBox),
       h("div", { class: "voice-end" }, this.saveCopyBtn, this.removeBtn));
 
     this.panelSlot = h("div", { class: "voice-panels" });
@@ -564,9 +586,14 @@ class VoiceRow {
       b.setAttribute("aria-pressed", String(on));
     }
     this.root.classList.toggle("is-muted", !!pt.mute);
+    const own = pt.fx === "own", busOn = !!(l.bus && l.bus.on);
+    this.ownBtn.classList.toggle("is-on", own);
+    this.ownBtn.setAttribute("aria-pressed", String(own));
+    this.sendBox.classList.toggle("is-idle", !busOn || own);   // the send does nothing: room off, or this voice's own effects
   }
   showMulti(multi) {
     this.muteBtn.parentNode.hidden = !multi;
+    this.sendBox.hidden = !multi;
     this.removeBtn.hidden = !multi;
     this.saveCopyBtn.hidden = !multi;
     this.pickRow.hidden = !multi;

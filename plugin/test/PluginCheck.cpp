@@ -259,6 +259,43 @@ int main(int argc, char** argv) {
       check(mute >= 0 && after["multi"]["parts"][0]["mute"].isBool() && after["multi"]["parts"][0]["mute"].boolean(),
             "a part muted from the host is muted in the saved multi", "host mute didn't reach the multi: " + juce::String(after["multi"]["parts"][0].dump(0)).substring(0, 200));
     }
+
+    // The shared bus (API.md §5b): its settings and each part's send are host
+    // parameters, and saved with the multi.
+    check(find("P1 Send") >= 0 && find("P" + juce::String(parts) + " Send") >= 0 && find("Room On") >= 0 && find("Room Space") >= 0 &&
+              find("Room Level") >= 0 && find("Room Decay") >= 0,
+          "each part's send and the shared room are host parameters (P1 Send, Room On, Room Level…)", "bus parameters missing");
+    check(find("P" + juce::String(parts) + " Solo") < find("P1 Send"), "the bus's parameters come after every part's mute and solo",
+          "a bus parameter moved an older parameter's place");
+    sk::Json roomy;
+    for (int i = 0; i < nMultis && roomy.isNull(); ++i) {
+      sk::Json j;
+      if (sk::Json::tryParse(multis[i].json, j) && j["bus"]["on"].boolean(false)) roomy = j;
+    }
+    if (!roomy.isNull()) {
+      auto mu = sk::makeMulti();
+      const auto lr = mu->load(roomy);
+      sk::Json wrapped = sk::Json::object();
+      wrapped["format"] = "synthkit-plugin-state";
+      wrapped["version"] = 2;
+      wrapped["multi"] = mu->save();
+      wrapped["ui"] = sk::Json::object();
+      setPluginState(*plugin, wrapped.dump(2));
+      sk::Json back;
+      sk::Json::tryParse(getPluginState(*plugin), back);
+      const int level = find("Room Level"), on = find("Room On");
+      check(lr.ok && back["multi"]["bus"].dump(0) == wrapped["multi"]["bus"].dump(0) && on >= 0 && params[on]->getValue() == 1.f,
+            "a multi's shared room loads as plugin state, saves back unchanged, and shows as Room On",
+            "bus state round trip differs: " + juce::String(back["multi"]["bus"].dump(0)).substring(0, 200));
+      // The host automates the room's level (0.5 is -17 dB on its -40…+6 dB range).
+      if (level >= 0) params[level]->setValueNotifyingHost(0.5f);
+      { juce::MidiBuffer none; buf.clear(); plugin->processBlock(buf, none); }
+      juce::MessageManager::getInstance()->runDispatchLoopUntil(250);
+      sk::Json after;
+      sk::Json::tryParse(getPluginState(*plugin), after);
+      check(level >= 0 && std::fabs(after["multi"]["bus"]["level"].number(0) + 17) < 0.01,
+            "the room's level automated from the host reaches the saved multi", "host room level didn't reach the multi: " + juce::String(after["multi"]["bus"].dump(0)));
+    }
   }
 
   plugin->releaseResources();

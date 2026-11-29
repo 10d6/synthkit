@@ -91,6 +91,14 @@ struct TestSynth : Synth {
     }
   }
   void onTransportJump(EventContext& ctx) override { ++jumps; Synth::onTransportJump(ctx); }
+  // The shared bus (API.md §5b): what the part was told, and a synth that
+  // writes its own send (here, an empty one).
+  BusInfo seenBus;
+  bool ownSend = false;
+  void processGlobal(GlobalContext& ctx, Buffer&) override {
+    seenBus = ctx.bus();
+    if (ownSend) ctx.send();
+  }
   std::vector<int> lastHeld;
   int allocateVoice(const NoteOn& n, VoicePool& pool) override {
     int i = pool.defaultAllocate(n);
@@ -2849,6 +2857,132 @@ TEST(multi_save_and_load) {
   CHECK(b.m->layout().parts == 2 && b.m->layout().zones.size() == 2);
   CHECK(b.m->part(1).patchMeta().name == "Two");
   CHECK(!b.m->save().contains("ui"));                            // a multi without one starts afresh
+}
+
+// ---- the shared effects bus (API.md §5b)
+
+static std::vector<float> busRun(std::function<void(MultiLayout&)> edit, int block = 256, long n = 48000 * 2,
+                                 std::function<void(MultiRig&)> rig = nullptr) {
+  MultiRig r(2, kMulti, block);
+  MultiLayout l;
+  l.parts = 2;
+  l.zones = {zone(0, 0, 63), zone(1, 64, 127)};
+  edit(l);
+  r.m->setLayout(l);
+  if (rig) rig(r);
+  return r.run(n, {{0, on(60)}, {100, on(72)}, {12000, off(60)}, {12000, off(72)}});
+}
+
+static double worstDiff(const std::vector<float>& a, const std::vector<float>& b) {
+  double w = a.size() == b.size() ? 0 : 1;
+  for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) w = std::max(w, static_cast<double>(std::fabs(a[i] - b[i])));
+  return w;
+}
+
+TEST(multi_bus_off_or_own_effects_change_nothing) {
+  auto dry = busRun([](MultiLayout&) {});
+  // Sends with the bus off, and the bus on with every part on its own effects: as before, sample for sample.
+  CHECK(worstDiff(dry, busRun([](MultiLayout& l) { l.part[0].sendDb = 0; l.part[1].sendDb = 0; })) == 0);
+  CHECK(worstDiff(dry, busRun([](MultiLayout& l) {
+    l.bus.on = true;
+    for (int p = 0; p < 2; ++p) { l.part[static_cast<std::size_t>(p)].sendDb = 0; l.part[static_cast<std::size_t>(p)].ownFx = true; }
+  })) == 0);
+  // The bus on but no part sending: nothing reaches it.
+  CHECK(worstDiff(dry, busRun([](MultiLayout& l) { l.bus.on = true; l.part[0].sendDb = -120; l.part[1].sendDb = -120; })) == 0);
+}
+
+TEST(multi_bus_adds_a_room_that_rings_out) {
+  auto dry = busRun([](MultiLayout&) {}, 256, 48000 * 8);
+  auto wet = busRun([](MultiLayout& l) { l.bus.on = true; l.bus.space = 2; l.bus.levelDb = 0; }, 256, 48000 * 8);   // sends default to 0 dB
+  CHECK(worstDiff(dry, wet) > 1e-3);
+  // After the notes have faded (released at 0.25 s), the room is still sounding…
+  CHECK(rmsDb(dry, 48000, 60000) < -100);
+  CHECK(rmsDb(wet, 48000, 60000) > -70);
+  // …and stops: Hall's RT60 is 2.2 s, so by 7 s it has rung out to silence.
+  CHECK(rmsDb(wet, 48000 * 7, 48000 * 8) < -120);
+  bool finite = true;
+  for (float v : wet) finite = finite && std::isfinite(v);
+  CHECK(finite);
+}
+
+TEST(multi_bus_send_level_and_mute) {
+  // The room alone: the render minus the same render with the bus off (part 1 sends nothing).
+  auto room = [](float send, bool mute) {
+    auto wet = busRun([&](MultiLayout& l) { l.bus.on = true; l.bus.levelDb = -6; l.part[1].sendDb = -120; l.part[0].sendDb = send; l.part[0].mute = mute; }, 256, 48000 * 2);
+    auto dry = busRun([&](MultiLayout& l) { l.part[0].mute = mute; }, 256, 48000 * 2);
+    for (std::size_t i = 0; i < wet.size(); ++i) wet[i] -= dry[i];
+    return rmsDb(wet, 0, wet.size());
+  };
+  CHECK_NEAR(room(-6, false) - room(0, false), -6, 0.2);
+  CHECK(room(0, true) < -120);   // a muted part sends nothing
+}
+
+TEST(multi_bus_block_size_doesnt_matter) {
+  auto edit = [](MultiLayout& l) { l.bus.on = true; l.bus.levelDb = -6; l.part[0].sendDb = 0; l.part[1].sendDb = -3; };
+  auto a = busRun(edit, 512), b = busRun(edit, 37);
+  CHECK_NEAR(rmsDb(a, 0, static_cast<long>(a.size())), rmsDb(b, 0, static_cast<long>(b.size())), 0.1);
+  CHECK_NEAR(rmsDb(a, 20000, 60000), rmsDb(b, 20000, 60000), 0.1);
+}
+
+TEST(multi_bus_synth_writes_its_own_send) {
+  // A synth that writes its send (an empty one here) replaces the kit's: no room.
+  auto edit = [](MultiLayout& l) { l.bus.on = true; l.bus.space = 3; l.bus.levelDb = -3; l.part[0].sendDb = 0; l.part[1].sendDb = 0; };
+  BusInfo seen;
+  auto out = busRun(edit, 256, 48000 * 2, [&](MultiRig& r) {
+    for (int p = 0; p < 2; ++p) static_cast<TestSynth&>(r.m->part(p).synth()).ownSend = true;
+  });
+  CHECK(worstDiff(out, busRun([](MultiLayout&) {})) == 0);
+  // What the part is told.
+  MultiRig r(2);
+  MultiLayout l;
+  l.parts = 2;
+  l.zones = {zone(0, 0, 127)};
+  edit(l);
+  l.part[1].ownFx = true;
+  r.m->setLayout(l);
+  r.run(256);
+  seen = static_cast<TestSynth&>(r.m->part(0).synth()).seenBus;
+  CHECK(seen.shared && seen.space == 3 && seen.levelDb == -3.f);
+  CHECK(!static_cast<TestSynth&>(r.m->part(1).synth()).seenBus.shared);
+  // A plain engine: never shared, and send() is harmless.
+  Harness h(256, kMulti);
+  h.synth->ownSend = true;
+  h.run(1000, {{0, on(60)}});
+  CHECK(!h.synth->seenBus.shared);
+}
+
+TEST(multi_bus_saves_and_loads) {
+  MultiRig r(2);
+  MultiLayout l;
+  l.parts = 2;
+  l.zones = {zone(0, 0, 127), zone(1, 0, 127)};
+  l.bus.on = true;
+  l.bus.space = 1;
+  l.bus.levelDb = -9;
+  l.bus.decay = 1.5f;
+  l.bus.lowCutHz = 5;            // corrected to 20
+  l.part[0].sendDb = -4;
+  l.part[1].ownFx = true;
+  r.m->setLayout(l);
+  CHECK(r.m->layout().bus.lowCutHz == 20.f);
+  Json j = r.m->save("Room");
+  CHECK(j["bus"]["space"].string() == "Chamber" && j["bus"]["on"].boolean(false));
+  CHECK(j["parts"][0]["send"].number(0) == -4 && j["parts"][1]["fx"].string() == "own");
+  MultiRig r2(2);
+  CHECK(r2.m->load(j).ok);
+  const MultiLayout& g = r2.m->layout();
+  CHECK(g.bus.on && g.bus.space == 1 && g.bus.levelDb == -9.f && g.bus.decay == 1.5f);
+  CHECK(g.part[0].sendDb == -4.f && !g.part[0].ownFx && g.part[1].ownFx);
+  // A multi from before the bus: off, and nothing sent.
+  Json old = Json::parse(R"({"format":"sk.multi","synth":"test","parts":[{"patch":{}}]})");
+  CHECK(r2.m->load(old).ok);
+  CHECK(!r2.m->layout().bus.on && r2.m->layout().part[0].sendDb == 0.f);
+  CHECK(!r2.m->layoutJson().contains("bus"));
+  // An unknown space warns.
+  Json bad = r.m->layoutJson();
+  bad["bus"]["space"] = "Cave";
+  auto w = r2.m->setLayoutJson(bad);
+  CHECK(w.size() == 1 && r2.m->layout().bus.space == 2);
 }
 
 TEST(multi_needs_the_feature) {
