@@ -1890,7 +1890,8 @@ export function register(sk) {
     // ctx.noteOn(note, vel), ctx.noteOff(note, vel?)   vel 1–127; noteOff's is the key-up velocity (default 64)
     // ctx.onMeter(sourceId, fn)    live value of any mod source (~30 times a second, playing or not)
     // ctx.enabled(id), ctx.onEnabled(id, fn)   whether a parameter is greyed out (above)
-    // ctx.send(messageId, ...values), ctx.onMessage(messageId, fn)   messages (§9b)
+    // ctx.send(messageId, ...values), ctx.onMessage(messageId, fn, opts?)   messages (§9b)
+    // ctx.sendTo(part, messageId, ...values)   in a multi; opts { parts: "all" }: every part's (§9b)
     // ctx.arpGenerate(settings)    a generated arp/sequencer pattern (§4b)
     // ctx.toast(text, kind)
   });
@@ -1958,7 +1959,7 @@ export function mount(sk, root) {
   | `enabledWhen(id, (get) => bool, why?)`, `enabled(id)`, `onEnabled(id, fn)` | greying out (§9): a rule for a parameter (kit controls the page mounts follow it), and following its state for the page's own controls |
   | `custom(id)`, `setCustom(id, v)`, `onCustom(id, fn)` | custom state (§5a) |
   | `undo()`, `redo()`, `onHistory(fn)`, `batch(label, fn)` | undo and redo (§9): every `set`, `setCustom` and preset load is recorded. `onHistory` gets `{ canUndo, canRedo, undoLabel, redoLabel }` now and on each change; `batch` makes everything `fn` changes one step (`label` shows as "Undo *label*") |
-  | `send(id, ...values)`, `onMessage(id, fn)` | messages (§9b) |
+  | `send(id, ...values)`, `sendTo(part, id, ...values)`, `onMessage(id, fn, opts?)` | messages (§9b; in a multi, `sendTo` and `{ parts: "all" }` reach other parts) |
   | `arpGenerate(settings)` | a generated arpeggiator or sequencer pattern (§4b) |
   | `onMeter(sourceId, fn)` | a mod source's value, ~30 times a second, whether or not anything is playing (a synth's own source makes a good gauge) |
   | `onMeters(fn)` | every meter frame (`voices`, `peak`, `beat`, `playing`, `bpm`, …) |
@@ -2038,11 +2039,13 @@ and the page (or a custom widget) sends and listens: `sk.send("treadle.left",
   "values": [1] }`.
 - **In a multi** each part is its own engine with its own queues, and every
   part's messages reach the page (none waits, or fills up, while another
-  part is selected). `sk.onMessage(id, fn)` hears **the selected part's**,
-  as the page edits that part. With `{ parts: "all" }` it hears every part's,
+  part is selected). `sk.onMessage(id, fn)`, and a widget's
+  `ctx.onMessage(id, fn)` (§9), hear **the selected part's**,
+  as the page edits that part. With `{ parts: "all" }` either hears every part's,
   with the part's number (0 = voice 1) after the values, so a widget can say
   which voice spoke. `sk.send` goes to the selected part; `sk.sendTo(part,
-  id, …values)` to another, or to `"all"`, every part in use. In a plain
+  id, …values)` to another, or to `"all"`, every part in use. A widget's
+  `ctx` has the same three, taking the same options. In a plain
   synth there's one part, 0, and all of these behave as `sk.send` and
   `sk.onMessage` do.
   ```js
