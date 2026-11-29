@@ -272,24 +272,32 @@ class App {
 
   // ---- messages (API.md §9b) -----------------------------------------------
 
-  sendMessage(id, values = []) {
+  // To the selected part (sk.send), or to `to`: a part's number, or "all",
+  // every part in use (sk.sendTo).
+  sendMessage(id, values = [], to = null) {
     const i = this.messageIds.indexOf(id);
     if (i < 0) { console.warn(`[synthkit] no message "${id}" (declare it in defineMessages)`); return false; }
     const v = Array.from(values, Number).slice(0, 4);
-    if (!this.audio.node) { this.startAudio().then(() => this.audio.send({ t: "msg", i, v })); return true; }
-    this.audio.send({ t: "msg", i, v });
+    const msg = to === null ? { t: "msg", i, v, p: this.model.part || 0 } : { t: "msg", i, v, to: to === "all" ? -1 : Math.max(0, Math.round(Number(to)) || 0) };
+    if (!this.audio.node) { this.startAudio().then(() => this.audio.send(msg)); return true; }
+    this.audio.send(msg);
     return true;
   }
-  onMessage(id, fn) {
+  // fn(...values): the selected part's messages; with { parts: "all" },
+  // every part's, as fn(...values, part).
+  onMessage(id, fn, opts = {}) {
     if (!this.messageSubs.has(id)) this.messageSubs.set(id, new Set());
-    this.messageSubs.get(id).add(fn);
-    return () => this.messageSubs.get(id).delete(fn);
+    const sub = { fn, all: opts.parts === "all" };
+    this.messageSubs.get(id).add(sub);
+    return () => this.messageSubs.get(id).delete(sub);
   }
   receiveMessages(list) {
-    for (const [i, v] of list) {
+    const selected = this.model.part || 0;
+    for (const [i, v, part = 0] of list) {
       const id = this.messageIds[i];
-      for (const fn of this.messageSubs.get(id) || []) {
-        try { fn(...v); } catch (err) { console.error(err); }
+      for (const sub of this.messageSubs.get(id) || []) {
+        if (!sub.all && part !== selected) continue;
+        try { if (sub.all) sub.fn(...v, part); else sub.fn(...v); } catch (err) { console.error(err); }
       }
     }
   }
@@ -631,7 +639,8 @@ class App {
 
       // messages (API.md §9b)
       send: (id, ...values) => app.sendMessage(id, values),
-      onMessage: (id, fn) => app.onMessage(id, fn),
+      sendTo: (to, id, ...values) => app.sendMessage(id, values, to),
+      onMessage: (id, fn, opts) => app.onMessage(id, fn, opts),
 
       // meters: a mod source's live value, or the whole meter frame
       onMeter: (id, fn) => app.modMeters.onSource(id, fn),
@@ -799,7 +808,8 @@ class App {
       noteOn: (n, v = 100) => this.noteOn(n, v),
       noteOff: (n, v = 64) => this.noteOff(n, v),
       send: (id, ...values) => this.sendMessage(id, values),
-      onMessage: (id, fn) => this.onMessage(id, fn),
+      sendTo: (to, id, ...values) => this.sendMessage(id, values, to),
+      onMessage: (id, fn, opts) => this.onMessage(id, fn, opts),
       arpGenerate: (settings) => m.arpGenerate(settings),
       toast: (msg, kind) => this.toast(msg, kind),
     };

@@ -216,6 +216,26 @@ async function main() {
   await page.evaluate(() => window.synthkit.model.selectPart(0));
   check((await sent("select")).some((m) => m.p === 0), "selecting a part tells the plugin", `sent ${JSON.stringify(await sent())}`);
 
+  // Messages in a multi (API.md §9b): sk.send names the selected part,
+  // sk.sendTo a part or every part ("to": -1); a voice's answer carries its
+  // part, and only { parts: "all" } hears a part that isn't selected.
+  await clear();
+  const m14 = await page.evaluate(async (i) => {
+    const app = window.synthkit.app;
+    app.sendMessage("delay.clear");
+    app.sendMessage("delay.clear", [], 1);
+    app.sendMessage("delay.clear", [], "all");
+    const sel = [], all = [];
+    const off1 = app.onMessage("delay.cleared", () => sel.push(1));
+    const off2 = app.onMessage("delay.cleared", (...v) => all.push(v[v.length - 1]), { parts: "all" });
+    window.__deliver({ t: "msgs", list: [[i, [], 1], [i, [], 0]] });
+    off1(); off2();
+    return { sel: sel.length, all };
+  }, clearedIndex);
+  const sent14 = (await sent("msg")).map((m) => (m.to !== undefined ? `to ${m.to}` : `p ${m.p}`));
+  check(JSON.stringify(sent14) === JSON.stringify(["p 0", "to 1", "to -1"]), "sk.send goes to the selected part, sk.sendTo to a part or to all of them", `sent ${JSON.stringify(sent14)}`);
+  check(m14.sel === 1 && JSON.stringify(m14.all) === "[1,0]", "answers from the plugin carry their part: the selected part's listener hears only its own", JSON.stringify(m14));
+
   // Automation of part 2's knob while part 1 is shown: applied to part 2, not shown on part 1.
   await clear();
   const before14 = await get("filter.cutoff");

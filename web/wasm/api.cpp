@@ -33,9 +33,10 @@ float gStats[8] = {};
 // Mod meters, sized once in sk_init so reading them on the audio thread doesn't allocate.
 std::vector<float> gMeters;
 std::size_t gMeterSources = 0, gMeterParams = 0;
-// Messages to the page, drained after each block: [index, count, v0..v3] each.
-constexpr int kMsgBatch = 64;
-float gMsgOut[kMsgBatch * 6] = {};
+// Messages to the page, drained after each block from every part:
+// [part, index, count, v0..v3] each.
+constexpr int kMsgBatch = 64, kMsgStride = 7;
+float gMsgOut[kMsgBatch * kMsgStride] = {};
 
 const char* ret(std::string s) {
   gStr = std::move(s);
@@ -305,17 +306,33 @@ SK_EXPORT(sk_message) int sk_message(int index, int count, double a, double b, d
   const float v[4] = {static_cast<float>(a), static_cast<float>(b), static_cast<float>(c), static_cast<float>(d)};
   return gEngine->sendMessage(index, v, count) ? 1 : 0;
 }
-// Messages the engine posted since the last call: returns how many, laid out
-// in sk_message_buffer() as [index, count, v0, v1, v2, v3] each.
+// A message for one part, or (part -1) every part in use (API.md §9b). Returns
+// how many parts took it (a full queue drops it).
+SK_EXPORT(sk_message_to) int sk_message_to(int part, int index, int count, double a, double b, double c, double d) {
+  const float v[4] = {static_cast<float>(a), static_cast<float>(b), static_cast<float>(c), static_cast<float>(d)};
+  if (!gMulti) return gEngine->sendMessage(index, v, count) ? 1 : 0;
+  if (part >= 0) return gMulti->part(std::min(part, gMulti->maxParts() - 1)).sendMessage(index, v, count) ? 1 : 0;
+  int n = 0;
+  for (int p = 0; p < gMulti->layout().parts; ++p) n += gMulti->part(p).sendMessage(index, v, count) ? 1 : 0;
+  return n;
+}
+// Messages every part posted since the last call (so none fills up while
+// another is selected): returns how many, laid out in sk_message_buffer() as
+// [part, index, count, v0, v1, v2, v3] each.
 SK_EXPORT(sk_take_messages) int sk_take_messages() {
   int n = 0;
   sk::Message m;
-  while (n < kMsgBatch && gEngine->takeMessage(m)) {
-    float* o = gMsgOut + n * 6;
-    o[0] = static_cast<float>(m.id.index);
-    o[1] = static_cast<float>(m.count);
-    for (int i = 0; i < 4; ++i) o[2 + i] = m.values[static_cast<std::size_t>(i)];
-    ++n;
+  const int parts = gMulti ? gMulti->maxParts() : 1;
+  for (int p = 0; p < parts; ++p) {
+    sk::Engine& e = gMulti ? gMulti->part(p) : *gEngine;
+    while (n < kMsgBatch && e.takeMessage(m)) {
+      float* o = gMsgOut + n * kMsgStride;
+      o[0] = static_cast<float>(p);
+      o[1] = static_cast<float>(m.id.index);
+      o[2] = static_cast<float>(m.count);
+      for (int i = 0; i < 4; ++i) o[3 + i] = m.values[static_cast<std::size_t>(i)];
+      ++n;
+    }
   }
   return n;
 }

@@ -544,6 +544,43 @@ async function main() {
   const asSplit = await setUp("Split:");
   check(JSON.stringify(asSplit) === "[[0,59],[60,127]]", "Set up… → split still cuts at C4 (outside the keyswitches)", asSplit);
 
+  // ---- messages from every part (API.md §9b) ----------------------------------------
+  // Basic answers delay.clear with delay.cleared. Voice 1 selected; sk.onMessage
+  // hears it, { parts: "all" } hears every voice with its number.
+  const msgs = await ev(async () => {
+    const sk = window.synthkit, m = sk.model, app = sk.app;
+    const entry = m.info.multis.find((e) => e.path.endsWith("bass-and-pad.json"));
+    m.loadMulti(entry.multi, { label: "two" });
+    app.rack.soundLoaded();
+    m.selectPart(0);
+    const sel = [], all = [];
+    const off1 = app.onMessage("delay.cleared", (...v) => sel.push(v.length));
+    const off2 = app.onMessage("delay.cleared", (...v) => all.push(v[v.length - 1]), { parts: "all" });
+    const settle = () => new Promise((r) => setTimeout(r, 400));
+    const take = () => { const out = { sel: sel.length, all: [...all].sort() }; sel.length = 0; all.length = 0; return out; };
+    app.sendMessage("delay.clear", [], 1); await settle(); const toTwo = take();
+    app.sendMessage("delay.clear", [], "all"); await settle(); const toAll = take();
+    app.sendMessage("delay.clear"); await settle(); const toSelected = take();
+    // Voice 2 answers more times than its queue holds (255) while voice 1 is
+    // selected: before, nothing drained it, so it filled and dropped the rest.
+    // (Basic answers once a block, so each send waits for its answer.)
+    for (let i = 0; i < 300; i++) {
+      const before = all.length;
+      app.sendMessage("delay.clear", [], 1);
+      for (let w = 0; w < 100 && all.length === before; w++) await new Promise((r) => setTimeout(r, 2));
+      if (all.length === before) break;   // an answer didn't come
+    }
+    await settle();
+    const many = take();
+    off1(); off2();
+    return { toTwo, toAll, toSelected, many: many.all.length };
+  });
+  check(msgs.toTwo.sel === 0 && JSON.stringify(msgs.toTwo.all) === "[1]",
+    "sk.sendTo(1) reaches voice 2 only; its answer reaches { parts: \"all\" } as part 1, not the selected voice's listener", msgs.toTwo);
+  check(msgs.toAll.sel === 1 && JSON.stringify(msgs.toAll.all) === "[0,1]", "sk.sendTo(\"all\") reaches every voice; each answers with its number", msgs.toAll);
+  check(msgs.toSelected.sel === 1 && JSON.stringify(msgs.toSelected.all) === "[0]", "sk.send reaches the selected voice, as before", msgs.toSelected);
+  check(msgs.many === 300, "300 answers (more than a queue holds) from a voice that isn't selected all reach the page", msgs);
+
   // ---- the Room: the shared bus (API.md §5b) ----------------------------------------
   const room = await ev(() => {
     const sk = window.synthkit, m = sk.model;
