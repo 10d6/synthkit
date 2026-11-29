@@ -586,8 +586,39 @@ int runCheck(const fs::path& synthDir, const fs::path& outDir) {
       audioSeconds += 2 * s.length; cpuSeconds += a.cpu + b.cpu;
       basicChecks(name + " in a multi", b);
       if (a.l != b.l || a.r != b.r) { fail(name + ": as the only part of a multi it sounds different from the engine"); same = false; }
+
+      // A zone's level reaches the sound (MidiEvent::gain, API.md §5b): the
+      // engine applies it to the voices, so a synth whose voices are silent
+      // (it sounds in processGlobal) must apply it itself, and this catches
+      // one that doesn't. The same notes through a zone at -12 dB must be at
+      // least 9 dB quieter.
+      Json quiet = one;
+      Json zones = Json::array();
+      Json z = Json::object();
+      Json keys = Json::array();
+      keys.push(0);
+      keys.push(127);
+      z["part"] = 0;
+      z["key"] = keys;
+      z["gain"] = -12;
+      zones.push(z);
+      quiet["zones"] = zones;
+      auto mq = multiFor(quiet, nullptr, name);
+      Render q = render(*mq, s, {});
+      audioSeconds += s.length; cpuSeconds += q.cpu;
+      double eb = 0, eq = 0;
+      for (std::size_t i = 0; i < b.l.size() && i < q.l.size(); ++i) {
+        eb += static_cast<double>(b.l[i]) * b.l[i] + static_cast<double>(b.r[i]) * b.r[i];
+        eq += static_cast<double>(q.l[i]) * q.l[i] + static_cast<double>(q.r[i]) * q.r[i];
+      }
+      const double drop = 10 * std::log10((eb + 1e-20) / (eq + 1e-20));
+      if (drop < 9) {
+        fail(name + ": a zone at -12 dB plays only " + std::to_string(drop).substr(0, 4) +
+             " dB quieter; a synth that sounds in processGlobal must apply MidiEvent::gain itself (API.md §5b)");
+        same = false;
+      }
     }
-    if (same) pass("a multi of one part sounds the same as the engine, for every preset");
+    if (same) pass("a multi of one part sounds the same as the engine, and a zone's level reaches the sound, for every preset");
 
     // Default zones (API.md §5b): the zone a preset is given when it's added
     // to a multi (its own "zone", else synth.json's "defaultZone") is a real
