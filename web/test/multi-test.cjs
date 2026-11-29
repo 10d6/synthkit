@@ -499,10 +499,27 @@ async function main() {
     kb.layout();
     return out;
   });
-  check(ksPage.info && ksPage.info.lo === 24 && ksPage.info.hi === 25 && ksPage.info.names["25"] === "Arp on",
+  check(ksPage.info && ksPage.info.lo === 24 && ksPage.info.hi === 25 && ksPage.info.names["25"] === "Arp / Seq on",
     "the page knows the synth's keyswitches (synth.json)", ksPage.info);
-  check(ksPage.tinted.join() === "true,true,false" && /Arp off/.test(ksPage.title), "the keyboard marks the keyswitch keys and names them", ksPage);
+  check(ksPage.tinted.join() === "true,true,false" && /Arp \/ Seq off/.test(ksPage.title), "the keyboard marks the keyswitch keys and names them", ksPage);
   check(ksPage.band, "the zone map shows the keyswitch range");
+
+  // Basic's keyswitches, played: C1 turns Seq Breathing's sequencer off, and
+  // C#1 brings the sequencer back (not the arpeggiator, with its own pattern).
+  const ksPlay = await ev(async () => {
+    const sk = window.synthkit, m = sk.model;
+    const e = sk.app.presets.entries().find((x) => x.name === "Seq Breathing");
+    m.loadPatch(JSON.parse(JSON.stringify(e.patch)));
+    const until = async (want) => { for (let i = 0; i < 60 && Math.round(m.get("arp.on")) !== want; i++) await new Promise((r) => setTimeout(r, 50)); return Math.round(m.get("arp.on")); };
+    const start = Math.round(m.get("arp.on"));
+    sk.app.sendMidi([0x90, 24, 100]); sk.app.sendMidi([0x80, 24, 0]);
+    const off = await until(0);
+    sk.app.sendMidi([0x90, 25, 100]); sk.app.sendMidi([0x80, 25, 0]);
+    const back = await until(2);
+    return { start, off, back };
+  });
+  check(ksPlay.start === 2 && ksPlay.off === 0 && ksPlay.back === 2,
+    "Seq Breathing: C1 turns the sequencer off and C#1 back on (the sequencer, as it was), and the page follows", ksPlay);
 
   const zoned = await ev(() => {
     const sk = window.synthkit, m = sk.model, rack = sk.app.rack;

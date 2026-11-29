@@ -77,14 +77,18 @@ struct Basic : Synth {
   }
 
   // Keyswitches (synth.json "keyswitches", API.md §4): C1 turns the
-  // arpeggiator off, C#1 on. They're swallowed here, so they make no sound.
+  // arpeggiator or sequencer off, C#1 turns back on whichever was on last
+  // (as a preset, the page or C1 left it; the arpeggiator if neither ever
+  // was). They're swallowed here, so they make no sound.
   Param arpOn;
+  int arpLast = 1;   // the last arp.on that wasn't Off: 1 arpeggiator, 2 sequencer
   void processEvents(EventContext& ctx) override {
     for (auto& m : ctx.messages())
       if (m.is(clearDelay)) clearPending = true;
+    if (ctx.choice(arpOn) != 0) arpLast = ctx.choice(arpOn);
     for (auto& e : ctx.in()) {
       if (e.keyswitch) {
-        if (e.isNoteOn()) ctx.setParam(arpOn, e.note == 25 ? 1 : 0);
+        if (e.isNoteOn()) ctx.setParam(arpOn, e.note == 25 ? arpLast : 0);
         continue;
       }
       ctx.out(e);
