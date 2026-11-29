@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 #include "synthkit/webaudio/fft.h"
@@ -19,15 +20,15 @@ namespace sk::wa {
 
 namespace detail {
 
-// One channel: x convolved with h, with no latency.
+// One channel: x convolved with h, with no latency. The response (its head and
+// partition spectra) is read-only once loaded and held by a shared pointer, so
+// convolvers can share one (share()); each keeps its own input and output state.
 class PartitionedConvolver {
  public:
   void load(const float* h, int length, float scale) {
-    levels_.clear();
-    head_.assign(h, h + std::min(length, kHead));
-    for (float& v : head_) v *= scale;
-    hist_.assign(static_cast<std::size_t>(kHead), 0.f);
-    histPos_ = 0;
+    auto imp = std::make_shared<Impulse>();
+    imp->head.assign(h, h + std::min(length, kHead));
+    for (float& v : imp->head) v *= scale;
     int offset = kHead;
     // Partition sizes and how far each level reaches (each starts at an
     // offset at least its own size, which hides its one-block latency).
@@ -37,7 +38,7 @@ class PartitionedConvolver {
     for (const Plan& p : plans) {
       if (offset >= length) break;
       const int end = std::min(length, p.upTo);
-      Level lv;
+      LevelResponse lv;
       lv.n = p.n;
       lv.offset = offset;
       lv.parts = (end - offset + p.n - 1) / p.n;
@@ -54,20 +55,18 @@ class PartitionedConvolver {
         }
         lv.fft.transform(re, im, false);
       }
-      lv.xre.assign(bins * static_cast<std::size_t>(lv.parts), 0.f);
-      lv.xim.assign(bins * static_cast<std::size_t>(lv.parts), 0.f);
-      lv.in.assign(static_cast<std::size_t>(p.n), 0.f);
-      lv.wre.assign(bins, 0.f);
-      lv.wim.assign(bins, 0.f);
       ringNeed = std::max(ringNeed, offset + 2 * p.n + 1);
-      levels_.push_back(std::move(lv));
+      imp->levels.push_back(std::move(lv));
       offset = end;
     }
-    ring_ = 1;
-    while (ring_ < ringNeed) ring_ <<= 1;
-    out_.assign(static_cast<std::size_t>(ring_), 0.f);
-    pos_ = 0;
+    imp->ring = 1;
+    while (imp->ring < ringNeed) imp->ring <<= 1;
+    attach(std::move(imp));
   }
+
+  // Uses another convolver's response (shared, not copied), with fresh state.
+  // Allocates the state: not on the audio thread.
+  void share(const PartitionedConvolver& other) { attach(other.imp_); }
 
   void reset() {
     std::fill(hist_.begin(), hist_.end(), 0.f);
@@ -84,68 +83,100 @@ class PartitionedConvolver {
     // Direct head.
     hist_[static_cast<std::size_t>(histPos_)] = x;
     float y = 0;
-    const int nh = static_cast<int>(head_.size());
-    for (int k = 0, p = histPos_; k < nh; ++k, p = (p - 1) & (kHead - 1)) y += head_[static_cast<std::size_t>(k)] * hist_[static_cast<std::size_t>(p)];
+    const std::vector<float>& head = imp_->head;
+    const int nh = static_cast<int>(head.size());
+    for (int k = 0, p = histPos_; k < nh; ++k, p = (p - 1) & (kHead - 1)) y += head[static_cast<std::size_t>(k)] * hist_[static_cast<std::size_t>(p)];
     histPos_ = (histPos_ + 1) & (kHead - 1);
 
-    const std::size_t mask = static_cast<std::size_t>(ring_ - 1);
+    const std::size_t mask = static_cast<std::size_t>(imp_->ring - 1);
     y += out_[static_cast<std::size_t>(pos_) & mask];
     out_[static_cast<std::size_t>(pos_) & mask] = 0;
 
-    for (auto& lv : levels_) {
+    for (std::size_t l = 0; l < levels_.size(); ++l) {
+      Level& lv = levels_[l];
+      const LevelResponse& r = imp_->levels[l];
       lv.in[static_cast<std::size_t>(lv.fill++)] = x;
-      if (lv.fill == lv.n) { runLevel(lv, mask); lv.fill = 0; }
+      if (lv.fill == r.n) { runLevel(r, lv, mask); lv.fill = 0; }
     }
     ++pos_;
     return y;
   }
 
-  bool empty() const { return head_.empty(); }
+  bool empty() const { return !imp_ || imp_->head.empty(); }
 
  private:
   static constexpr int kHead = 64;
 
-  struct Level {
-    int n = 0, offset = 0, parts = 0, fill = 0, slot = 0;
+  struct LevelResponse {   // read-only once built
+    int n = 0, offset = 0, parts = 0;
     Fft fft;
     std::vector<float> hre, him;   // partition spectra
+  };
+  struct Impulse {
+    std::vector<float> head;
+    std::vector<LevelResponse> levels;
+    int ring = 1;
+  };
+  struct Level {   // this convolver's state for one level
+    int fill = 0, slot = 0;
     std::vector<float> xre, xim;   // recent input spectra (frequency-domain delay line)
     std::vector<float> in, wre, wim;
   };
 
+  void attach(std::shared_ptr<const Impulse> imp) {
+    imp_ = std::move(imp);
+    if (!imp_) imp_ = std::make_shared<const Impulse>();
+    hist_.assign(static_cast<std::size_t>(kHead), 0.f);
+    histPos_ = 0;
+    levels_.clear();
+    for (const LevelResponse& r : imp_->levels) {
+      const std::size_t bins = static_cast<std::size_t>(2 * r.n);
+      Level lv;
+      lv.xre.assign(bins * static_cast<std::size_t>(r.parts), 0.f);
+      lv.xim.assign(bins * static_cast<std::size_t>(r.parts), 0.f);
+      lv.in.assign(static_cast<std::size_t>(r.n), 0.f);
+      lv.wre.assign(bins, 0.f);
+      lv.wim.assign(bins, 0.f);
+      levels_.push_back(std::move(lv));
+    }
+    out_.assign(static_cast<std::size_t>(imp_->ring), 0.f);
+    pos_ = 0;
+  }
+
   // A block of n inputs has arrived (the last at sample pos_). Its block
   // started at pos_ - n + 1; contributions start `offset` later.
-  void runLevel(Level& lv, std::size_t mask) {
-    const std::size_t bins = static_cast<std::size_t>(2 * lv.n);
-    lv.slot = (lv.slot + 1) % lv.parts;
+  void runLevel(const LevelResponse& r, Level& lv, std::size_t mask) {
+    const std::size_t bins = static_cast<std::size_t>(2 * r.n);
+    lv.slot = (lv.slot + 1) % r.parts;
     float* xr = lv.xre.data() + bins * static_cast<std::size_t>(lv.slot);
     float* xi = lv.xim.data() + bins * static_cast<std::size_t>(lv.slot);
     std::copy(lv.in.begin(), lv.in.end(), xr);
-    std::fill(xr + lv.n, xr + bins, 0.f);
+    std::fill(xr + r.n, xr + bins, 0.f);
     std::fill(xi, xi + bins, 0.f);
-    lv.fft.transform(xr, xi, false);
+    r.fft.transform(xr, xi, false);
 
     std::fill(lv.wre.begin(), lv.wre.end(), 0.f);
     std::fill(lv.wim.begin(), lv.wim.end(), 0.f);
-    for (int m = 0; m < lv.parts; ++m) {
-      const int s = (lv.slot - m + lv.parts) % lv.parts;
+    for (int m = 0; m < r.parts; ++m) {
+      const int s = (lv.slot - m + r.parts) % r.parts;
       const float* ar = lv.xre.data() + bins * static_cast<std::size_t>(s);
       const float* ai = lv.xim.data() + bins * static_cast<std::size_t>(s);
-      const float* br = lv.hre.data() + bins * static_cast<std::size_t>(m);
-      const float* bi = lv.him.data() + bins * static_cast<std::size_t>(m);
+      const float* br = r.hre.data() + bins * static_cast<std::size_t>(m);
+      const float* bi = r.him.data() + bins * static_cast<std::size_t>(m);
       for (std::size_t k = 0; k < bins; ++k) {
         lv.wre[k] += ar[k] * br[k] - ai[k] * bi[k];
         lv.wim[k] += ar[k] * bi[k] + ai[k] * br[k];
       }
     }
-    lv.fft.transform(lv.wre.data(), lv.wim.data(), true);
+    r.fft.transform(lv.wre.data(), lv.wim.data(), true);
     const float inv = 1.f / static_cast<float>(bins);
-    const long start = pos_ - lv.n + 1 + lv.offset;
+    const long start = pos_ - r.n + 1 + r.offset;
     for (std::size_t i = 0; i < bins; ++i) out_[static_cast<std::size_t>(start + static_cast<long>(i)) & mask] += lv.wre[i] * inv;
   }
 
-  std::vector<float> head_, hist_, out_;
-  int histPos_ = 0, ring_ = 1;
+  std::shared_ptr<const Impulse> imp_;   // null until load() or share()
+  std::vector<float> hist_, out_;
+  int histPos_ = 0;
   long pos_ = 0;
   std::vector<Level> levels_;
 };
@@ -176,6 +207,14 @@ class Convolver {
     }
     stereoIr_ = numChannels == 2;
     for (int c = 0; c < 2; ++c) ch_[c].load(channels[std::min(c, numChannels - 1)], length, scale);
+  }
+  // Uses another convolver's response, shared rather than copied (it's
+  // read-only), with fresh state of its own: many convolvers of one response
+  // cost one response's memory and one setImpulse. Allocates the state: call it
+  // where setImpulse may be called.
+  void shareImpulse(const Convolver& other) {
+    stereoIr_ = other.stereoIr_;
+    for (int c = 0; c < 2; ++c) ch_[c].share(other.ch_[c]);
   }
   void reset() { ch_[0].reset(); ch_[1].reset(); }
 

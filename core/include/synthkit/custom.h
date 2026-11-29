@@ -14,21 +14,7 @@
 #include "synthkit/error.h"
 #include "synthkit/json.h"
 
-#if !SK_SINGLE_THREADED
-#include <mutex>
-#endif
-
 namespace sk {
-
-namespace detail {
-#if SK_SINGLE_THREADED
-struct Mutex { void lock() {} void unlock() {} };
-struct Lock { explicit Lock(Mutex&) {} };
-#else
-using Mutex = std::mutex;
-using Lock = std::lock_guard<std::mutex>;
-#endif
-}  // namespace detail
 
 // Shared between the engine and its custom slots so old copies are only freed
 // once the audio thread can no longer be reading them.

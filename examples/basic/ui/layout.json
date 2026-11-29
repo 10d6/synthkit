@@ -118,6 +118,26 @@
       "collapsed": false
     },
     {
+      "title": "Reverb",
+      "controls": [
+        {
+          "param": "reverb.space",
+          "type": "menu",
+          "label": "Space"
+        },
+        {
+          "param": "reverb.mix",
+          "label": "Mix"
+        },
+        {
+          "param": "reverb.decay",
+          "label": "Decay"
+        }
+      ],
+      "info": "A reverb after the delay. In a multi playing into the shared Room, it stands aside: the part is heard in the multi's Room instead.",
+      "collapsed": true
+    },
+    {
       "kit": "arp",
       "wide": true
     },

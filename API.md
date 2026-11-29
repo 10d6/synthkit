@@ -110,6 +110,11 @@ check the synth against it.
   at least one uppercase letter. `pluginCode` should be one uppercase letter
   followed by three lowercase (`Glra`), which GarageBand requires.
 - `patchVersion`: bump when a change needs migration (§5).
+- Text is UTF-8: names, keyswitch names, parameter choices and preset text can
+  use any characters as they are (`"Martelé"`); a JSON escape
+  (`"Martel\u00e9"`) means the same. (synthkit up to 40e6ea3 failed to build
+  on non-ASCII bytes; examples/basic now has some, so its build and `--check`
+  keep them working.)
 - `name`, `vendor` and `version` are what DAWs show. `version` should go up
   with each release you install.
 - `bundleId` (optional, default `com.<vendor>.<id>`): the macOS bundle
@@ -1550,7 +1555,7 @@ not a re-voicing by ear. They come with `<synthkit/synth.h>`.
 |---|---|---|
 | `wa::BiquadFilter` | `BiquadFilterNode` | `prepare(sr)`, `setType(Type::Lowpass / Highpass / Bandpass / Lowshelf / Highshelf / Peaking / Notch / Allpass)`, `set(frequency, Q, gainDb = 0, detuneCents = 0)` (cheap to call every sample; recomputes only on change), `process(x)`, `flush()` once per block, `magnitude(hz)` / `phase(hz)` (`getFrequencyResponse`). Q is in dB for lowpass and highpass, as in Web Audio. One per channel. |
 | `wa::DynamicsCompressor` | `DynamicsCompressorNode` | `prepare(sr)`, `set(thresholdDb, kneeDb, ratio, attack, release)` (defaults −24, 30, 12, 0.003, 0.25), `process(l, r)` in place (stereo, linked), `reduction()` (dB), `latency()` (the browsers' 6 ms look-ahead). |
-| `wa::Convolver` | `ConvolverNode` | `setImpulse(channels, numChannels 1–2, length, irSampleRate, normalize = true)` (**allocates**: call it in `prepare` or before audio starts), then `process(l, r)` or `processMono(in, l, r)`. Zero latency, Web Audio's normalisation and channel routing. Costs a 64-tap direct head per sample plus FFT partitions; the most work in one sample is a few 8192-point FFTs. |
+| `wa::Convolver` | `ConvolverNode` | `setImpulse(channels, numChannels 1–2, length, irSampleRate, normalize = true)` (**allocates**: call it in `prepare` or before audio starts), then `process(l, r)` or `processMono(in, l, r)`. `shareImpulse(other)` uses another convolver's response, shared rather than copied (it's read-only), with state of its own: many convolvers of one response cost one `setImpulse` and one response's memory (also **allocates**). Zero latency, Web Audio's normalisation and channel routing. Costs a 64-tap direct head per sample plus FFT partitions; the most work in one sample is a few 8192-point FFTs. |
 | `wa::PeriodicWave`, `wa::Oscillator` | `createPeriodicWave`, `OscillatorNode` | `wave.build(sr, real, imag, count, disableNormalization = false)` or `wave.build(sr, PeriodicWave::Basic::Sawtooth)` (**allocates**; one wave can feed many oscillators). `osc.prepare(sr)`, `osc.setWave(&wave)`, `osc.reset(phase0to1)`, `osc.next(hz)` per sample, with detune folded in: `hz * exp2(cents / 1200)`. |
 | `wa::WaveShaper` | `WaveShaperNode` | `setCurve(curve, n)` (copies; **allocates**), `setOversample(Oversample::None / X2 / X4)`, `process(x)`. Oversampling uses the browsers' filters, so it has their latency (128 / 192 samples at 2× / 4×). |
 | `wa::StereoPanner` | `StereoPannerNode` | `StereoPanner::process(pan, l, r)` (stereo input) or `processMono(pan, in, l, r)`. |
@@ -1623,11 +1628,21 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
 }
 ```
 
-- **`prepare(sampleRate, weightHz = 800)`** builds every space. The spaces are
+- **`prepare(sampleRate, weightHz = 800)`** gets every space ready. The spaces are
   levelled to the same energy for an impulse weighted by a one-pole low-pass at
   `weightHz` (about the instrument's spectrum), so they sound about as loud as
   each other at the same mix. The level is yours to set (`kWet` above: the
   piano's is 0.1062).
+- **The spaces are built once per process** for each (`sampleRate`,
+  `weightHz`) and shared by every `Reverb` (natively behind a mutex, as hosts
+  prepare plugin instances on their own threads): the early reflections'
+  responses, the levelled tails and their gains are read-only once built, and
+  each reverb keeps only its own delay lines and convolver state. The first
+  prepare at a rate builds them (about 40 ms natively at 48 kHz); every later
+  one takes about 1 ms. So a multi of eight parts that each have a reverb, plus
+  the bus, costs one reverb's build, not nine. Builds stay for the life of the
+  process (one per sample rate in use, a few MB). Renders are bit for bit what
+  they were when each reverb built its own.
 - **`Settings`**: `type` (the space), `decay` (× its RT60s), `size` (× its
   delays, 0.5-2, gliding over 150 ms; the RT60 stays), `damping` (0-100: the
   treble RT60 moves by 2^((50 − d)/30) from the space's own), `predelayMs`
@@ -1875,7 +1890,8 @@ export function register(sk) {
     // ctx.noteOn(note, vel), ctx.noteOff(note, vel?)   vel 1–127; noteOff's is the key-up velocity (default 64)
     // ctx.onMeter(sourceId, fn)    live value of any mod source (~30 times a second, playing or not)
     // ctx.enabled(id), ctx.onEnabled(id, fn)   whether a parameter is greyed out (above)
-    // ctx.send(messageId, ...values), ctx.onMessage(messageId, fn)   messages (§9b)
+    // ctx.send(messageId, ...values), ctx.onMessage(messageId, fn, opts?)   messages (§9b)
+    // ctx.sendTo(part, messageId, ...values)   in a multi; opts { parts: "all" }: every part's (§9b)
     // ctx.arpGenerate(settings)    a generated arp/sequencer pattern (§4b)
     // ctx.toast(text, kind)
   });
@@ -1943,7 +1959,7 @@ export function mount(sk, root) {
   | `enabledWhen(id, (get) => bool, why?)`, `enabled(id)`, `onEnabled(id, fn)` | greying out (§9): a rule for a parameter (kit controls the page mounts follow it), and following its state for the page's own controls |
   | `custom(id)`, `setCustom(id, v)`, `onCustom(id, fn)` | custom state (§5a) |
   | `undo()`, `redo()`, `onHistory(fn)`, `batch(label, fn)` | undo and redo (§9): every `set`, `setCustom` and preset load is recorded. `onHistory` gets `{ canUndo, canRedo, undoLabel, redoLabel }` now and on each change; `batch` makes everything `fn` changes one step (`label` shows as "Undo *label*") |
-  | `send(id, ...values)`, `onMessage(id, fn)` | messages (§9b) |
+  | `send(id, ...values)`, `sendTo(part, id, ...values)`, `onMessage(id, fn, opts?)` | messages (§9b; in a multi, `sendTo` and `{ parts: "all" }` reach other parts) |
   | `arpGenerate(settings)` | a generated arpeggiator or sequencer pattern (§4b) |
   | `onMeter(sourceId, fn)` | a mod source's value, ~30 times a second, whether or not anything is playing (a synth's own source makes a good gauge) |
   | `onMeters(fn)` | every meter frame (`voices`, `peak`, `beat`, `playing`, `bpm`, …) |
@@ -2023,11 +2039,13 @@ and the page (or a custom widget) sends and listens: `sk.send("treadle.left",
   "values": [1] }`.
 - **In a multi** each part is its own engine with its own queues, and every
   part's messages reach the page (none waits, or fills up, while another
-  part is selected). `sk.onMessage(id, fn)` hears **the selected part's**,
-  as the page edits that part. With `{ parts: "all" }` it hears every part's,
+  part is selected). `sk.onMessage(id, fn)`, and a widget's
+  `ctx.onMessage(id, fn)` (§9), hear **the selected part's**,
+  as the page edits that part. With `{ parts: "all" }` either hears every part's,
   with the part's number (0 = voice 1) after the values, so a widget can say
   which voice spoke. `sk.send` goes to the selected part; `sk.sendTo(part,
-  id, …values)` to another, or to `"all"`, every part in use. In a plain
+  id, …values)` to another, or to `"all"`, every part in use. A widget's
+  `ctx` has the same three, taking the same options. In a plain
   synth there's one part, 0, and all of these behave as `sk.send` and
   `sk.onMessage` do.
   ```js
