@@ -2,12 +2,15 @@
 # (a subfolder of presets/ is a category, API.md §5).
 # Run with: cmake -DSYNTH_DIR=... -DOUT=... -P embed.cmake
 # (Byte arrays rather than string literals: MSVC caps literal length.)
+# Each byte is a character literal ('\xc3'), not an int (0xc3): an int above 127
+# in a char array is a narrowing error, so any non-ASCII text (UTF-8) in a
+# synth.json or preset broke the build. A character literal is a char already,
+# and the arrays stay constant-initialized.
 
 function(_sk_hex_array var file)
   file(READ "${file}" hex HEX)
-  string(LENGTH "${hex}" len)
-  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
-  set(${var} "${bytes}0x00" PARENT_SCOPE)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "'\\\\x\\1'," bytes "${hex}")
+  set(${var} "${bytes}0" PARENT_SCOPE)
 endfunction()
 
 _sk_hex_array(synth_bytes "${SYNTH_DIR}/synth.json")

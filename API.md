@@ -110,6 +110,11 @@ check the synth against it.
   at least one uppercase letter. `pluginCode` should be one uppercase letter
   followed by three lowercase (`Glra`), which GarageBand requires.
 - `patchVersion`: bump when a change needs migration (§5).
+- Text is UTF-8: names, keyswitch names, parameter choices and preset text can
+  use any characters as they are (`"Martelé"`); a JSON escape
+  (`"Martel\u00e9"`) means the same. (synthkit up to 40e6ea3 failed to build
+  on non-ASCII bytes; examples/basic now has some, so its build and `--check`
+  keep them working.)
 - `name`, `vendor` and `version` are what DAWs show. `version` should go up
   with each release you install.
 - `bundleId` (optional, default `com.<vendor>.<id>`): the macOS bundle

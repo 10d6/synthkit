@@ -499,9 +499,9 @@ async function main() {
     kb.layout();
     return out;
   });
-  check(ksPage.info && ksPage.info.lo === 24 && ksPage.info.hi === 25 && ksPage.info.names["25"] === "Arp / Seq on",
+  check(ksPage.info && ksPage.info.lo === 24 && ksPage.info.hi === 25 && ksPage.info.names["25"] === "Arp / Seq \u2192 on",
     "the page knows the synth's keyswitches (synth.json)", ksPage.info);
-  check(ksPage.tinted.join() === "true,true,false" && /Arp \/ Seq off/.test(ksPage.title), "the keyboard marks the keyswitch keys and names them", ksPage);
+  check(ksPage.tinted.join() === "true,true,false" && /Arp \/ Seq \u2192 off/.test(ksPage.title), "the keyboard marks the keyswitch keys and names them", ksPage);
   check(ksPage.band, "the zone map shows the keyswitch range");
 
   // Basic's keyswitches, played: C1 turns Seq Breathing's sequencer off, and
