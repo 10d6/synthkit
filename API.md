@@ -2019,6 +2019,19 @@ and the page (or a custom widget) sends and listens: `sk.send("treadle.left",
 - Both directions are lock-free and allocation-free on the audio thread.
 - Render scenarios (§10) can send them: `{ "t": 0.5, "msg": "treadle.left",
   "values": [1] }`.
+- **In a multi** each part is its own engine with its own queues, and every
+  part's messages reach the page (none waits, or fills up, while another
+  part is selected). `sk.onMessage(id, fn)` hears **the selected part's**,
+  as the page edits that part. With `{ parts: "all" }` it hears every part's,
+  with the part's number (0 = voice 1) after the values, so a widget can say
+  which voice spoke. `sk.send` goes to the selected part; `sk.sendTo(part,
+  id, …values)` to another, or to `"all"`, every part in use. In a plain
+  synth there's one part, 0, and all of these behave as `sk.send` and
+  `sk.onMessage` do.
+  ```js
+  sk.onMessage("keys.check", (rule, note, part) => show(`voice ${part + 1}: ${rule} on ${note}`), { parts: "all" });
+  sk.sendTo("all", "keys.reset");
+  ```
 
 ## 10. Testing a synth
 

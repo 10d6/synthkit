@@ -221,12 +221,16 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
       engine.setShapes(toSk(m["json"].toString()));
     } else if (t == "msg") {
       // A message for the synth (API.md §9b): lock-free, from this thread only.
+      // For "to" (a part, or -1: every part in use), else the part it says.
       const int i = m["i"];
       float v[sk::Message::kMaxValues] = {};
       int n = 0;
       if (const auto* arr = m["v"].getArray())
         for (const auto& x : *arr) if (n < sk::Message::kMaxValues) v[n++] = static_cast<float>(static_cast<double>(x));
-      engine.sendMessage(i, v, n);
+      if (!m.hasProperty("to")) engine.sendMessage(i, v, n);
+      else if (static_cast<int>(m["to"]) >= 0) proc_.engine(juce::jlimit(0, proc_.partCount() - 1, static_cast<int>(m["to"]))).sendMessage(i, v, n);
+      else
+        for (int p = 0; p < (proc_.isMulti() ? proc_.multi()->layout().parts : 1); ++p) proc_.engine(p).sendMessage(i, v, n);
     } else if (t == "panic") {
       if (proc_.isMulti()) proc_.multi()->panic();
       else engine.panic();
@@ -354,14 +358,13 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
   void sendMessages() {
     juce::Array<juce::var> list;
     sk::Message msg;
-    // Every part's queue is emptied; the page hears the selected part's, as
-    // its own audio worklet would (it runs the selected part's page state).
+    // Every part's, each as [index, values, part]: the page decides who
+    // hears which (sk.onMessage, API.md §9b), as with its own audio worklet.
     for (int part = 0; part < proc_.partCount(); ++part)
       while (proc_.engine(part).takeMessage(msg)) {
-        if (part != selected_) continue;
         juce::Array<juce::var> v;
         for (int i = 0; i < msg.count; ++i) v.add(msg.values[static_cast<std::size_t>(i)]);
-        list.add(juce::Array<juce::var>{msg.id.index, v});
+        list.add(juce::Array<juce::var>{msg.id.index, v, part});
       }
     if (!list.isEmpty()) send(obj({{"t", "msgs"}, {"list", list}}));
   }

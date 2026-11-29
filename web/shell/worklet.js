@@ -78,8 +78,9 @@ class SynthkitProcessor extends AudioWorkletProcessor {
         this.source = m.source === "midi" ? 1 : 0;
         break;
       case "msg": {
+        // For `to` (a part, or -1: every part in use), else the part it says (p).
         const v = m.v || [];
-        x.sk_message(m.i, Math.min(4, v.length), v[0] || 0, v[1] || 0, v[2] || 0, v[3] || 0);
+        x.sk_message_to(m.to !== undefined ? m.to : this.part, m.i, Math.min(4, v.length), v[0] || 0, v[1] || 0, v[2] || 0, v[3] || 0);
         break;
       }
       case "allOff": x.sk_all_notes_off(); break;
@@ -149,9 +150,10 @@ class SynthkitProcessor extends AudioWorkletProcessor {
     // Messages the synth posted for the page (API.md §9b).
     const nm = x.sk_take_messages();
     if (nm) {
-      const mb = new Float32Array(this.x.memory.buffer, x.sk_message_buffer(), nm * 6);
+      // Every part's, each as [index, values, part] (API.md §9b).
+      const mb = new Float32Array(this.x.memory.buffer, x.sk_message_buffer(), nm * 7);
       const list = [];
-      for (let k = 0; k < nm; k++) list.push([mb[k * 6], Array.from(mb.subarray(k * 6 + 2, k * 6 + 2 + mb[k * 6 + 1]))]);
+      for (let k = 0; k < nm; k++) list.push([mb[k * 7 + 1], Array.from(mb.subarray(k * 7 + 3, k * 7 + 3 + mb[k * 7 + 2])), mb[k * 7]]);
       this.port.postMessage({ t: "msgs", list });
     }
 
