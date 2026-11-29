@@ -475,7 +475,8 @@ per control block after the voices are mixed, and edits `io` in place (reverb,
 delay, chorus…). `GlobalContext` has `get/choice/on/ramp`, `modwheel()`,
 `cc(n)`, `activeVoices()`, `lfo(n)`, `shape(n)`, `setSource(src, v)` (§6),
 `post(message, {values})` (§9b), `bus()` and `send()` (a multi's shared
-effects bus, §5b), `transport()`, `sampleRate()`.
+effects bus, §5b), `diag(finding, note, value, channel)` (§10a),
+`transport()`, `sampleRate()`.
 
 **Escape hatches.** The kit's defaults are meant to be overridden when a synth
 needs something unusual:
@@ -545,6 +546,7 @@ void processEvents(EventContext& ctx) override {
 | `ctx.setParam(p, value)` | move a parameter: in effect from the start of this block (unlike a `cc()` mapping, which moves at the CC's own sample, §3); the page and the host follow |
 | `ctx.messages()`, `ctx.post(m, {values})` | messages from the page since the last block, and sending one back (§9b) |
 | `ctx.bus()` | a multi's shared effects bus, as this part sees it (§5b) |
+| `ctx.diag(finding, note, value, channel)` | logs a finding of the synth's own into its diagnostics report (§10a) |
 
 Events are `MidiEvent`s (`type`, `note`, `vel`, `gain` (§5b), `cc`, `value`, `channel`,
 `sample`, `beat`, `tag`, `arp` and `arpLane` (§4b), `input`, `keyswitch` (§4), plus `isNoteOn()`, `isNoteOff()`, `isCC(n)`). Build
@@ -2188,9 +2190,32 @@ browser. It's JSON, one event per line:
 | `midiInputs`, `midiInputChosen` | the page's MIDI inputs and the one chosen ("all" or an id): one keyboard listed twice means every key arrives twice |
 | `voicesShown`, `keysLit` | the voice count and the lit keys at the time |
 | `pageMidi` | the last 1000 messages the page got: `[seconds before, from, "status data1 data2" (hex), 1 if passed on]`. `from` is the input's name, `screen keys` (on-screen and computer keyboard) or `page controls` (wheels, pedals, knobs). Clock and active sensing are left out. In the plugin the DAW's MIDI doesn't pass the page: see `engine` |
-| `engine.parts[]` | per part in use: `counts` (`noteOns`, `noteOffs`, `represses`, `doubled`, `unmatchedOffs`, `eventsLogged`), `voices`, `seconds` since start, and `events`, the last 512 the part was given: `[seconds before, kind, channel 1–16, note or cc, value]`, with kinds `on`, `off`, `cc`, `bend`, `pressure`, `polyPressure`, and the engine's own findings `repress` (a key pressed again while held, §4), `doubled`, `unmatchedOff` (a note-off for no held voice: stolen, or never on), `allNotesOff`, `panic`, and `keyswitch` / `keyswitchOff` for keys in the synth's keyswitch range (§4) |
+| `engine.parts[]` | per part in use: `counts` (`noteOns`, `noteOffs`, `represses`, `doubled`, `unmatchedOffs`, `eventsLogged`), `voices`, `seconds` since start, and `events`, the last 512 the part was given: `[seconds before, kind, channel 1–16, note or cc, value]`, with kinds `on`, `off`, `cc`, `bend`, `pressure`, `polyPressure`, and the engine's own findings `repress` (a key pressed again while held, §4), `doubled`, `unmatchedOff` (a note-off for no held voice: stolen, or never on), `allNotesOff`, `panic`, and `keyswitch` / `keyswitchOff` for keys in the synth's keyswitch range (§4); plus the synth's own findings by name (below), counted in `counts.synth` |
 | `engine.router` | a Multi's (§5b): `represses`, `doubled` and their `events` (it deals with a re-press before the parts see it) |
 | `engine.plugin` | in the plugin: `format` (VST3, AU…), `host`, `sampleRate`, `blockSize` |
+
+**The synth's own findings.** A synth that checks its own rules (a bow
+sounding with no key down, a key it thinks is stuck) logs what it finds into
+the same report, in order with the events that led to it, instead of keeping
+a widget of its own. It declares each finding by name in `defineMessages`
+(letters, digits, `.`, `-`, `_`; not one of the kit's kinds above; at most
+64), and logs it from `processEvents` or `processGlobal` with a note, a
+value (any number, kept whole) and a channel (0–15). Real-time safe: a few
+atomic stores.
+
+```cpp
+DiagId noKey;
+void defineMessages(MessageBuilder& b) override { noKey = b.diag("bow.noKey"); }
+// in processGlobal: the bow is on, but no key is down
+if (bowing && heldKeys == 0) ctx.diag(noKey, lastNote, bowPressure);
+```
+
+The report shows it as `[seconds before, "bow.noKey", channel 1–16, note,
+value]` in that part's `events`, and `counts.synth` counts each name logged
+(`{"bow.noKey": 3}`). In a multi each part logs its own. A finding logged in
+`processEvents` is timed at the block's start, in `processGlobal` at the
+sub-block's. (`examples/basic` logs `arp.switched` when C1 or C♯1 changes
+Arp / Sequencer: the key, and what `arp.on` became.)
 
 **Cost.** The engine writes each event into a fixed ring of 32-bit atomics
 (no allocation, no locks; a few stores per event); a report reads it from

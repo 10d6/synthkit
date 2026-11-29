@@ -1104,6 +1104,68 @@ TEST(messages_ids_are_checked) {
   CHECK_THROWS(Engine(std::make_unique<Bad2>(), testInfo()));
 }
 
+// A synth's own findings in its diagnostics report (ctx.diag, API.md §10a).
+struct DiagSynth : MsgSynth {
+  DiagId noKey, stray;
+  int globals = 0;
+  void defineMessages(MessageBuilder& b) override {
+    MsgSynth::defineMessages(b);
+    noKey = b.diag("bow.noKey");
+    stray = b.diag("keys.stray");
+  }
+  void processEvents(EventContext& ctx) override {
+    for (auto& e : ctx.in())
+      if (e.isNoteOn()) ctx.diag(noKey, e.note, 2.5f, e.channel);   // a value outside 0…1, kept whole
+  }
+  void processGlobal(GlobalContext& ctx, Buffer&) override {
+    if (++globals == 3) ctx.diag(stray, 61, -3.25f);
+  }
+};
+
+TEST(synth_diagnostics_findings) {
+  Engine eng(std::make_unique<DiagSynth>(), testInfo());
+  eng.prepare(48000, 128);
+  std::vector<float> l(128), r(128);
+  float* outs[2] = {l.data(), r.data()};
+  HostTransport ht;
+  MidiEvent ev[2] = {NoteOn{60, 0.8f, 2}, NoteOn{64, 0.8f, 0}};
+  ev[1].sample = 50;
+  eng.process(outs, 2, 128, ev, 2, ht);
+  for (int i = 0; i < 4; ++i) eng.process(outs, 2, 128, nullptr, 0, ht);
+  Json d = eng.diagnostics();
+  CHECK(d["counts"]["synth"]["bow.noKey"].number(0) == 2 && d["counts"]["synth"]["keys.stray"].number(0) == 1);
+  int found = 0;
+  for (const auto& e : d["events"].items()) {
+    if (e["kind"].string() == "bow.noKey" && e["note"].number() == 60) { ++found; CHECK(e["ch"].number() == 3 && e["value"].number() == 2.5); }
+    if (e["kind"].string() == "keys.stray") { ++found; CHECK(e["note"].number() == 61 && e["value"].number() == -3.25); }
+  }
+  CHECK(found == 2);
+  // In order with the events: the finding about key 60 comes after the key.
+  std::vector<std::string> kinds;
+  for (const auto& e : d["events"].items()) kinds.push_back(e["kind"].string());
+  CHECK(kinds.size() == 5 && kinds[0] == "on" && kinds[1] == "on");
+  // A synth without findings has no "synth" counts.
+  Engine plain(std::make_unique<MsgSynth>(), testInfo());
+  plain.prepare(48000, 128);
+  CHECK(!plain.diagnostics()["counts"].contains("synth"));
+}
+
+TEST(synth_diagnostics_names_are_checked) {
+  struct Kit : MsgSynth { void defineMessages(MessageBuilder& b) override { b.diag("repress"); } };
+  CHECK_THROWS(Engine(std::make_unique<Kit>(), testInfo()));
+  struct Twice : MsgSynth { void defineMessages(MessageBuilder& b) override { b.diag("a.b"); b.diag("a.b"); } };
+  CHECK_THROWS(Engine(std::make_unique<Twice>(), testInfo()));
+  struct Spaced : MsgSynth { void defineMessages(MessageBuilder& b) override { b.diag("no key"); } };
+  CHECK_THROWS(Engine(std::make_unique<Spaced>(), testInfo()));
+  struct Many : MsgSynth {
+    void defineMessages(MessageBuilder& b) override { for (int i = 0; i <= MessageBuilder::kMaxDiags; ++i) b.diag("d" + std::to_string(i)); }
+  };
+  CHECK_THROWS(Engine(std::make_unique<Many>(), testInfo()));
+  // A finding may share a message's name: they're different things.
+  struct Shared : MsgSynth { void defineMessages(MessageBuilder& b) override { MsgSynth::defineMessages(b); b.diag("ping"); } };
+  Engine ok(std::make_unique<Shared>(), testInfo());
+  CHECK(ok.messageIds().size() == 2);
+}
 
 // ------------------------------------------------------------ the DAW's stand-ins
 

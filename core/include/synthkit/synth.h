@@ -135,6 +135,8 @@ class GlobalContext {
   // sends the part's output. Always valid; used only when bus().shared.
   const BusInfo& bus() const;
   Buffer send();
+  // Logs a finding of the synth's own into its diagnostics report (API.md §10a).
+  void diag(DiagId id, int note = 0, float value = 0, int channel = 0);
   const Transport& transport() const;
   double sampleRate() const;
   int frames() const { return frames_; }
@@ -211,6 +213,8 @@ class EventContext {
   Messages messages() const;
   bool post(MessageId m, std::initializer_list<float> values = {});
   const BusInfo& bus() const;                           // the shared effects bus (API.md §5b)
+  // Logs a finding of the synth's own into its diagnostics report (API.md §10a).
+  void diag(DiagId id, int note = 0, float value = 0, int channel = 0);
 
  private:
   friend struct detail::Core;

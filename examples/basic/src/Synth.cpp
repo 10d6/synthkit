@@ -69,11 +69,13 @@ struct Basic : Synth {
   // ---- messages (API.md §9b): the page's "Clear echoes" button empties the
   // delay, and the engine answers so the button can show it happened.
   MessageId clearDelay, delayCleared;
+  DiagId arpSwitched;   // a finding for the diagnostics report (API.md §10a)
   bool clearPending = false;
 
   void defineMessages(MessageBuilder& b) override {
     clearDelay = b.add("delay.clear");
     delayCleared = b.add("delay.cleared");
+    arpSwitched = b.diag("arp.switched");
   }
 
   // Keyswitches (synth.json "keyswitches", API.md §4): C1 turns the
@@ -88,7 +90,11 @@ struct Basic : Synth {
     if (ctx.choice(arpOn) != 0) arpLast = ctx.choice(arpOn);
     for (auto& e : ctx.in()) {
       if (e.keyswitch) {
-        if (e.isNoteOn()) ctx.setParam(arpOn, e.note == 25 ? arpLast : 0);
+        if (e.isNoteOn()) {
+          const int to = e.note == 25 ? arpLast : 0;
+          ctx.setParam(arpOn, to);
+          ctx.diag(arpSwitched, e.note, static_cast<float>(to), e.channel);   // which key, and what arp.on became
+        }
         continue;
       }
       ctx.out(e);
