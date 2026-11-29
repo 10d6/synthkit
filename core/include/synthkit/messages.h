@@ -21,6 +21,13 @@ struct MessageId {
 };
 
 // One message: which one, and up to four numbers.
+// A finding a synth logs into its diagnostics report (API.md §10a).
+struct DiagId {
+  int index = -1;
+  bool valid() const { return index >= 0; }
+  bool operator==(const DiagId& o) const { return index == o.index; }
+};
+
 struct Message {
   static constexpr int kMaxValues = 4;
   MessageId id;
@@ -40,9 +47,17 @@ class MessageBuilder {
     return MessageId{static_cast<int>(ids_.size()) - 1};
   }
   std::vector<std::string> take() { return std::move(ids_); }
+  // A finding the synth logs with ctx.diag() (API.md §10a): a stable name
+  // (letters, digits, '.', '-', '_'; at most kMaxDiags), shown in the report.
+  static constexpr int kMaxDiags = 64;
+  DiagId diag(std::string id) {
+    diags_.push_back(std::move(id));
+    return DiagId{static_cast<int>(diags_.size()) - 1};
+  }
+  std::vector<std::string> takeDiags() { return std::move(diags_); }
 
  private:
-  std::vector<std::string> ids_;
+  std::vector<std::string> ids_, diags_;
 };
 
 namespace detail {

@@ -516,10 +516,16 @@ async function main() {
     const off = await until(0);
     sk.app.sendMidi([0x90, 25, 100]); sk.app.sendMidi([0x80, 25, 0]);
     const back = await until(2);
-    return { start, off, back };
+    // Basic logs each switch as a finding of its own (ctx.diag, API.md §10a).
+    const report = JSON.parse(await sk.app.diag.report("test"));
+    const part = report.engine.parts[m.part || 0];
+    const found = part.events.filter((e) => e[1] === "arp.switched").map((e) => [e[3], e[4]]);
+    return { start, off, back, found, count: part.counts.synth && part.counts.synth["arp.switched"] };
   });
   check(ksPlay.start === 2 && ksPlay.off === 0 && ksPlay.back === 2,
     "Seq Breathing: C1 turns the sequencer off and C#1 back on (the sequencer, as it was), and the page follows", ksPlay);
+  check(JSON.stringify(ksPlay.found.slice(-2)) === "[[24,0],[25,2]]" && ksPlay.count >= 2,
+    "the synth's own findings (ctx.diag) are in the diagnostics report: arp.switched for C1 and C#1, counted", ksPlay);
 
   const zoned = await ev(() => {
     const sk = window.synthkit, m = sk.model, rack = sk.app.rack;

@@ -377,6 +377,15 @@ struct Core {
   static constexpr double kDoubledSec = 0.03;
 
   std::vector<std::string> messageIds;
+  // The synth's own diagnostics findings (ctx.diag, API.md §10a): names, and how often each was logged.
+  std::vector<std::string> diagIds;
+  std::array<std::atomic<uint32_t>, MessageBuilder::kMaxDiags> nDiag{};
+  uint64_t diagAt = 0;   // when a finding logged now happened: the block's start, or the sub-block's in processGlobal
+  void diag(DiagId id, int note, float value, int channel) {
+    if (!id.valid() || id.index >= static_cast<int>(diagIds.size())) return;
+    nDiag[static_cast<std::size_t>(id.index)].fetch_add(1, std::memory_order_relaxed);
+    log.recordSynth(id.index, std::clamp(channel, 0, 15), std::clamp(note, 0, 127), value, diagAt);
+  }
   detail::MessageRing msgFromPage, msgToPage;
   std::array<Message, detail::MessageRing::kSize> msgIn{};
   int msgCount = 0;
@@ -423,12 +432,26 @@ struct Core {
     MessageBuilder msb;
     synth->defineMessages(msb);
     messageIds = msb.take();
+    diagIds = msb.takeDiags();
     {
+      const char* ok = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_";
       std::unordered_set<std::string> seen;
       for (auto& m : messageIds) {
-        if (m.empty() || m.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_") != std::string::npos)
+        if (m.empty() || m.find_first_not_of(ok) != std::string::npos)
           fail("message id '" + m + "' must use letters, digits, '.', '-' and '_'");
         if (!seen.insert(m).second) fail("duplicate message id '" + m + "'");
+      }
+      // Diagnostics findings (API.md §10a): their names are report kinds, so
+      // none may be one of the kit's.
+      seen.clear();
+      if (diagIds.size() > static_cast<std::size_t>(MessageBuilder::kMaxDiags))
+        fail("at most " + std::to_string(MessageBuilder::kMaxDiags) + " diagnostics findings (b.diag)");
+      for (auto& d : diagIds) {
+        if (d.empty() || d.find_first_not_of(ok) != std::string::npos)
+          fail("diagnostics finding '" + d + "' must use letters, digits, '.', '-' and '_'");
+        if (!seen.insert(d).second) fail("duplicate diagnostics finding '" + d + "'");
+        for (int k = 1; k <= static_cast<int>(LogKind::Synth); ++k)
+          if (d == logKindName(static_cast<LogKind>(k))) fail("diagnostics finding '" + d + "' is one of the kit's own (" + d + "); choose another name");
       }
     }
     CustomBuilder cb(&epoch);
@@ -545,6 +568,7 @@ struct Core {
   void prepare(double rate, int block) {
     sr = rate > 0 ? rate : 48000;
     log.clear();
+    for (auto& k : nDiag) k.store(0, std::memory_order_relaxed);
     samplesDone = 0;
     samplesNow.store(0, std::memory_order_relaxed);
     maxBlock = std::max(block, 1);
@@ -708,7 +732,9 @@ struct Core {
     transport.beat = clock;
   }
 
+  int blockOffset = 0;   // where this block starts in the host's (for diagAt)
   void block(float* const* outs, int nOut, int offset, int n, const MidiEvent* ev, int nEv, const HostTransport& host) {
+    blockOffset = offset;
     frames = n;
     // The kit's All notes off and panic reach the synth's processEvents too,
     // as CC 123 and CC 120 at the block start, so a synth keeping its own
@@ -777,6 +803,7 @@ struct Core {
     outCount = 0;
     msgCount = 0;
     while (msgCount < static_cast<int>(msgIn.size()) && msgFromPage.pop(msgIn[static_cast<std::size_t>(msgCount)])) ++msgCount;
+    diagAt = samplesDone + static_cast<uint64_t>(offset);
     if (jumped) synth->onTransportJump(ectx);
     synth->processEvents(ectx);
     msgCount = 0;   // each message is seen once
@@ -999,6 +1026,7 @@ struct Core {
     gctx.prev_ = gprev;
     gctx.frames_ = len;
     sendTouched = false;
+    diagAt = samplesDone + static_cast<uint64_t>(blockOffset + pos);
     synth->processGlobal(gctx, io);
 
     Ramp master{dsp::dbToGain(gprev[pMaster]), dsp::dbToGain(gvals[pMaster]), len};
@@ -1672,6 +1700,8 @@ void EventContext::trigger(int shape) {
 }
 double EventContext::sampleRate() const { return core_->sr; }
 const BusInfo& EventContext::bus() const { return core_->bus; }
+void EventContext::diag(DiagId id, int note, float value, int channel) { core_->diag(id, note, value, channel); }
+void GlobalContext::diag(DiagId id, int note, float value, int channel) { core_->diag(id, note, value, channel); }
 int EventContext::pending() const {
   int n = 0;
   for (auto& q : core_->queue) n += q.used;
@@ -1777,8 +1807,13 @@ Json Engine::diagnostics() const {
   n["doubled"] = c.nDoubled.load(std::memory_order_relaxed);
   n["unmatchedOffs"] = c.nUnmatched.load(std::memory_order_relaxed);
   n["eventsLogged"] = c.log.total();
+  // The synth's own findings (ctx.diag), by name: only those logged.
+  Json sy = Json::object();
+  for (std::size_t i = 0; i < c.diagIds.size(); ++i)
+    if (const uint32_t k = c.nDiag[i].load(std::memory_order_relaxed)) sy[c.diagIds[i]] = k;
+  if (!c.diagIds.empty()) n["synth"] = sy;
   j["counts"] = n;
-  j["events"] = c.log.snapshot(now, c.sr);
+  j["events"] = c.log.snapshot(now, c.sr, &c.diagIds);
   return j;
 }
 
