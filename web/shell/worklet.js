@@ -169,11 +169,14 @@ class SynthkitProcessor extends AudioWorkletProcessor {
     if (this.sinceMeter >= this.meterEvery) {
       this.sinceMeter = 0;
       const st = new Float32Array(this.x.memory.buffer, x.sk_stats(), 5);
+      // Each voice's peak (a multi's parts), and the mix's before the limiter: the page's clip lights.
+      const parts = x.sk_part_peaks ? new Float32Array(this.x.memory.buffer, x.sk_part_peaks(), 8).slice() : new Float32Array(8);
+      const clip = st[2] > 0;
       const trace = new Float32Array(SCOPE);
       for (let i = 0; i < SCOPE; i++) trace[i] = this.scope[(this.scopePos + i) % SCOPE];
       const mod = new Float32Array(this.meterCount);
       if (this.meterCount) mod.set(new Float32Array(this.x.memory.buffer, x.sk_mod_meters(), this.meterCount));
-      this.port.postMessage({ t: "meter", voices: st[0], limiterDb: st[1], peak: this.peak, beat: this.beat, playing: this.playing, bpm: this.bpm, scope: trace, mod }, [trace.buffer, mod.buffer]);
+      this.port.postMessage({ t: "meter", voices: st[0], limiterDb: st[1], peak: this.peak, clip, parts, beat: this.beat, playing: this.playing, bpm: this.bpm, scope: trace, mod }, [trace.buffer, mod.buffer, parts.buffer]);
       this.peak = 0;
     }
     return true;

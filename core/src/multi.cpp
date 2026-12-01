@@ -46,6 +46,8 @@ struct Rt {
   std::array<float, kMaxParts> send{};
   BusSettings busSet;
   float busGain = 0;
+  float masterL = 1, masterR = 1;   // master level and balance
+  float tuneCents = 0;
 };
 
 float sendGain(float db) { return db <= -120.f ? 0.f : dsp::dbToGain(db); }
@@ -76,6 +78,11 @@ Rt makeRt(const MultiLayout& l) {
   }
   rt.busSet = l.bus;
   rt.busGain = busInfo(l.bus, PartSettings{}).wetGain;
+  // Balance: the far side goes down, the near one stays at the master level.
+  const float lvl = l.master.levelDb <= -120.f ? 0.f : dsp::dbToGain(l.master.levelDb);
+  rt.masterL = lvl * (l.master.pan > 0 ? 1.f - l.master.pan : 1.f);
+  rt.masterR = lvl * (l.master.pan < 0 ? 1.f + l.master.pan : 1.f);
+  rt.tuneCents = l.master.tuneCents;
   return rt;
 }
 
@@ -160,6 +167,8 @@ struct Multi::Impl {
   std::vector<float> sendL, sendR, busL, busR;
   std::array<float, kMaxParts> prevSend{};
   float prevBusGain = 0;
+  float prevMasterL = 1, prevMasterR = 1;
+  std::array<std::atomic<float>, kMaxParts> statPartPeak{};
   dsp::Reverb reverb;
   bool busRinging = false;    // the reverb is still sounding (it returned true last time)
   dsp::Limiter limiter;
@@ -425,6 +434,8 @@ void Multi::prepare(double sampleRate, int maxBlock) {
     m.prevSend[static_cast<std::size_t>(p)] = m.rt->send[static_cast<std::size_t>(p)];
   }
   m.prevBusGain = m.rt->busGain;
+  m.prevMasterL = m.rt->masterL;
+  m.prevMasterR = m.rt->masterR;
   m.prepared = true;
 }
 
@@ -455,6 +466,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
   const double bpm = host.bpm > 1 ? host.bpm : 120;
   const int nParts = static_cast<int>(m.engines.size());
   float peak = 0;
+  std::array<float, kMaxParts> partPeak{};
   int done = 0, ei = 0;
   while (done < frames) {
     const int n = std::min(frames - done, m.maxBlock);
@@ -476,6 +488,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
       Engine& e = *m.engines[static_cast<std::size_t>(p)];
       const auto sp = static_cast<std::size_t>(p);
       e.setBus(p < m.rt->parts ? m.rt->bus[sp] : BusInfo{});
+      e.setTuneOffset(m.rt->tuneCents);
       if (p >= m.rt->parts) {
         if (m.drain[sp] > 0) {
           float* o[2] = {m.partL.data(), m.partR.data()};
@@ -505,19 +518,26 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
         }
       }
       m.prevSend[sp] = m.rt->send[sp];
+      float pk = partPeak[sp];
       if (gl0 == gl1 && gr0 == gr1) {
         for (int i = 0; i < n; ++i) {
-          m.mixL[static_cast<std::size_t>(i)] += m.partL[static_cast<std::size_t>(i)] * gl1;
-          m.mixR[static_cast<std::size_t>(i)] += m.partR[static_cast<std::size_t>(i)] * gr1;
+          const float l = m.partL[static_cast<std::size_t>(i)] * gl1, r = m.partR[static_cast<std::size_t>(i)] * gr1;
+          m.mixL[static_cast<std::size_t>(i)] += l;
+          m.mixR[static_cast<std::size_t>(i)] += r;
+          pk = std::max(pk, std::max(std::fabs(l), std::fabs(r)));
         }
       } else {
         const float inv = 1.f / static_cast<float>(n);   // a click-free change of level, over this chunk
         for (int i = 0; i < n; ++i) {
           const float f = static_cast<float>(i + 1) * inv;
-          m.mixL[static_cast<std::size_t>(i)] += m.partL[static_cast<std::size_t>(i)] * (gl0 + (gl1 - gl0) * f);
-          m.mixR[static_cast<std::size_t>(i)] += m.partR[static_cast<std::size_t>(i)] * (gr0 + (gr1 - gr0) * f);
+          const float l = m.partL[static_cast<std::size_t>(i)] * (gl0 + (gl1 - gl0) * f);
+          const float r = m.partR[static_cast<std::size_t>(i)] * (gr0 + (gr1 - gr0) * f);
+          m.mixL[static_cast<std::size_t>(i)] += l;
+          m.mixR[static_cast<std::size_t>(i)] += r;
+          pk = std::max(pk, std::max(std::fabs(l), std::fabs(r)));
         }
       }
+      if (std::isfinite(pk)) partPeak[sp] = pk;
       m.prevL[sp] = gl1;
       m.prevR[sp] = gr1;
     }
@@ -528,8 +548,17 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
     }
     m.runBus(n, busFed);
 
+    // The master level and balance, ramped over the chunk when they change.
+    const float ml0 = m.prevMasterL, mr0 = m.prevMasterR, ml1 = m.rt->masterL, mr1 = m.rt->masterR;
+    const bool masterRamp = ml0 != ml1 || mr0 != mr1, masterUnity = !masterRamp && ml1 == 1.f && mr1 == 1.f;
+    const float minv = 1.f / static_cast<float>(n);
     for (int i = 0; i < n; ++i) {
       float l = m.mixL[static_cast<std::size_t>(i)], r = m.mixR[static_cast<std::size_t>(i)];
+      if (!masterUnity) {
+        const float f = masterRamp ? static_cast<float>(i + 1) * minv : 1.f;
+        l *= ml0 + (ml1 - ml0) * f;
+        r *= mr0 + (mr1 - mr0) * f;
+      }
       if (!std::isfinite(l)) l = 0;
       if (!std::isfinite(r)) r = 0;
       peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
@@ -541,6 +570,8 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
         outs[0][done + i] = 0.5f * (l + r);
       }
     }
+    m.prevMasterL = ml1;
+    m.prevMasterR = mr1;
     for (int c = 2; c < nOut; ++c) std::memset(outs[c] + done, 0, sizeof(float) * static_cast<std::size_t>(n));
     m.samples += static_cast<uint64_t>(n);
     m.samplesNow.store(static_cast<uint32_t>(m.samples), std::memory_order_relaxed);
@@ -548,6 +579,13 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
   }
   atomicMax(m.statPeak, peak);
   atomicMax(m.statLimDb, m.limiter.takeMaxReductionDb());
+  for (int p = 0; p < kMaxParts; ++p) atomicMax(m.statPartPeak[static_cast<std::size_t>(p)], partPeak[static_cast<std::size_t>(p)]);
+}
+
+void Multi::takePartPeaks(float* peaks, int count) {
+  Impl& m = *impl_;
+  for (int p = 0; p < count; ++p)
+    peaks[p] = p < kMaxParts ? m.statPartPeak[static_cast<std::size_t>(p)].exchange(0) : 0.f;
 }
 
 std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
@@ -572,6 +610,9 @@ std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
   b.lowCutHz = std::clamp(finite(b.lowCutHz, 20.f), 20.f, 2000.f);
   b.highCutHz = std::clamp(finite(b.highCutHz, 20000.f), 1000.f, 20000.f);
   l.bus = b;
+  l.master.levelDb = std::clamp(finite(in.master.levelDb, 0.f), -120.f, 12.f);
+  l.master.pan = std::clamp(finite(in.master.pan, 0.f), -1.f, 1.f);
+  l.master.tuneCents = std::clamp(finite(in.master.tuneCents, 0.f), -100.f, 100.f);
   int index = 0;
   for (Zone z : in.zones) {
     ++index;
@@ -731,6 +772,14 @@ Json Multi::layoutJson() const {
     jb["highCut"] = b.highCutHz;
     j["bus"] = jb;
   }
+  const MasterSettings& ms = l.master;
+  if (ms.levelDb != 0.f || ms.pan != 0.f || ms.tuneCents != 0.f) {
+    Json jm = Json::object();
+    if (ms.levelDb != 0.f) jm["level"] = ms.levelDb;
+    if (ms.pan != 0.f) jm["pan"] = ms.pan;
+    if (ms.tuneCents != 0.f) jm["tune"] = ms.tuneCents;
+    j["master"] = jm;
+  }
   Json zones = Json::array();
   for (const Zone& z : l.zones) zones.push(zoneToJson(z));
   j["zones"] = zones;
@@ -770,6 +819,12 @@ std::vector<std::string> Multi::setLayoutJson(const Json& in) {
     b.lowCutHz = static_cast<float>(jb["lowCut"].number(b.lowCutHz));
     b.highCutHz = static_cast<float>(jb["highCut"].number(b.highCutHz));
   }
+  if (in["master"].isObject()) {
+    const Json& jm = in["master"];
+    l.master.levelDb = static_cast<float>(jm["level"].number(0));
+    l.master.pan = static_cast<float>(jm["pan"].number(0));
+    l.master.tuneCents = static_cast<float>(jm["tune"].number(0));
+  }
   if (in["ui"].isObject()) impl_->ui = in["ui"];
   if (in["zones"].isArray()) {
     for (auto& jz : in["zones"].items()) l.zones.push_back(zoneFromJson(jz));
@@ -798,6 +853,7 @@ Json Multi::save(const std::string& name) const {
   j["parts"] = parts;
   j["zones"] = lay["zones"];
   if (lay.contains("bus")) j["bus"] = lay["bus"];
+  if (lay.contains("master")) j["master"] = lay["master"];
   if (lay.contains("ui")) j["ui"] = lay["ui"];
   return j;
 }

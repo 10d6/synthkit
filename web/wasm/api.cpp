@@ -30,6 +30,7 @@ std::string gStr;
 std::vector<sk::MidiEvent> gEvents;
 std::vector<float> gL, gR;
 float gStats[8] = {};
+float gPartPeaks[sk::kMaxParts] = {};
 // Mod meters, sized once in sk_init so reading them on the audio thread doesn't allocate.
 std::vector<float> gMeters;
 std::size_t gMeterSources = 0, gMeterParams = 0;
@@ -274,6 +275,13 @@ SK_EXPORT(sk_stats) float* sk_stats() {
   gStats[3] = static_cast<float>(s.droppedEvents);
   gStats[4] = static_cast<float>(s.steals);
   return gStats;
+}
+
+// Each part's loudest sample since the last call (linear; API.md §5b), kMaxParts
+// values; zeros without a multi.
+SK_EXPORT(sk_part_peaks) float* sk_part_peaks() {
+  if (gMulti) gMulti->takePartPeaks(gPartPeaks, sk::kMaxParts);
+  return gPartPeaks;
 }
 
 SK_EXPORT(sk_get_mod) const char* sk_get_mod() { return ret(gEngine->modMatrix().dump(0)); }

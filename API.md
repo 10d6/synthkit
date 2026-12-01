@@ -1302,6 +1302,29 @@ plays the Hall. `--check` (§10) checks that a factory multi with the bus on
 is heard: its render minus the same render with the bus off, against the dry
 sound.
 
+**The master.** `MultiLayout::master` (`MasterSettings`) is the multi as a
+whole, applied to the mix of the parts and the bus, before the limiter:
+`levelDb` (−120…+12, default 0; −120 is silent), `pan` (a balance, −1…+1:
+past the centre the far side fades out and the near side stays as it is) and
+`tuneCents` (−100…+100), which moves every part's pitch on top of its own
+tuning (`sk.a4`, a synth's `tune()`): it's in `VoiceContext::pitch()` and
+`pitchHz()`, so a synth that takes its frequencies from those needs nothing.
+(An adapter sets it on a plain `Engine` with `setTuneOffset(cents)`; a Multi
+does that for its parts.) Level and balance changes ramp over a block. At the
+defaults the master changes nothing, so a multi of one part still sounds
+exactly like the engine. In a saved multi it's `"master"`, left out at its
+defaults: `"master": { "level": -3, "pan": 0.2, "tune": -5 }` (dB, −1…+1,
+cents). In the plugin it's `mix.master.level` (−60…+12 dB, off at the
+bottom), `mix.master.pan` and `mix.master.tune` ("Master Level"…), listed
+after the bus's.
+
+**Meters.** `takePartPeaks(peaks, count)` gives each part's loudest sample
+since the last call (linear, 1 is 0 dBFS), after its mute and solo, before
+the master and the limiter: what a page needs to show which voices are
+sounding and which are clipping. Parts not in use read 0. The page's meter
+message has them as `parts` (eight values), and `clip`: the mix went past
+0 dBFS before the limiter.
+
 **Not here yet.** Program change, round-robin and per-part outputs.
 
 ## 6. Modulation
@@ -1962,7 +1985,7 @@ export function mount(sk, root) {
   | `send(id, ...values)`, `sendTo(part, id, ...values)`, `onMessage(id, fn, opts?)` | messages (§9b; in a multi, `sendTo` and `{ parts: "all" }` reach other parts) |
   | `arpGenerate(settings)` | a generated arpeggiator or sequencer pattern (§4b) |
   | `onMeter(sourceId, fn)` | a mod source's value, ~30 times a second, whether or not anything is playing (a synth's own source makes a good gauge) |
-  | `onMeters(fn)` | every meter frame (`voices`, `peak`, `beat`, `playing`, `bpm`, …) |
+  | `onMeters(fn)` | every meter frame (`voices`, `peak`, `clip`, `parts` (each voice's peak, §5b), `beat`, `playing`, `bpm`, …) |
   | `noteOn(n, vel)`, `noteOff(n, vel?)` (key-up velocity, default 64), `midi(bytes)`, `allNotesOff()`, `panic()` | playing (`allNotesOff()` and `panic()` also let go of keys held on the on-screen keyboard) |
   | `onMidi(fn)` | listen to Web MIDI input: `fn(bytes)` sees every message, and the synth still gets it |
   | `takeMidi(fn)` | take Web MIDI messages: when `fn(bytes)` returns `true`, the synth doesn't get that one (a page's own MIDI Learn, say). Anything else goes on |

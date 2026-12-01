@@ -2929,6 +2929,76 @@ TEST(multi_mix_mute_solo) {
   CHECK_NEAR(level([](MultiRig&, MultiLayout& l) { l.part[0].solo = true; }) - base, 0, 0.01);
 }
 
+// The master (API.md §5b): one level, balance and tuning on top of every part.
+TEST(multi_master_level_pan_tune) {
+  auto run = [](std::function<void(MultiLayout&)> edit, bool right = false) {
+    MultiRig r(2);
+    MultiLayout l;
+    l.parts = 2;
+    l.zones = {zone(0, 0, 127), zone(1, 0, 127)};
+    edit(l);
+    r.m->setLayout(l);
+    std::vector<float> outL, outR, bl(256), br(256);
+    std::vector<MidiEvent> ev = {on(60)};
+    for (int b = 0; b < 48; ++b) {
+      float* o[2] = {bl.data(), br.data()};
+      r.m->process(o, 2, 256, ev.data(), static_cast<int>(ev.size()), r.ht);
+      ev.clear();
+      outL.insert(outL.end(), bl.begin(), bl.end());
+      outR.insert(outR.end(), br.begin(), br.end());
+    }
+    return rmsDb(right ? outR : outL, 4000, 12000);
+  };
+  const double base = run([](MultiLayout&) {});
+  CHECK_NEAR(run([](MultiLayout& l) { l.master.levelDb = -6; }) - base, -6, 0.05);
+  CHECK(run([](MultiLayout& l) { l.master.levelDb = -120; }) < -100);
+  CHECK(run([](MultiLayout& l) { l.master.pan = 1; }) < -100);                       // left side gone
+  CHECK_NEAR(run([](MultiLayout& l) { l.master.pan = 1; }, true) - base, 0, 0.05);    // right side as it was
+  CHECK_NEAR(run([](MultiLayout& l) { l.master.pan = -0.5f; }, true) - base, -6.02, 0.05);
+  // Tuning moves every part's pitch, on top of its own.
+  gLog.starts.clear();
+  run([](MultiLayout& l) { l.master.tuneCents = 50; });
+  CHECK(gLog.starts.size() == 2);
+  for (auto& s : gLog.starts) CHECK_NEAR(s.pitch, 60.5, 1e-6);
+  // Corrected, saved and loaded; left out when it's the default.
+  MultiRig r(2);
+  MultiLayout l;
+  l.parts = 1;
+  l.zones = {zone(0, 0, 127)};
+  l.master.levelDb = 40;
+  l.master.pan = -0.25f;
+  l.master.tuneCents = -7;
+  r.m->setLayout(l);
+  CHECK(r.m->layout().master.levelDb == 12.f);
+  Json j = r.m->save("M");
+  CHECK(j["master"]["level"].number(0) == 12 && j["master"]["pan"].number(0) == -0.25 && j["master"]["tune"].number(0) == -7);
+  MultiRig r2(2);
+  CHECK(r2.m->load(j).ok);
+  CHECK(r2.m->layout().master.pan == -0.25f && r2.m->layout().master.tuneCents == -7.f);
+  l.master = MasterSettings{};
+  r.m->setLayout(l);
+  CHECK(!r.m->save("M").contains("master") && !r.m->layoutJson().contains("master"));
+}
+
+// Each part's peak, for the page's meters: after mute, before the master.
+TEST(multi_part_peaks) {
+  MultiRig r(3);
+  MultiLayout l;
+  l.parts = 3;
+  l.zones = {zone(0, 0, 59), zone(1, 60, 127), zone(2, 60, 127)};
+  l.part[2].mute = true;
+  l.master.levelDb = -20;
+  r.m->setLayout(l);
+  float pk[kMaxParts];
+  r.run(4800, {{0, on(40)}, {0, on(72)}});
+  r.m->takePartPeaks(pk, kMaxParts);
+  CHECK(pk[0] > 0.1f && pk[1] > 0.1f);
+  CHECK(pk[2] == 0.f && pk[3] == 0.f);          // muted; not in use
+  CHECK(std::fabs(pk[0] - pk[1]) < 0.05f);       // the master doesn't count
+  r.m->takePartPeaks(pk, kMaxParts);
+  CHECK(pk[0] == 0.f);                           // taken
+}
+
 // Multis saved when a part's level, pan and scale were the part's own: they
 // move into its patch.
 TEST(multi_old_part_settings_move_into_the_patch) {

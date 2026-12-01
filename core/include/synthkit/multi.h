@@ -63,6 +63,14 @@ struct BusSettings {
   float lowCutHz = 20, highCutHz = 20000;
 };
 
+// The multi as a whole, after its parts and the bus, before the limiter: one
+// level, a balance and a tuning for every part on top of its own (sk.a4).
+struct MasterSettings {
+  float levelDb = 0;     // -120 (silent) … +12
+  float pan = 0;         // balance, -1 (left only) … +1 (right only)
+  float tuneCents = 0;   // -100 … +100, added to every part's pitch
+};
+
 // The scales a patch can be kept in (sk.scale: the sequencer's list; 0 is Chromatic).
 int multiScaleCount();
 const char* multiScaleName(int index);
@@ -76,6 +84,7 @@ struct MultiLayout {
   std::array<PartSettings, kMaxParts> part{};
   std::vector<Zone> zones;            // at most kMaxZones
   BusSettings bus;
+  MasterSettings master;
 };
 
 // What a part playing in the bus is told about it (GlobalContext::bus()).
@@ -135,6 +144,11 @@ class Multi {
 
   // Largest figures since the last call, summed voices.
   EngineStats takeStats();
+  // The loudest sample (linear, 1 = 0 dBFS) of each part's output since the
+  // last call, after its mute and solo, before the master and the limiter:
+  // for a page's per-part meters. Fills `count` values (parts past the ones
+  // in use read 0); any thread but the audio thread.
+  void takePartPeaks(float* peaks, int count);
 
   // Diagnostics (API.md §10a), any thread but the audio thread:
   // {"router": {represses, doubled, events}, "parts": [{"part": i,

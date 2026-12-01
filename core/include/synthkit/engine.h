@@ -88,6 +88,9 @@ class Engine {
   // `frames`) also writes the part's send there: the synth's ctx.send(), or
   // its output, through the same master and pan. Zeros when !bus.shared.
   void setBus(const BusInfo& bus);
+  // For a Multi's master tuning (API.md §5b), audio thread, before process:
+  // cents added to every voice's pitch (VoiceContext::pitch, pitchHz). 0 by default.
+  void setTuneOffset(float cents);
   void process(float* const* outs, int numOutputs, int frames,
                const MidiEvent* events, int numEvents, const HostTransport& transport,
                float* const* sends);

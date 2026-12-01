@@ -387,10 +387,14 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
     mod.ensureStorageAllocated(static_cast<int>(modBuf_.size()));
     for (float v : modBuf_) mod.add(finiteOrNull(v));
 
+    juce::Array<juce::var> parts;
+    for (float p : mtr.parts) parts.add(std::round(p * 10000.f) / 10000.f);
     send(obj({{"t", "meter"},
               {"voices", mtr.voices},
               {"limiterDb", mtr.limiterDb},
               {"peak", mtr.peak},
+              {"clip", mtr.clip},
+              {"parts", parts},
               {"beat", mtr.beat},
               {"playing", mtr.playing},
               {"bpm", mtr.bpm},

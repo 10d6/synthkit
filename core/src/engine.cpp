@@ -315,6 +315,7 @@ struct Core {
   std::vector<float> mixL, mixR;
   // The shared effects bus (API.md §5b): what the Multi says, and this block's send.
   BusInfo bus;
+  double tuneOffset = 0;     // semitones: a Multi's master tuning
   std::vector<float> sendL, sendR;
   std::array<float, kControlBlock> sendScratchL{}, sendScratchR{};
   bool sendOut = false;      // this block writes a send (a Multi asked, and bus.shared)
@@ -1595,7 +1596,7 @@ double VoiceContext::pitch() const {
     p += t * values_[core_->pUniDetune] / 100.0;
   }
   if (core_->pPitch >= 0) p += values_[core_->pPitch];
-  return p;
+  return p + core_->tuneOffset;
 }
 int VoiceContext::key() const { return slot_->note; }
 float VoiceContext::velocity() const { return slot_->vel; }
@@ -1785,6 +1786,7 @@ void Engine::process(float* const* outs, int nOut, int frames, const MidiEvent* 
   core_->process(outs, nOut, frames, ev, nEv, t, sends);
 }
 void Engine::setBus(const BusInfo& bus) { core_->bus = bus; }
+void Engine::setTuneOffset(float cents) { core_->tuneOffset = static_cast<double>(cents) / 100.0; }
 void Engine::allNotesOff() { core_->reqAllOff.store(1); }
 void Engine::setLimiterEnabled(bool on) { core_->limiterOn.store(on, std::memory_order_relaxed); }
 void Engine::setKeyswitchMarking(bool on) { core_->ksMark.store(on, std::memory_order_relaxed); }
