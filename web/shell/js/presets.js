@@ -35,6 +35,50 @@ const skStore = {
 
 const catOf = (patch) => (patch && typeof patch.category === "string" ? patch.category : "");
 
+// Small stroke icons (16 × 16) for the sound header (rack.js) and its menu.
+const SK_ICON = {
+  filter: "M2 3h12l-4.5 5.5V13l-3-1.5v-3z",
+  layers: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3",
+  fx: "M2 12c2-6 3-8 4-8s1 8 2 8 1-5 2-5 1 3 2 3 1-1 2-1",
+  pin: "M6 2h4l-.5 4 2.5 2.5H4L6.5 6zM8 8.5V14",
+  pencil: "M10.5 2.5 13.5 5.5 5.5 13.5 2 14 2.5 10.5Z M9 4 12 7",
+  close: "M4 4 12 12 M12 4 4 12",
+  ok: "M3 8.5 6.5 12 13 4.5",
+};
+function skIcon(d, { size = 16, cls = "" } = {}) {
+  const s = svg("svg", { viewBox: "0 0 16 16", width: size, height: size, "aria-hidden": "true", class: "sk-icon " + cls });
+  s.append(svg("path", { d, fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  return s;
+}
+
+// The category filter (API.md §9): a funnel button that opens the list of
+// categories. Lit while a category is picked; the picker's list then starts
+// with a note that it's filtered. bar: a PresetBar or the SoundBar.
+function skFilterButton(bar) {
+  const btn = h("button", { type: "button", class: "btn btn-icon sound-filter", "aria-haspopup": "menu", onclick: () => {
+    const r = btn.getBoundingClientRect();
+    const all = bar.entries();
+    const used = new Set(all.map((e) => e.category));
+    const count = (c) => all.filter((e) => e.category === c).length;
+    const items = [{ label: `All (${all.length})`, checked: bar.category === null, run: () => bar.pickCategory("*") }, null];
+    for (const c of bar.categories().filter((x) => used.has(x)))
+      items.push({ label: `${bar.catLabel(c)} (${count(c)})`, checked: bar.category === c, run: () => bar.pickCategory("c:" + c) });
+    bar.app.menu(r.left, r.bottom + 4, items, { title: "Show" });
+  } }, skIcon(SK_ICON.filter));
+  const show = () => {
+    const on = bar.category !== null;
+    const t = on ? `Filtered: showing ${bar.catLabel(bar.category)} only` : "Filter by category";
+    btn.classList.toggle("is-on", on);
+    btn.title = t;
+    btn.setAttribute("aria-label", t);
+  };
+  return { root: btn, show };
+}
+// The note at the top of a filtered list: an option that can't be picked.
+function skFilteredNote(bar) {
+  return h("option", { value: "filter:", disabled: true, class: "sound-filtered-note", text: `Filtered: ${bar.catLabel(bar.category)} only. Use the filter to show all.` });
+}
+
 class PresetBar {
   constructor(app) {
     this.app = app;
@@ -114,7 +158,7 @@ class PresetBar {
   }
 
   build() {
-    this.catSelect = h("select", { class: "preset-category", "aria-label": "Category", title: "Category", hidden: true, onchange: () => this.pickCategory(this.catSelect.value) });
+    this.filter = skFilterButton(this);
     this.select = h("select", { class: "preset-select", "aria-label": "Preset", onchange: () => this.pick(this.select.value) });
     this.dirtyDot = h("span", { class: "preset-dirty", title: "Changed since loaded", "aria-label": "Changed since loaded", hidden: true });
     this.nameInput = h("input", { class: "preset-name", type: "text", "aria-label": "Preset name", hidden: true });
@@ -130,10 +174,8 @@ class PresetBar {
     this.saveBtn = btn("Save", this.model.multi ? "Save this part's patch as a preset" : "Save preset", () => this.save());
     this.moreBtn = btn("More", "More preset actions", (e) => this.moreMenu(e), "btn-quiet");
     this.root = h("div", { class: "presets" },
-      this.catSelect,
-      btn("‹", "Previous preset", () => this.step(-1), "btn-icon"),
+      this.filter.root,
       h("div", { class: "preset-field" }, this.select, this.nameInput, this.dirtyDot),
-      btn("›", "Next preset", () => this.step(1), "btn-icon"),
       this.saveBtn, this.moreBtn, this.fileInput);
     this.refresh();
   }
@@ -181,18 +223,14 @@ class PresetBar {
 
   refresh() {
     const cats = this.hasCategories();
-    this.catSelect.hidden = !cats;
+    this.filter.root.hidden = !cats;
     if (cats) {
       const used = new Set(this.entries().map((e) => e.category));
-      const shown = this.categories().filter((c) => used.has(c));
-      if (this.category !== null && !shown.includes(this.category)) this.category = null;
-      this.catSelect.textContent = "";
-      this.catSelect.append(h("option", { value: "*", text: "All" }));
-      for (const c of shown) this.catSelect.append(h("option", { value: "c:" + c, text: this.catLabel(c) }));
-      this.catSelect.value = this.category === null ? "*" : "c:" + this.category;
+      if (this.category !== null && !used.has(this.category)) this.category = null;
     } else {
       this.category = null;
     }
+    this.filter.show();
 
     this.select.textContent = "";
     const groups = new Map();
@@ -202,6 +240,7 @@ class PresetBar {
     // picker can always show it.
     const cur = this.current.kind === "session" ? null : this.find(this.current);
     const visible = this.visible();
+    if (this.category !== null) this.select.append(skFilteredNote(this));
     if (this.current.kind === "session") group("Now").append(h("option", { value: "session:", text: this.current.name + " (unsaved)" }));
     else if (cur && !visible.some((e) => this.value(e) === this.value(cur))) group("Now").append(h("option", { value: this.value(cur), text: `${cur.name} (${this.catLabel(cur.category)})` }));
     for (const e of visible) {
@@ -303,6 +342,7 @@ class PresetBar {
     const sb = this.app.sound;
     if (!sb) return;
     if (s) sb.restore(s);
+    else sb.setMode(sb.plain() ? "single" : "multi");   // a plugin state from before the modes
     if (!s || s.baseline == null) { sb.baseline = sb.sig(); if (!s) sb.multiCurrent = { kind: "session", name: "Untitled multi" }; }
     sb.refresh();
   }

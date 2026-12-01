@@ -1,10 +1,11 @@
-// The sound bar (API.md §5b): the top of the page for a synth with a multi.
-// It picks a whole sound, either one of the presets (played as one part across
-// the keyboard) or a saved multi (listed under "Multis"), and saves what you
-// have: one plain part saves as a preset, anything more as a multi. The
-// patch of each voice is picked in its own preset bar, in the rack (rack.js).
-// Presets themselves stay in the preset bar (presets.js), which this bar uses
-// for them.
+// The sound menu (API.md §5b, §9) for a synth with a multi: the right-hand
+// side of the sound header (rack.js). It picks a whole sound, either one of
+// the presets (a single voice) or a saved multi (listed under "Multis"), and
+// saves what you have. The sound is in one of two modes: "single" (one voice,
+// saved as a preset) or "multi" (saved as a multi). Picking a preset makes it
+// single, picking a multi makes it multi, and Make Multi (in More) turns a
+// single voice into a new, unsaved multi. Presets themselves stay in the
+// preset bar (presets.js), which this menu uses for them.
 
 const SK_MULTIS = "Multis";
 
@@ -25,8 +26,10 @@ class SoundBar {
     // part's preset), and the multi as it was loaded or saved, for "changed".
     this.multiCurrent = { kind: "session", name: "Untitled multi" };
     this.baseline = null;
+    this.mode = "single";
     this.category = skStore.get(this.key("soundCategory"), null);
     this.listeners = new Set();
+    this.modeListeners = new Set();
     this.build();
 
     const hist = this.model.history;
@@ -57,23 +60,74 @@ class SoundBar {
   // The multi without its name, to tell whether it changed.
   sig() { const m = this.model.multiSave(); delete m.name; delete m.ui; return JSON.stringify(m); }
 
+  get isSingle() { return this.mode !== "multi"; }
+
   // What the bar shows: {type: "patch"|"multi", kind, name, file?}.
   shown() {
-    if (this.plain()) return { type: "patch", ...this.presets.current };
+    if (this.isSingle) return { type: "patch", ...this.presets.current };
     return { type: "multi", ...this.multiCurrent };
   }
   get dirty() {
-    if (this.plain()) return !!this.model.dirtyParts[0];
+    if (this.isSingle) return !!this.model.dirtyParts[0];
     return this.multiCurrent.kind === "session" || this.sig() !== this.baseline;
   }
 
   // For the session, the plugin's state and undo.
-  state() { return { current: { ...this.multiCurrent }, baseline: this.baseline }; }
+  state() { return { current: { ...this.multiCurrent }, baseline: this.baseline, mode: this.mode }; }
   restore(s) {
     if (!s) return;
     if (s.current) this.multiCurrent = { ...s.current };
     if (s.baseline !== undefined) this.baseline = s.baseline;
+    // Sessions from before the modes: a multi when it's more than one plain part.
+    const mode = s.mode === "single" || s.mode === "multi" ? s.mode : this.plain() ? "single" : "multi";
+    this.setMode(mode);
     if (this.multiCurrent.kind === "user" && !this.userMultis[this.multiCurrent.name]) this.multiCurrent = { kind: "session", name: this.multiCurrent.name };
+  }
+
+  // Single or multi. The rack (rack.js) and the More menu follow.
+  setMode(mode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    for (const fn of this.modeListeners) { try { fn(mode); } catch (err) { console.error(err); } }
+  }
+  onMode(fn) { this.modeListeners.add(fn); return () => this.modeListeners.delete(fn); }
+
+  // Make Multi: the single voice becomes voice 1 of a new multi, named in a
+  // dialog (the voice's name to start). The multi isn't saved until Save, so
+  // it shows as changed. One undo step.
+  async makeMulti() {
+    if (!this.isSingle) return false;
+    const voice = this.model.nameOf(0) || this.presets.current.name || "Multi";
+    const name = await this.app.askName({
+      title: "Make Multi",
+      label: "Multi name",
+      initial: voice,
+      taken: (n) => this.nameTaken(n),
+      message: `“${voice}” becomes the first voice of a new multi. You can add voices, layers, splits and the Room next. It isn't saved until you press Save.`,
+      ok: "Make Multi",
+    });
+    if (name === null) return false;
+    const hist = this.model.history;
+    // A step of its own: undo goes back to the single voice (the sound itself doesn't change).
+    if (hist) { const ms = this.model.multiSave(); hist.record("multi", ms, ms, { label: "Make Multi" }); }
+    this.multiCurrent = { kind: "session", name };
+    this.baseline = null;
+    this.setMode("multi");
+    if (hist) hist.closeOpen();
+    this.refresh();
+    this.presets.saveSession();
+    return true;
+  }
+
+  // The multi's name, from the pencil on the multi tab: a multi of yours is
+  // renamed where it's kept; any other is just called that until it's saved.
+  renameMulti(name) {
+    name = String(name || "").trim();
+    if (!name || this.isSingle || name === this.multiCurrent.name) return;
+    if (this.multiCurrent.kind === "user") { this.renameTo(name); return; }
+    this.multiCurrent = { kind: "session", name };
+    this.refresh();
+    this.presets.saveSession();
   }
 
   // ---- the list ------------------------------------------------------------------------
@@ -106,7 +160,7 @@ class SoundBar {
   // ---- building and showing --------------------------------------------------------------
 
   build() {
-    this.catSelect = h("select", { class: "preset-category", "aria-label": "Category", title: "Category", onchange: () => this.pickCategory(this.catSelect.value) });
+    this.filter = skFilterButton(this);
     this.select = h("select", { class: "preset-select sound-select", "aria-label": "Sound", onchange: () => this.pick(this.select.value) });
     this.dirtyDot = h("span", { class: "preset-dirty", title: "Changed since loaded", "aria-label": "Changed since loaded", hidden: true });
     this.tag = h("span", { class: "sound-tag", text: "multi", hidden: true });
@@ -122,10 +176,8 @@ class SoundBar {
     this.saveBtn = btn("Save", "Save sound", () => this.save());
     this.moreBtn = btn("More", "More sound actions", (e) => this.moreMenu(e), "btn-quiet");
     this.root = h("div", { class: "presets sound" },
-      this.catSelect,
-      btn("‹", "Previous sound", () => this.step(-1), "btn-icon"),
+      this.filter.root,
       h("div", { class: "preset-field" }, this.select, this.nameInput, this.dirtyDot),
-      btn("›", "Next sound", () => this.step(1), "btn-icon"),
       this.tag, this.saveBtn, this.moreBtn, this.fileInput);
     this.refresh();
   }
@@ -139,10 +191,7 @@ class SoundBar {
     const used = new Set(this.entries().map((e) => e.category));
     const shown = this.categories().filter((c) => used.has(c));
     if (this.category !== null && !shown.includes(this.category)) this.category = null;
-    this.catSelect.textContent = "";
-    this.catSelect.append(h("option", { value: "*", text: "All" }));
-    for (const c of shown) this.catSelect.append(h("option", { value: "c:" + c, text: this.catLabel(c) }));
-    this.catSelect.value = this.category === null ? "*" : "c:" + this.category;
+    this.filter.show();
 
     const cur = this.shown();
     const curEntry = cur.kind === "session" ? null : this.find(cur);
@@ -150,6 +199,7 @@ class SoundBar {
     const groups = new Map();
     const group = (label) => { if (!groups.has(label)) groups.set(label, h("optgroup", { label })); return groups.get(label); };
     const visible = this.visible();
+    if (this.category !== null) this.select.append(skFilteredNote(this));
     if (!curEntry) group("Now").append(h("option", { value: "session:", text: cur.name + " (unsaved)" }));
     else if (!visible.some((e) => this.value(e) === this.value(curEntry))) group("Now").append(h("option", { value: this.value(curEntry), text: `${curEntry.name} (${this.catLabel(curEntry.category)})` }));
     for (const e of visible) group(this.catLabel(e.category) + (e.kind === "user" ? " · yours" : "")).append(h("option", { value: this.value(e), text: e.name }));
@@ -158,7 +208,8 @@ class SoundBar {
     this.dirtyDot.hidden = !this.dirty;
     this.tag.hidden = cur.type !== "multi";
 
-    const state = { ...cur, dirty: this.dirty };
+    this.root.classList.toggle("is-multi", cur.type === "multi");
+    const state = { ...cur, dirty: this.dirty, mode: this.mode };
     for (const fn of this.listeners) { try { fn(state); } catch (err) { console.error(err); } }
   }
 
@@ -198,6 +249,7 @@ class SoundBar {
     if (!res.ok) { this.app.toast(`Couldn't load "${e.name}": ${res.error}`, "error"); return false; }
     for (const w of res.warnings || []) this.app.toast(`${e.name}: ${w}`, "warn");
     this.presets.multiLoaded();
+    this.setMode(e.type === "multi" ? "multi" : "single");
     if (e.type === "patch") {
       this.presets.current = this.presets.ref(e);
       this.presets.currents = {};
@@ -242,7 +294,7 @@ class SoundBar {
   }
   // A name for what's showing: a preset when it's one plain part, else a multi.
   storeAs(name) {
-    if (this.plain()) { this.presets.store(name); this.refresh(); }
+    if (this.isSingle) { this.presets.store(name); this.refresh(); }
     else this.storeMulti(name);
   }
 
@@ -251,7 +303,7 @@ class SoundBar {
     this.select.hidden = true;
     this.nameInput.hidden = false;
     this.nameInput.value = initial;
-    this.nameInput.setAttribute("aria-label", this.plain() ? "Preset name" : "Multi name");
+    this.nameInput.setAttribute("aria-label", this.isSingle ? "Preset name" : "Multi name");
     this.nameInput.focus();
     this.nameInput.select();
   }
@@ -293,7 +345,7 @@ class SoundBar {
   // ---- files -----------------------------------------------------------------------------
 
   exportFile() {
-    if (this.plain()) return this.presets.exportFile();
+    if (this.isSingle) return this.presets.exportFile();
     const name = this.shown().name || "multi";
     const json = JSON.stringify(this.model.multiSave(name), null, 2);
     if (skHost) { this.app.audio.send({ t: "export", kind: "multi", name, json }); return; }
@@ -328,8 +380,9 @@ class SoundBar {
     if (!res.ok) { this.app.toast(`Couldn't import ${fileName}: ${res.error}`, "error"); return; }
     for (const w of res.warnings || []) this.app.toast(`${fileName}: ${w}`, "warn");
     this.presets.multiLoaded();
+    this.setMode(isMulti ? "multi" : "single");
     this.app.soundLoaded();
-    if (isMulti || !this.plain()) this.storeMulti(name);
+    if (isMulti) this.storeMulti(name);
     else { this.presets.store(name); this.multiCurrent = { kind: "session", name: `${name} multi` }; this.baseline = this.sig(); this.refresh(); }
   }
 
@@ -339,6 +392,7 @@ class SoundBar {
     const user = cur.kind === "user";
     const patch = cur.type === "patch";
     this.app.menu(r.left, r.bottom + 4, [
+      ...(this.isSingle ? [{ label: "Make Multi…", accent: true, run: () => this.makeMulti() }, null] : []),
       { label: "Save as new…", run: () => this.startNaming("save", cur.name + (user ? " 2" : "")) },
       { label: "Rename…", run: () => this.startNaming("rename", cur.name), disabled: !user },
       { label: "Delete", run: () => this.remove(), disabled: !user },

@@ -940,10 +940,12 @@ without one is saved without one.
   a factory preset outside them, and on two presets with the same name in
   the same category (the picker couldn't tell them apart). The same name in
   two categories is fine (an *Init* per instrument).
-- **The preset bar** gets a category picker (*All* plus each category in
-  use). Picking one lists only its presets and keeps ‹ › inside it; *All*
-  groups the list by category, with your presets after the factory ones in
-  each. The choice is remembered. A sound from elsewhere (undo, a DAW
+- **The preset menu** gets a category filter: a funnel button beside the
+  list whose menu has *All* and each category in use, with how many presets
+  each holds. Picking one lists only its presets, lights the funnel, and puts
+  a note at the top of the list ("Filtered: Pads only…"); *All* groups the
+  list by category, with your presets after the factory ones in each. The
+  choice is remembered. A sound from elsewhere (undo, a DAW
   project) that isn't in the category picked shows at the top of the list
   with its category, and the picker stays put. Without any categories the bar
   is as before.
@@ -1159,69 +1161,89 @@ patch problem.
 (§10) loads each one, checks it round-trips, plays every zone, and plays
 across the keyboard to see that it ends in silence.
 
-**In the page.** A synth with `features.multi` gets the *sound bar* at the
-top in place of the preset bar. It picks **whole sounds**: the presets, in
-their categories, and the multis, in a *Multis* category (factory ones from
-`multis/*.json`, built into the page, then yours, kept in this browser like
-presets). Picking a preset gives one part playing it across the keyboard;
-picking a multi loads every part and the zones; either is one undo step. A
-small *multi* tag marks a multi. *Save* keeps what you have: one plain part
-(every key and velocity, not muted or soloed) saves as a preset, anything
-more as a multi. *More* has Save as new, Rename, Delete, Category (presets),
-Export, Import (a preset or a multi file) and Start from Init.
+**In the page.** A synth with `features.multi` has a *sound menu* on the
+right of the sound header (§9) in place of the preset menu. It picks **whole
+sounds**: the presets, in their categories, and the multis, in a *Multis*
+category (factory ones from `multis/*.json`, built into the page, then yours,
+kept in this browser like presets). The sound is in one of two **modes**:
 
-Each part is a **voice** in the rack (§9): its strip (name, mute, solo,
-volume, pan, transpose, scale, tune, ×), opening onto the panels. One voice
-is open at a time, and opening it selects its part: everything else on the
-page (panels, modulation, the arp, undo) edits **the selected part**, so a
-synth's panels need no change for multis. A strip edits its own part whether
-or not it's open. *Add voice*, a one-row panel above the voices, adds a
-preset as another voice layered over its keys (its **default zone**: the
-preset's `"zone"`, else `synth.json`'s `defaultZone`, else the whole
-keyboard), as **voice 1**: the newest
-voice is at the top and the others move down a place. It starts closed; from
-one voice (which becomes a multi), that voice closes too, while in a multi the
-open voice stays open. × removes a voice, and the ones after it move up a
-place. (In a plugin, host automation of part *n* stays with the place: see
-*In the plugin*.) A voice in a multi is **the
+- **A single voice**: one part, saved as a preset. Picking a preset gives a
+  single voice playing it across the keyboard. Its tab (§9) has the voice's
+  controls and its page is the synth's panels; there are no zones, Room or
+  *Add voice* to see.
+- **A multi**: saved as a multi, whatever it holds (one voice too). Picking
+  a multi loads every part and the zones. **Make Multi…** (first in *More*,
+  for a single voice) turns the voice into voice 1 of a new multi: it asks
+  for the multi's name (the voice's, to start) and the multi isn't saved
+  until *Save*, so it shows as changed. It's one undo step.
+
+Either pick is one undo step, and the mode is saved with the session, the
+plugin's state and each undo step. (A session or plugin state from before the
+modes is a multi when it's more than one plain part.) *Save* keeps what you
+have: a single voice as a preset, a multi as a multi. *More* has Make Multi
+(single), Save as new, Rename, Delete, Category (presets), Export, Import (a
+preset or a multi file) and Start from Init.
+
+**A multi's page.** The multi's tab (§9) has its name (the pencil renames it:
+a multi of yours where it's kept, any other until it's saved), a meter, the
+master's *Volume*, *Pan* and *Tune* (above), and two buttons: **Layers** opens
+*Layers and splits* and **FX** opens the **Room**, each as a popover under the
+tab (FX is lit while the Room is on). One floats at a time and closes on a
+click elsewhere or Escape; its **pin** docks it at the top of the page, where
+it stays open and moves the page down instead of covering it, and both can be
+pinned. Pinned or not is saved with the multi (`ui.layersPinned`,
+`ui.fxPinned`; not an undo step, and not a change to the sound).
+
+Down the left of the page is a **tab per voice**: its name (with a pencil),
+M and S (mute and solo), *Volume*, *Pan*, *Tune* and *Send* (its send to the
+Room; its bottom is off, and it greys out while it does nothing), and a meter
+whose light turns red when the voice clips. A voice's tab edits that voice
+whether or not it's selected. Clicking a tab **selects** the voice: its tab
+is lit and joins its page on the right, which has the voice's **strip** (a
+picker, ‹ the presets ›, *Save as new voice…*, *Transpose*, *Scale* and key,
+*Own FX* and ×) above the synth's panels. Everything on the page (panels,
+modulation, the arp, undo) edits **the selected part**, so a synth's panels
+need no change for multis. **Add voice**, under the tabs, adds a preset as
+another voice layered over its keys (its **default zone**: the preset's
+`"zone"`, else `synth.json`'s `defaultZone`, else the whole keyboard), as
+**voice 1**, selected: the newest voice is at the top and the others move
+down a place. × removes the selected voice, and the ones after it move up a
+place; the last voice can't be removed. (In a plugin, host automation of part
+*n* stays with the place: see *In the plugin*.) A voice in a multi is **the
 multi's own**: it holds a copy of the patch, not a link to the preset it came
-from, so editing it changes only that multi, and the sound bar's *Save* keeps
-it with the multi. Nothing else (another multi, the preset) changes. Under
-each voice's name, a picker (‹ the presets ›) swaps the voice for another
-preset, keeping its zones, mute and solo (the volume, pan, transpose and so on
-are the new preset's, as they're its patch's); one undo step. A voice whose
-changes are kept nowhere (not as the multi was loaded or last saved, not as
-the preset it came from, not as a saved copy) asks first: *Save as new voice*,
-*Don't save* or *Cancel* (with *Don't ask again*, the same preference as for
-sounds). *Save as new voice*,
-on a multi's strips, keeps a copy of the voice as it is now as one of your
-presets (a name and a category; a name already taken by a preset gets a number
-after it: "Warm Pad 2"); the voice itself stays as it was, unlinked, and the
-multi isn't marked changed. With more than one voice, or one voice that
-doesn't cover every key and velocity, *Layers and splits* is at the top of
-the rack, open unless closed (which is saved with the multi, as its `ui`).
-It's the zone editor: zones are rectangles on a map of keys (across) and
-velocity (up), coloured by voice, with their fades shaded; drag one to move
-it, drag an edge to resize, or use the numbers below (key and velocity
-ranges, fades, curve, MIDI channel, transpose, gain). Arrow keys nudge the
-focused zone (Shift resizes, Alt steps by an octave). *Set up…* arranges the
-voices as layers (each over its default zone), a split, velocity layers or
-one MIDI channel each, in one undoable step; a split never cuts inside the
-keyswitches. The keyswitch range shows on the map as a hatched band, and on
-the keyboard as tinted keys named by `keyswitches.names`; the page's info has
-`synth.keyswitches` and `synth.defaultZone`. A zone is always selected: at first the zone of the voice last
-edited (its panels, its strip, its name), else of the voice last added, else
-of the last voice. A voice's own *Transpose* (its strip) is the one to use;
-the editor shows a zone's `transpose` only when it has one (from an older or
-hand-written multi), so it can be seen and set back to 0. Under it, the
-**Room** holds the shared bus: on/off, Space, Level, Decay, Size, Damping,
-Pre-delay, Low cut and High cut (its header says the space, or "off"; open or
-closed is saved like *Layers and splits*, `ui.roomOpen`). Each voice's strip
-has a **Send** knob (its bottom is off) and **Own** (the voice plays through
-its own effects, not the room); the Send greys out while it does nothing. The
-room being on, or a send or Own set, makes the sound a multi (*Save* keeps a
-multi). The page's info has the spaces' names (`spaces`). The session restores
-the sound, its name, its selected part and each part's preset. A synth's own page (§9a) mounts the sound bar with
+from, so editing it changes only that multi, and *Save* keeps it with the
+multi. Nothing else (another multi, the preset) changes. The strip's picker
+swaps the voice for another preset, keeping its zones, mute and solo (the
+volume, pan, transpose and so on are the new preset's, as they're its
+patch's); one undo step. A voice whose changes are kept nowhere (not as the
+multi was loaded or last saved, not as the preset it came from, not as a
+saved copy) asks first: *Save as new voice*, *Don't save* or *Cancel* (with
+*Don't ask again*, the same preference as for sounds). *Save as new voice*
+keeps a copy of the voice as it is now as one of your presets (a name and a
+category; a name already taken by a preset gets a number after it: "Warm Pad
+2"); the voice itself stays as it was, unlinked, and the multi isn't marked
+changed.
+
+*Layers and splits* is the zone editor: zones are rectangles on a map of keys
+(across) and velocity (up), coloured by voice, with their fades shaded; drag
+one to move it, drag an edge to resize, or use the numbers below (key and
+velocity ranges, fades, curve, MIDI channel, transpose, gain). Arrow keys
+nudge the focused zone (Shift resizes, Alt steps by an octave). *Set up…*
+arranges the voices as layers (each over its default zone), a split, velocity
+layers or one MIDI channel each, in one undoable step; a split never cuts
+inside the keyswitches. The keyswitch range shows on the map as a hatched
+band, and on the keyboard as tinted keys named by `keyswitches.names`; the
+page's info has `synth.keyswitches` and `synth.defaultZone`. A zone is always
+selected: at first the zone of the voice last edited (its panels, its tab,
+its name), else of the voice last added, else of the last voice. A voice's
+own *Transpose* (its strip) is the one to use; the editor shows a zone's
+`transpose` only when it has one (from an older or hand-written multi), so it
+can be seen and set back to 0. The **Room** (FX) holds the shared bus:
+on/off, Space, Level, Decay, Size, Damping, Pre-delay, Low cut and High cut.
+*Own FX* on a voice's strip plays it through its own effects, not the Room.
+The page's info has the spaces' names (`spaces`). The session restores the
+sound, its mode, its name, its selected part and each part's preset. A
+synth's own page (§9a) mounts the sound menu with
 `sk.mount(el, "presets")` and the rack with `sk.mount(el, "rack")`;
 `sk.presets` works on the selected part's patch, and `sk.part` /
 `sk.onPart(fn)` / `sk.selectPart(i)` say which part its own controls are
@@ -1688,27 +1710,28 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
 kit builds one section per parameter `group`, followed by the voicing,
 envelope and modulation panels.
 
-**The rack.** The page shows the sound as a rack of voices, top to bottom:
-one for a plain synth, one per part of a multi (§5b). Each voice is an
-accordion whose **compact strip** is always there, left to right: *Show more*
-/ *Compact view*; the voice's name (its patch's), with a pencil that turns it
-into a field with ✓ and ✗ (Enter and Escape too), and under it, in a multi,
-the voice's preset picker (‹ the list ›, §5b); M and S (mute and solo, in
-a multi); *Volume*, *Pan*, *Transpose* (semitones), *Scale* (with its key once
-it isn't Chromatic) and *Tune* (cents from A4 = 440 Hz); and, in a multi,
-*Save as new voice* (§5b) and × to remove the voice. These are the patch's `master`, `sk.pan`, `sk.transpose`,
-`sk.scale`, `sk.scaleKey` and `sk.a4` (§3), so they're saved with the patch.
-*Show more* opens the voice's full interface under the strip: the panels
-below. One voice is open at a time; a single voice starts open, a multi's
-voices start closed. The strip takes the place of the Output panel
-(`{ "kit": "master" }` is left out of the page). A synth with
-`features.multi` also has *Layers and splits* at the top and *Add voice* under
-it, above the voices (§5b). `"voiceStrip": false` (top level) turns the rack off
-for a synth without multis: the panels are the page, with the Output panel
-(level, pan, transpose, scale, key, A4).
+**The rack.** The page's header keeps the synth's name, the output (scope,
+level, voices), *Stop all sound*, Preferences and the theme. Under it is the
+**sound header**: on the left a **tab** that joins the sound's page below it,
+on the right the **sound menu**: the category filter (§5), the list of
+sounds, *Save*, *More*, and undo and redo. For a **single voice** (a synth
+without multis, or a multi synth in single mode, §5b) the tab has the voice's
+name (its patch's), with a pencil that turns it into a field with ✓ and ✗
+(Enter and Escape too); a **meter**; M (mute, multi synths only); *Volume*,
+*Pan* and *Tune* (cents from A4 = 440 Hz); *Transpose* (semitones, with − and
++) and *Scale* (with its key once it isn't Chromatic). These are the patch's
+`master`, `sk.pan`, `sk.a4`, `sk.transpose`, `sk.scale` and `sk.scaleKey`
+(§3), so they're saved with the patch. The page is the panels below. The tab
+takes the place of the Output panel (`{ "kit": "master" }` is left out of
+the page). A **multi** (§5b) has the multi's tab, a tab per voice down the
+left and the selected voice's page on the right. **Meters** are kept simple:
+a bar that shows the sound is there, and a light that turns red, for a moment,
+when it clips. `"voiceStrip": false` (top level) turns the rack off for a synth
+without multis: the panels are the page, with the Output panel (level, pan,
+transpose, scale, key, A4), and the sound menu sits in a row above them.
 
 **Unsaved changes.** Before something replaces a sound that has changes not
-yet saved (picking another sound or preset, the ‹ › arrows, *Start from
+yet saved (picking another sound or preset, *Start from
 Init*, *Import*), the page asks: *Save*, *Don't save* or *Cancel*. *Save*
 saves in place when it's one of yours; otherwise it asks for a name first (a
 taken one gets a number after it). The dialog's *Don't ask again* turns the
@@ -1963,11 +1986,11 @@ export function mount(sk, root) {
 
   | Name | Part |
   |---|---|
-  | `presets` | the preset bar (pick, step, save, rename, delete, import, export); for a synth with `features.multi`, the sound bar (§5b) |
+  | `presets` | the preset menu (filter, pick, save, rename, delete, import, export); for a synth with `features.multi`, the sound menu (§5b) |
   | `keyboard` | the on-screen keyboard, wheels, pedals and knobs; computer keys play while it's on the page (`typing: false` to stop that). Its bar also takes the tempo and MIDI controls unless the page placed them (`tempo: false`, `midi: false`). `controllers: false` leaves out the pedals and knobs, for a page with controls of its own (the reed example has treadles). |
   | `midi`, `tempo`, `output`, `panic`, `theme`, `preferences` | the Connect MIDI control, tempo controls (a readout in the plugin; `space: false` if the page uses Space itself), scope and level, Stop all sound, light/dark switch, the Preferences button (§9) |
   | `undo` | the undo and redo buttons (§9). Ctrl/⌘+Z works on every page, mounted or not |
-  | `rack` | the rack (§9): each voice's strip, *Layers and splits* and *Add voice* (§5b). The page's own controls follow `sk.part`, so an open voice shows nothing more under its strip. `multi` is the same part, by its old name |
+  | `rack` | the rack (§9): the sound's tab, and in a multi the voice tabs, *Add voice*, the selected voice's strip and the Layers and FX popovers (§5b), without the sound menu (mount `presets` for that). The page's own controls follow `sk.part`, so a voice's page shows only its strip. `multi` is the same part, by its old name |
   | `hostbar` | the host bar (below), here instead of at the top of the page |
   | `panels` | panels for a whole layout (`{ sections: [...] }` as in layout.json; default: `ui/layout.json`) |
   | `section` | one panel, from one layout section (`{ title, controls }` or `{ kit: "env1" }`, `"modMatrix"`, `"shape1"`, …); without its reset button, which comes with `panels` |
@@ -1994,7 +2017,7 @@ export function mount(sk, root) {
   | `hostBar(options)` | the host bar: `{ midi, tempo, panic, space }` set to `false` leave those out (`space: false`: Space doesn't start the clock); `hostBar(false)` leaves it out entirely |
   | `start()`, `running` | start the sound (browsers need a click first; the kit also starts it on any click or key) |
   | `presets.list()`, `current()`, `load(name, kind?, category?)`, `save()`, `saveAs(name)`, `rename(name)`, `remove()`, `revert()`, `init()`, `exportFile()`, `importFile()`, `importPatch(patch)`, `onChange(fn)` | the kit's presets without its bar: `list()` gives `{ name, kind, category }`, `current()` is `{ name, kind, category, dirty }`, `kind` is `factory`, `user` or `session`, `category` is `""` for none (§5 *Categories*). `importPatch` loads a patch object the page built (from an older format, say) and saves it as one of your presets under its name, made unique; it returns `{ ok, name, error, warnings }` |
-  | `presets.categories()`, `filter()`, `setFilter(category)`, `setCategory(category)` | categories (§5): the names in the bar's order (`""` for *Other*), the category the bar shows (`null` for all) and picking one (`init()` and ‹ › follow it), and putting the sound into a category (`""` for none; moves one of your presets straight away) |
+  | `presets.categories()`, `filter()`, `setFilter(category)`, `setCategory(category)` | categories (§5): the names in the bar's order (`""` for *Other*), the category the bar shows (`null` for all) and picking one (`init()` follows it), and putting the sound into a category (`""` for none; moves one of your presets straight away) |
   | `store.get(key, fallback)`, `store.set(key, value)` | the page's own settings (open drawers, a chosen view): kept per synth in the browser, or in the plugin's shared settings; never in patches |
   | `toast(text, kind)`, `menu(x, y, items)`, `host` | |
 

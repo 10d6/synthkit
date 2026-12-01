@@ -78,10 +78,12 @@ class App {
       const panelEl = panels.build(this.layout.sections ? this.layout : null);
       problems.push(...panels.problems);
       this.rack = this.rackOn ? new Rack(this, panelEl) : null;
+      // Without the rack ("voiceStrip": false): the preset menu and undo in a row of their own.
+      const plain = this.rack ? null : h("div", { class: "sound-head is-plain" }, h("div", { class: "sound-menu" }, this.presets.root, this.undoEl));
       rootEl.append(
         this.header(),
         this.banner,
-        h("main", { class: "main" }, this.rack ? this.rack.root : panelEl),
+        h("main", { class: "main" }, this.rack ? this.rack.root : [plain, panelEl]),
         this.layout.keyboard === false ? null : this.keyboard.root,
         this.toasts);
       if (this.layout.keyboard === false) this.keyboard.typing = false;
@@ -163,7 +165,7 @@ class App {
     const dirty = sb ? sb.dirty : !!this.model.dirty;
     if (!dirty || !skPrefs.get().warnUnsaved) return true;
     const cur = sb ? sb.shown() : pr.current;
-    const multi = sb ? !sb.plain() : false;
+    const multi = sb ? !sb.isSingle : false;
     const again = h("input", { type: "checkbox", class: "sk-dont-ask" });
     const choice = await skDialog({
       title: "Unsaved changes",
@@ -194,7 +196,7 @@ class App {
 
   // A name for something new, in a dialog. A name that's taken gets a number
   // after it ("Warm Pad 2"). null if cancelled.
-  async askName({ title, label = "Name", initial = "", taken = () => false, extra = null, ok = "Save" }) {
+  async askName({ title, label = "Name", initial = "", taken = () => false, extra = null, ok = "Save", message = "" }) {
     const input = h("input", { type: "text", class: "sk-field", "aria-label": label });
     input.value = skUniqueName(initial, taken);
     const note = h("p", { class: "sk-hint", hidden: true });
@@ -206,6 +208,7 @@ class App {
     let name = null;
     const res = await skDialog({
       title,
+      message,
       body: h("div", { class: "sk-name-form" }, h("label", { class: "sk-field-row" }, h("span", { text: label }), input), note, extra),
       buttons: [
         { label: "Cancel", value: "cancel" },
@@ -376,12 +379,13 @@ class App {
     // DAW sets the tempo, so they become a readout.
     if (this.host) this.keyboard.addToBar(this.tempoEl());
     else this.keyboard.addToBar(this.tempoEl(), this.midi.root);
+    // The sound's menu (presets, Save, More) and undo live in the sound header
+    // (rack.js); the top keeps the synth's name, the output and the actions.
     return h("header", { class: "top" },
       h("div", { class: "brand" },
         h("h1", { class: "synth-name", text: info.name }),
         h("span", { class: "synth-meta", text: [info.vendor, info.version && "v" + info.version].filter(Boolean).join(" ") })),
-      (this.sound || this.presets).root,
-      this.undoEl,
+      h("span", { class: "top-spacer" }),
       this.outputEl,
       h("div", { class: "top-actions" }, this.panicEl, this.prefsBtn, this.themeBtn));
   }
@@ -485,6 +489,7 @@ class App {
 
   meter(mtr) {
     if (this.host) this.followHost(mtr);
+    if (this.rack) this.rack.meter(mtr);
     for (const fn of this.meterTaps || []) { try { fn(mtr); } catch (err) { console.error(err); } }
     this.modMeters.update(mtr.mod, mtr.voices > 0);
     this.lastVoices = mtr.voices;
@@ -563,12 +568,17 @@ class App {
 
   refreshLearned() { for (const c of this.controls) c.learned(this.midi.ccFor(c.p.id)); }
 
-  menu(x, y, items) {
+  // items: { label, run, disabled?, checked? (a choice: ✓ when true), accent? } or null (a line).
+  menu(x, y, items, { title = "" } = {}) {
     this.closeMenu();
     const list = h("div", { class: "menu", role: "menu" });
+    if (title) list.append(h("div", { class: "menu-title", text: title }));
     for (const it of items) {
       if (!it) { list.append(h("div", { class: "menu-sep", role: "separator" })); continue; }
-      list.append(h("button", { type: "button", class: "menu-item", role: "menuitem", disabled: it.disabled, onclick: () => { this.closeMenu(); it.run(); } }, it.label));
+      const choice = it.checked !== undefined;
+      list.append(h("button", { type: "button", class: "menu-item" + (it.accent ? " is-accent" : ""), role: choice ? "menuitemradio" : "menuitem",
+        "aria-checked": choice ? String(!!it.checked) : null, disabled: it.disabled, onclick: () => { this.closeMenu(); it.run(); } },
+        choice ? h("span", { class: "menu-check", "aria-hidden": "true", text: it.checked ? "\u2713" : "" }) : null, it.label));
     }
     document.body.append(list);
     const r = list.getBoundingClientRect();

@@ -1,9 +1,10 @@
-// Headless-Chromium checks for the sound bar and the rack (API.md §5b, §9)
+// Headless-Chromium checks for the sound menu and the rack (API.md §5b, §9)
 // on a synth with features.multi:
 //   node web/test/multi-test.cjs <synth.html> <out dir> [multi scenario.json …]
 // The first scenario is written as web-render.f32, the others as
 // web-render-<name>.f32, for web/test/compare.py against the native renderer.
-// Voices (strips, opening, adding, removing, renaming) and their independent
+// A single voice and Make Multi; a multi's voice tabs (selecting, adding,
+// removing, renaming), the Layers and FX popovers (pinning), and their independent
 // state, the zone editor (fields, dragging,
 // keyboard), undo, saved multis, the session, edits reaching the audio
 // thread tagged with their part, and a split rendered through the real
@@ -37,75 +38,138 @@ async function main() {
   await ev(() => localStorage.clear());
   await boot();
 
-  // ---- the rack ------------------------------------------------------------------------
+  // ---- the rack: a single voice ------------------------------------------------------------
   const rackState = () => ev(() => ({
-    voices: document.querySelectorAll(".rack .voice").length,
-    open: [...document.querySelectorAll(".rack .voice")].map((v) => v.classList.contains("is-open")),
-    layers: !document.querySelector("#sk-multi").hidden,
-    flags: !document.querySelector(".voice-flags").hidden,
-    remove: !document.querySelector(".voice-remove").hidden,
+    multi: document.querySelector(".rack").classList.contains("is-multi"),
+    mode: window.synthkit.app.sound.mode,
+    tabs: document.querySelectorAll(".voice-tab").length,
+    selected: [...document.querySelectorAll(".voice-tab")].map((t) => t.classList.contains("is-selected")),
     part: window.synthkit.model.part,
   }));
+  const tab = (p) => `.voice-tab:nth-child(${p + 1})`;
+  const select = async (p) => { await page.click(`${tab(p)} .voice-tab-name`); };
   check(await ev(() => window.synthkit.model.multi === true), "the synth is a multi (features.multi)");
   let rs = await rackState();
-  check(rs.voices === 1 && rs.open[0] && !rs.layers && !rs.flags && !rs.remove && await page.locator(".add-voice").isVisible() &&
-    await ev(() => document.querySelector(".voice-pick").hidden),
-    "one voice: open, no Layers and splits, mute/solo, × or preset picker (the sound bar picks); Add voice below it", rs);
+  check(!rs.multi && rs.mode === "single" && rs.tabs === 0 && await ev(() => !document.querySelector(".add-voice") || document.querySelector(".add-voice").offsetParent === null) &&
+    await ev(() => !!document.querySelector(".rack .sound-body .panels")),
+    "a single voice: its tab and the synth's panels, no voice tabs or Add voice", rs);
   check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 4, "factory multis are embedded in the page");
-  // The strip, left to right.
+  check(await ev(() => !document.querySelector("header.top .presets") && !document.querySelector("header.top .undo") &&
+    !!document.querySelector(".rack .sound-head .sound-menu .sound") && !!document.querySelector(".rack .sound-head .sound-menu .undo")),
+    "the sound menu and undo are in the sound header, not the page's header");
+  // The single voice's tab, left to right.
   const order = await ev(() => {
-    const strip = document.querySelector(".voice-strip");
-    const at = (sel) => { const el = strip.querySelector(sel); return el ? [...strip.querySelectorAll("*")].indexOf(el) : -1; };
-    return [".voice-toggle", ".voice-name", ".voice-edit", ".voice-flags", '[data-param="master"]', '[data-param="sk.pan"]', ".voice-num", ".voice-scale", '[data-param="sk.a4"]', ".voice-remove"].map(at);
+    const t = document.querySelector(".single-tab");
+    const at = (sel) => { const el = t.querySelector(sel); return el ? [...t.querySelectorAll("*")].indexOf(el) : -1; };
+    return [".name-text", ".name-edit", ".meter", ".voice-mute", '[data-param="master"]', '[data-param="sk.pan"]', '[data-param="sk.a4"]', ".voice-num", ".voice-key", ".voice-scale"].map(at);
   });
-  check(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), "the strip: Show more, name, rename, M/S, Volume, Pan, Transpose, Scale, Tune, ×", order);
-  check(await ev(() => document.querySelector(".voice-toggle").textContent === "Compact view" && document.querySelector(".voice-strip .voice-name").textContent === "Init"),
-    "an open voice's toggle says Compact view; the strip shows the voice's name");
-  check(await ev(() => document.querySelector('.voice-strip [data-param="sk.a4"] .ctl-value').textContent === "0 ct"), "Tune reads in cents");
-  check(await ev(() => !document.querySelector(".panel-toggle") || ![...document.querySelectorAll(".panel-title")].some((t) => t.textContent.trim() === "Output")),
-    "the Output panel's place is taken by the strip");
+  check(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), "the single tab: name, rename, meter, M, Volume, Pan, Tune, Transpose, Scale", order);
+  check(await ev(() => !document.querySelector(".single-tab .voice-solo") && document.querySelector(".single-tab .name-text").textContent === "Init"),
+    "no Solo on a single voice; the tab shows the voice's name");
+  check(await ev(() => document.querySelector('.single-tab [data-param="sk.a4"] .ctl-value').textContent === "0 ct"), "Tune reads in cents");
+  check(await ev(() => ![...document.querySelectorAll(".panel-title")].some((t) => t.textContent.trim() === "Output")),
+    "the Output panel's place is taken by the tab");
   const groups = await ev(() => [...document.querySelectorAll(".sound-select optgroup")].map((g) => g.label));
   check(groups.includes("Multis") && groups.includes("Pads"), "the sound list has the preset categories and a Multis category", groups);
+  check(await ev(() => ![...document.querySelectorAll(".sound .btn")].some((b) => /Previous|Next/.test(b.title))), "no ‹ › beside the sound list");
 
-  // Picking a multi from the top bar loads the whole sound, its voices closed;
-  // picking a preset goes back to one voice playing it, open.
+  // Picking a multi from the sound menu loads the whole sound; picking a preset goes back to one voice.
   await page.selectOption(".sound-select", "m:factory:multis/bass-and-pad.json");
   rs = await rackState();
-  check(rs.voices === 2 && rs.open.every((o) => !o) && rs.layers && rs.flags && rs.remove && await ev(() => !document.querySelector(".sound-tag").hidden),
-    "a multi from the top bar: two voices, closed, with Layers and splits, M/S and ×", rs);
-  const warm = await ev(() => { const e = window.synthkit.app.sound.entries().find((x) => x.type === "patch" && x.category === "Pads"); return window.synthkit.app.sound.value(e); });
+  check(rs.multi && rs.mode === "multi" && rs.tabs === 2 && rs.selected.filter(Boolean).length === 1 && await page.locator(".multi-tab .pop-toggle-layers").isVisible() &&
+    await page.locator(".multi-tab .pop-toggle-fx").isVisible() && await ev(() => document.querySelector(".multi-tab .name-text").textContent === "Bass and pad"),
+    "a multi: its tab (name, Layers, FX) and a tab per voice, one selected", rs);
+  const warm = await ev(() => { const e = window.synthkit.app.sound.entries().find((x) => x.type === "patch" && x.name === "Warm Pad"); return window.synthkit.app.sound.value(e); });
   await page.selectOption(".sound-select", warm);
   rs = await rackState();
-  check(rs.voices === 1 && rs.open[0] && !rs.layers && await ev(() => window.synthkit.app.sound.plain()), "a preset from the top bar: one voice, open", rs);
+  check(!rs.multi && rs.mode === "single" && rs.part === 0, "a preset from the sound menu: a single voice", rs);
   await ev(() => window.synthkit.model.history.undo());
-  check(await ev(() => window.synthkit.model.layout().parts.length) === 2, "loading a sound can be undone");
+  rs = await rackState();
+  check(await ev(() => window.synthkit.model.layout().parts.length) === 2 && rs.mode === "multi", "loading a sound can be undone (back to the multi)", rs);
   await page.selectOption(".sound-select", warm);
+
+  // ---- Make Multi ----------------------------------------------------------------------------------
+  await page.click('.sound button[title="More sound actions"]');
+  check(await ev(() => document.querySelector(".menu .menu-item").textContent === "Make Multi…"), "a single voice's More starts with Make Multi…");
+  await page.click('.menu-item:has-text("Make Multi")');
+  await page.waitForSelector(".sk-dialog");
+  check(await ev(() => document.querySelector(".sk-dialog .sk-field").value) === "Warm Pad" &&
+    await ev(() => [...document.querySelectorAll(".sk-dialog button")].map((b) => b.textContent).join()) === "Cancel,Make Multi",
+    "Make Multi asks for the multi's name, the voice's to start, with Cancel and Make Multi");
+  await page.click(".sk-dialog button[data-value=cancel]");
+  check((await rackState()).mode === "single", "Cancel leaves the single voice");
+  await page.click('.sound button[title="More sound actions"]');
+  await page.click('.menu-item:has-text("Make Multi")');
+  await page.waitForSelector(".sk-dialog");
+  await page.click(".sk-dialog button[data-value=ok]");
+  rs = await rackState();
+  check(rs.multi && rs.tabs === 1 && rs.selected[0] && await ev(() => window.synthkit.app.sound.shown().name === "Warm Pad" && window.synthkit.app.sound.dirty) &&
+    await ev(() => window.synthkit.model.layout().parts.length) === 1 && await page.locator(".sound .preset-dirty").isVisible(),
+    "…Make Multi: a multi of that voice, named, marked changed (not saved)", rs);
+  check(await ev(() => !document.querySelectorAll(".menu .menu-item").length), "(the menu closed)");
+  await page.click('.sound button[title="More sound actions"]');
+  check(await ev(() => ![...document.querySelectorAll(".menu .menu-item")].some((b) => /Make Multi/.test(b.textContent))), "a multi's More has no Make Multi");
+  await page.keyboard.press("Escape");
+  await ev(() => window.synthkit.model.history.undo());
+  check((await rackState()).mode === "single", "Make Multi is one undo step");
+  await ev(() => window.synthkit.model.history.redo());
+  rs = await rackState();
+  check(rs.mode === "multi" && await ev(() => window.synthkit.app.sound.shown().name) === "Warm Pad", "…and redo makes the multi again", rs);
+  await ev(() => window.synthkit.app.sound.renameMulti("Pad split"));
+  check(await ev(() => window.synthkit.app.sound.shown().name === "Pad split" && document.querySelector(".multi-tab .name-text").textContent === "Pad split"),
+    "the multi tab's pencil renames the multi");
 
   // ---- Add voice ------------------------------------------------------------------------------
   const addOpt = (name) => ev((name) => [...document.querySelector(".add-voice-select").options].find((o) => o.textContent === name).value, name);
+  check(await ev(() => { const n = document.querySelector(".voice-tabs"); return !!(n.querySelector(".voice-tab-list").compareDocumentPosition(n.querySelector(".add-voice")) & Node.DOCUMENT_POSITION_FOLLOWING); }),
+    "Add voice is under the voice tabs");
   await page.selectOption(".add-voice-select", await addOpt("Mono Bass"));
   let lay = await ev(() => window.synthkit.model.layout());
   rs = await rackState();
   check(lay.parts.length === 2 && lay.zones.length === 2 && lay.zones[0].part === 0 && JSON.stringify(lay.zones[0].key) === "[28,67]" &&
     lay.zones[1].part === 1 && JSON.stringify(lay.zones[1].key) === "[0,127]",
     "Add voice adds a voice layered over its preset's keys (Mono Bass's zone), as voice 1 (the others move down)", lay);
-  check(rs.open.every((o) => !o) && rs.part === 1 && rs.layers && await ev(() => document.querySelector(".layers .zmap").offsetParent !== null),
-    "from one voice: the new voice is at the top, both closed (the voice being edited closes too); Layers and splits shows, open", rs);
-  check(await ev(() => { const r = window.synthkit.app.rack.root; return !!(r.querySelector(".add-voice").compareDocumentPosition(r.querySelector(".voice")) & Node.DOCUMENT_POSITION_FOLLOWING); }) &&
-    await ev(() => { const a = document.querySelector(".add-voice"); return Math.abs(a.querySelector(".panel-title").getBoundingClientRect().top - a.querySelector(".add-voice-select").getBoundingClientRect().top) < 12; }),
-    "Add voice is above the voices, its picker on the same row as its title");
-  await page.click(".voice:nth-child(2) .voice-toggle");   // (the original voice, open again, for what follows)
-  check(await ev(() => document.querySelectorAll(".voice-strip .voice-name")[0].textContent) === "Mono Bass" &&
+  check(rs.tabs === 2 && rs.part === 0 && rs.selected[0], "the new voice is selected", rs);
+  check(await ev(() => document.querySelectorAll(".voice-tab .name-text")[0].textContent) === "Mono Bass" &&
     await ev(() => window.synthkit.model.getIn(0, "master")) === await ev(() => window.synthkit.app.presets.entries().find((e) => e.name === "Mono Bass").patch.params.master ?? 0),
     "the new voice is the preset, its own volume and all");
-  check(await ev(() => document.querySelectorAll(".voice-save-copy:not([hidden])").length === 2 && document.querySelectorAll(".voice-pick:not([hidden])").length === 2 &&
-    !document.querySelector(".voice-pick .btn[title^='More']")),
-    "in a multi, each strip has a preset picker under the name (no More) and Save as new voice");
-  check(await ev(() => document.querySelectorAll(".voice-pick-select")[0].selectedOptions[0].textContent) === "Mono Bass", "a voice's picker shows its preset");
+  // Each voice tab: name, M, S, Volume, Pan, Tune, Send, meter.
+  const tabOrder = await ev(() => {
+    const t = document.querySelector(".voice-tab");
+    const at = (sel) => { const el = t.querySelector(sel); return el ? [...t.querySelectorAll("*")].indexOf(el) : -1; };
+    return [".name-text", ".name-edit", ".voice-mute", ".voice-solo", '[data-param="master"]', '[data-param="sk.pan"]', '[data-param="sk.a4"]', '[data-param="send"]', ".meter"].map(at);
+  });
+  check(tabOrder.every((x, i) => x >= 0 && (i === 0 || x > tabOrder[i - 1])), "a voice tab: name, rename, M, S, Volume, Pan, Tune, Send, meter", tabOrder);
+  check(await ev(() => document.querySelector(".voice-strip .voice-pick-select").selectedOptions[0].textContent) === "Mono Bass" &&
+    await ev(() => !!document.querySelector(".voice-strip .voice-save-copy") && !document.querySelector(".voice-strip .name-text")),
+    "the selected voice's strip: its preset picker (showing its preset) and Save as new voice, without its name again");
 
+  // ---- Layers and splits and FX: popovers under the multi tab, pinnable -----------------------------
+  const pops = () => ev(() => ({
+    layers: !document.querySelector(".pop-layers").hidden, fx: !document.querySelector(".pop-fx").hidden,
+    layersDocked: !!document.querySelector(".sound-dock .pop-layers"), ui: window.synthkit.model.layout().ui || {},
+  }));
+  check(!(await pops()).layers && !(await pops()).fx, "Layers and FX start closed");
+  await page.click(".pop-toggle-layers");
+  let pp = await pops();
+  check(pp.layers && !pp.layersDocked && await ev(() => document.querySelector(".pop-toggle-layers").getAttribute("aria-expanded") === "true"), "the Layers button opens Layers and splits, floating", pp);
+  await page.click(".pop-toggle-fx");
+  pp = await pops();
+  check(!pp.layers && pp.fx, "only one floats at a time: FX replaces it", pp);
+  await page.mouse.click(1300, 900);
+  check(!(await pops()).fx, "a click elsewhere closes a floating popover");
   // Layers and splits selects a zone at first: the last voice added (nothing edited yet).
   const selPart = () => ev(() => { const l = window.synthkit.model.layout(), i = window.synthkit.app.rack.layers.sel; return i >= 0 ? l.zones[i].part : -1; });
   check(await selPart() === 0, "Layers and splits selects the zone of the voice just added", await selPart());
+  const undoLabel = await ev(() => window.synthkit.model.history.undoLabel);
+  await page.click(".pop-toggle-layers");
+  await page.click(".pop-layers .pop-pin");
+  pp = await pops();
+  check(pp.layers && pp.layersDocked && pp.ui.layersPinned === true && await ev(() => window.synthkit.model.history.undoLabel) === undoLabel,
+    "pinning docks it at the top of the page, saved with the multi (not an undo step)", pp);
+  await page.mouse.click(1300, 900);
+  check((await pops()).layers, "a pinned popover stays open after a click elsewhere");
+  await page.screenshot({ path: path.join(outDir, "multi-pinned.png"), fullPage: true });
   check(await ev(() => document.querySelector('.zform .zf:has([aria-label="Zone transpose"])').hidden), "a zone without a transpose doesn't show one (each voice has its own)");
   await ev(() => { const m = window.synthkit.model, l = m.layout(); l.zones[0].transpose = 5; m.setLayout(l); });
   check(await ev(() => !document.querySelector('.zform .zf:has([aria-label="Zone transpose"])').hidden), "…but one that has a transpose (an older multi) shows it, to clear");
@@ -114,57 +178,57 @@ async function main() {
   await ev(() => window.synthkit.model.setIn(1, "sk.pan", 0.3, "ui"));
   await page.selectOption(".add-voice-select", await addOpt("Init"));
   check(await selPart() === 2, "…after an edit, the zone of the voice last edited (now voice 3), not the one added", await selPart());
-  check(await ev(() => window.synthkit.model.part === 2 && document.querySelectorAll(".voice")[2].classList.contains("is-open")) &&
-    await ev(() => window.synthkit.model.nameOf(0)) === "Init", "in a multi, a new voice goes on top and the open voice stays open (moved down)");
+  check(await ev(() => window.synthkit.model.part === 0 && window.synthkit.model.nameOf(0) === "Init"), "a new voice goes on top, selected");
   await ev(() => window.synthkit.model.history.undo());
   await ev(() => window.synthkit.model.history.undo());
+  await select(0);
 
   // Save as new voice: a copy in your presets under a name not taken (a number after it);
   // the voice itself and the multi don't change.
   const sig0 = await ev(() => window.synthkit.app.sound.sig());
-  await page.click(".voice:nth-child(1) .voice-save-copy");
+  await page.click(".voice-strip .voice-save-copy");
   await page.waitForSelector(".sk-dialog");
   check(await ev(() => document.querySelector(".sk-dialog .sk-field").value) === "Mono Bass 2", "the copy's name: the voice's, with a number as a factory preset has it");
   await page.keyboard.press("Enter");
   check(await ev(() => { const u = window.synthkit.app.presets.user["Mono Bass 2"]; return !!u && u.params && window.synthkit.model.nameOf(0) === "Mono Bass"; }),
     "Save copy keeps it as one of your presets; the voice keeps its name");
   check(await ev(() => window.synthkit.app.sound.sig()) === sig0, "saving a copy doesn't change the multi");
-  await page.click(".voice:nth-child(1) .voice-save-copy");
+  await page.click(".voice-strip .voice-save-copy");
   await page.waitForSelector(".sk-dialog");
   await page.fill(".sk-dialog .sk-field", "Mono Bass 2");
   check(await page.locator(".sk-dialog .sk-hint").isVisible(), "typing a taken name says what it will be saved as");
   await page.click(".sk-dialog button[data-value=ok]");
   check(await ev(() => !!window.synthkit.app.presets.user["Mono Bass 3"]), "a taken name gets the next number (Mono Bass 3), never replacing one");
-  await page.click(".voice:nth-child(1) .voice-save-copy");
+  await page.click(".voice-strip .voice-save-copy");
   await page.waitForSelector(".sk-dialog");
   await page.keyboard.press("Escape");
   check(await ev(() => !document.querySelector(".sk-dialog") && Object.keys(window.synthkit.app.presets.user).length === 2), "Escape cancels");
 
   // ---- another preset for a voice ---------------------------------------------------------
-  const pickOpt = (p, name) => ev(([p, name]) => [...document.querySelectorAll(".voice-pick-select")[p].options].find((o) => o.textContent === name).value, [p, name]);
-  const pickSel = (p) => `.voice:nth-child(${p + 1}) .voice-pick-select`;
+  const pickSel = ".voice-strip .voice-pick-select";
+  const pickOpt = (name) => ev(([q, name]) => [...document.querySelector(q).options].find((o) => o.textContent === name).value, [pickSel, name]);
   const zones0 = await ev(() => JSON.stringify(window.synthkit.model.layout().zones));
   // Kept as it is (it's the preset it came from, and a copy was just saved): no question.
-  await page.selectOption(pickSel(0), await pickOpt(0, "Warm Pad"));
+  await page.selectOption(pickSel, await pickOpt("Warm Pad"));
   await page.waitForTimeout(100);
-  check(await ev(() => !document.querySelector(".sk-dialog") && window.synthkit.model.nameOf(0) === "Warm Pad" && window.synthkit.model.part === 1) &&
+  check(await ev(() => !document.querySelector(".sk-dialog") && window.synthkit.model.nameOf(0) === "Warm Pad" && window.synthkit.model.part === 0) &&
     await ev(() => JSON.stringify(window.synthkit.model.layout().zones)) === zones0,
-    "picking a preset for an unchanged voice replaces it straight away, keeping its zones; the open voice stays open");
-  await page.click(".voice:nth-child(1) .voice-pick-step[title='Next preset']");
+    "picking a preset for an unchanged voice replaces it straight away, keeping its zones; it stays selected");
+  await page.click(".voice-strip .voice-pick-step[title='Next preset']");
   await page.waitForTimeout(100);
   check(await ev(() => window.synthkit.model.nameOf(0)) !== "Warm Pad", "› steps to the next preset");
   await ev(() => window.synthkit.model.history.undo());
   check(await ev(() => window.synthkit.model.nameOf(0)) === "Warm Pad", "replacing a voice is one undo step");
   // Changed, and kept nowhere: it asks to save it as a new voice.
   await ev(() => window.synthkit.model.setIn(0, "sk.transpose", -12, "ui"));
-  await page.selectOption(pickSel(0), await pickOpt(0, "Mono Bass"));
+  await page.selectOption(pickSel, await pickOpt("Mono Bass"));
   await page.waitForSelector(".sk-dialog");
   check(await ev(() => [...document.querySelectorAll(".sk-dialog button")].map((b) => b.textContent).join()) === "Cancel,Don't save,Save as new voice",
     "replacing a changed voice asks: Cancel, Don't save, Save as new voice");
   await page.click(".sk-dialog button[data-value=cancel]");
-  check(await ev(() => window.synthkit.model.getIn(0, "sk.transpose") === -12 && document.querySelectorAll(".voice-pick-select")[0].selectedOptions[0].textContent === "Warm Pad"),
+  check(await ev((q) => window.synthkit.model.getIn(0, "sk.transpose") === -12 && document.querySelector(q).selectedOptions[0].textContent === "Warm Pad", pickSel),
     "Cancel keeps the voice and its changes");
-  await page.selectOption(pickSel(0), await pickOpt(0, "Mono Bass"));
+  await page.selectOption(pickSel, await pickOpt("Mono Bass"));
   await page.waitForSelector(".sk-dialog");
   await page.click(".sk-dialog button[data-value=save]");
   await page.waitForSelector(".sk-dialog .sk-field");
@@ -175,21 +239,18 @@ async function main() {
     "…saves the changed voice as a preset, then replaces it");
   await ev(() => window.synthkit.model.history.undo());
   check(await ev(() => window.synthkit.model.getIn(0, "sk.transpose")) === -12, "undo brings the changed voice back");
-  // Now kept (as Warm Pad 2): no question.
-  await page.selectOption(pickSel(0), await pickOpt(0, "Mono Bass"));
+  await page.selectOption(pickSel, await pickOpt("Mono Bass"));
   await page.waitForTimeout(100);
   check(await ev(() => !document.querySelector(".sk-dialog") && window.synthkit.model.nameOf(0) === "Mono Bass"), "a voice saved as a new voice doesn't ask");
   await ev(() => window.synthkit.model.history.undo());
-  // Don't save: replaced, changes gone.
   await ev(() => window.synthkit.model.setIn(0, "sk.pan", -0.5, "ui"));
-  await page.selectOption(pickSel(0), await pickOpt(0, "Mono Bass"));
+  await page.selectOption(pickSel, await pickOpt("Mono Bass"));
   await page.waitForSelector(".sk-dialog");
   await page.click(".sk-dialog button[data-value=discard]");
   check(await ev(() => window.synthkit.model.nameOf(0) === "Mono Bass" && !window.synthkit.app.presets.user["Warm Pad 3"]), "Don't save replaces it without saving");
   await ev(() => window.synthkit.model.history.undo());
-  // Saved with the multi as it is: no question either.
   await ev(() => window.synthkit.app.sound.storeAs("Kept voices"));
-  await page.selectOption(pickSel(0), await pickOpt(0, "Mono Bass"));
+  await page.selectOption(pickSel, await pickOpt("Mono Bass"));
   await page.waitForTimeout(100);
   check(await ev(() => !document.querySelector(".sk-dialog") && window.synthkit.model.nameOf(0) === "Mono Bass"), "a voice saved with the multi as it is doesn't ask");
   await ev(() => window.synthkit.model.history.undo());
@@ -197,72 +258,84 @@ async function main() {
   check(await ev(() => window.synthkit.model.nameOf(0) === "Mono Bass" && window.synthkit.model.getIn(0, "sk.transpose") === 0), "…and undo goes back through all of it");
   await ev(() => { delete window.synthkit.app.sound.userMultis["Kept voices"]; const p = window.synthkit.app.presets.user; delete p["Warm Pad 2"]; });
   await ev(() => window.synthkit.model.history.undo());
-  check((await rackState()).voices === 1, "adding a voice is one undo step");
+  check((await rackState()).tabs === 1, "adding a voice is one undo step");
   await ev(() => window.synthkit.model.history.redo());
 
-  // ---- opening voices ---------------------------------------------------------------------------
-  await page.click(".voice:nth-child(1) .voice-toggle");
+  // ---- selecting voices ---------------------------------------------------------------------------
+  await select(0);
   rs = await rackState();
-  check(!rs.open[1] && rs.open[0] && rs.part === 0 && await ev(() => !!document.querySelector(".voice:nth-child(1) .voice-panels .panels")),
-    "Show more opens a voice (selecting it) with the synth's panels; the other closes", rs);
+  check(rs.part === 0 && rs.selected[0] && !rs.selected[1] && await ev(() => !!document.querySelector(".voice-page .panels")),
+    "a voice's tab selects it, and its page shows the synth's panels", rs);
   await ev(() => window.synthkit.model.set("filter.cutoff", 1234));
   const cut2 = await ev(() => window.synthkit.model.get("filter.cutoff"));
-  await page.click(".voice:nth-child(2) .voice-toggle");
+  await select(1);
   const cut1 = await ev(() => window.synthkit.model.get("filter.cutoff"));
-  check(cut1 !== cut2 && Math.abs(cut2 - 1234) < 20, "each voice keeps its own parameters", { cut1, cut2 });
-  await page.click(".voice:nth-child(2) .voice-toggle");
-  rs = await rackState();
-  check(rs.open.every((o) => !o) && await ev(() => document.querySelector(".voice-toggle").textContent === "Show more"), "Compact view closes it again", rs);
-  await page.click(".voice:nth-child(2) .voice-toggle");
-
-  // A closed voice's strip edits that voice, without opening or selecting it.
-  await page.fill(".voice:nth-child(1) .voice-num", "-12");
-  await page.keyboard.press("Tab");
-  rs = await rackState();
-  check(await ev(() => window.synthkit.model.getIn(0, "sk.transpose")) === -12 && await ev(() => window.synthkit.model.get("sk.transpose")) === 0 && rs.part === 1 && rs.open[1],
-    "a closed voice's Transpose sets that voice's patch; the open voice stays open", rs);
-  await page.focus('.voice:nth-child(1) [data-param="master"] .knob-dial');
+  check(cut1 !== cut2 && Math.abs(cut2 - 1234) < 20 && (await rackState()).part === 1, "each voice keeps its own parameters", { cut1, cut2 });
+  // A voice's tab edits that voice, without selecting it.
+  await page.focus(`${tab(0)} [data-param="master"] .knob-dial`);
   await page.keyboard.press("ArrowDown");
-  check(await ev(() => window.synthkit.model.getIn(0, "master")) < await ev(() => window.synthkit.app.presets.entries().find((e) => e.name === "Mono Bass").patch.params.master ?? 0),
-    "its Volume knob turns that voice down");
-  await ev(() => window.synthkit.model.history.undo());
+  rs = await rackState();
+  check(await ev(() => window.synthkit.model.getIn(0, "master")) < await ev(() => window.synthkit.app.presets.entries().find((e) => e.name === "Mono Bass").patch.params.master ?? 0) && rs.part === 1,
+    "a voice tab's Volume turns that voice down, without selecting it", rs);
   await ev(() => window.synthkit.model.history.undo());
   rs = await rackState();
-  check(await ev(() => window.synthkit.model.getIn(0, "sk.transpose")) === 0 && rs.part === 1 && rs.open[1], "undoing a strip edit doesn't move the open voice", rs);
+  check(rs.part === 1 && rs.selected[1], "undoing a tab's edit doesn't move the selection", rs);
+  // The selected voice's strip: transpose.
+  await page.fill(".voice-strip .voice-num", "-12");
+  await page.keyboard.press("Tab");
+  check(await ev(() => window.synthkit.model.getIn(1, "sk.transpose")) === -12 && await ev(() => window.synthkit.model.getIn(0, "sk.transpose")) === 0,
+    "the strip's Transpose sets the selected voice's patch");
+  await ev(() => window.synthkit.model.history.undo());
 
   // Renaming: the pencil, then ✓ (or Enter), ✗ (or Escape).
-  await page.click(".voice:nth-child(1) .voice-edit");
-  check(await page.locator(".voice:nth-child(1) .voice-name-input").isVisible() && await page.locator(".voice:nth-child(1) .voice-ok").isVisible() &&
-    await page.locator(".voice:nth-child(1) .voice-cancel").isVisible(), "the pencil turns the name into a field with ✓ and ✗");
-  await page.fill(".voice:nth-child(1) .voice-name-input", "Low end");
-  await page.click(".voice:nth-child(1) .voice-ok");
-  check(await ev(() => window.synthkit.model.nameOf(0)) === "Low end" && await ev(() => document.querySelectorAll(".voice-name")[0].textContent) === "Low end",
+  await page.click(`${tab(0)} .name-edit`);
+  check(await page.locator(`${tab(0)} .name-input`).isVisible() && await page.locator(`${tab(0)} .name-ok`).isVisible() &&
+    await page.locator(`${tab(0)} .name-cancel`).isVisible(), "the pencil turns the name into a field with ✓ and ✗");
+  await page.fill(`${tab(0)} .name-input`, "Low end");
+  await page.click(`${tab(0)} .name-ok`);
+  check(await ev(() => window.synthkit.model.nameOf(0)) === "Low end" && await ev(() => document.querySelectorAll(".voice-tab .name-text")[0].textContent) === "Low end",
     "✓ renames the voice's patch");
-  await page.click(".voice:nth-child(1) .voice-edit");
-  await page.fill(".voice:nth-child(1) .voice-name-input", "Nope");
+  await page.click(`${tab(0)} .name-edit`);
+  await page.fill(`${tab(0)} .name-input`, "Nope");
   await page.keyboard.press("Escape");
   check(await ev(() => window.synthkit.model.nameOf(0)) === "Low end", "Escape cancels");
   await ev(() => window.synthkit.model.history.undo());
   check(await ev(() => window.synthkit.model.nameOf(0)) === "Mono Bass", "renaming can be undone");
   await ev(() => window.synthkit.model.history.redo());
 
-  // Layers and splits: open or closed is saved with the multi, and isn't an undo step.
-  const undoLabel = await ev(() => window.synthkit.model.history.undoLabel);
-  await page.click("#sk-multi .panel-toggle");
-  check(await ev(() => window.synthkit.model.multiSave().ui.layersOpen === false && document.querySelector(".layers-body").hidden) &&
-    await ev(() => window.synthkit.model.history.undoLabel) === undoLabel, "closing Layers and splits is saved in the multi, not an undo step");
-  await page.click("#sk-multi .panel-toggle");
-
   // ---- undo follows the part -----------------------------------------------------------
-  await page.click(".voice:nth-child(1) .voice-toggle");
+  await select(0);
   await ev(() => window.synthkit.model.set("filter.reso", 0.9));
-  await page.click(".voice:nth-child(2) .voice-toggle");
+  await select(1);
   await ev(() => window.synthkit.model.history.undo());
   rs = await rackState();
-  check(rs.part === 0 && rs.open[0] && (await ev(() => window.synthkit.model.get("filter.reso"))) !== 0.9,
-    "undo goes back to (and opens) the voice a change was made in", rs);
+  check(rs.part === 0 && rs.selected[0] && (await ev(() => window.synthkit.model.get("filter.reso"))) !== 0.9,
+    "undo goes back to (and selects) the voice a change was made in", rs);
 
-  // ---- zone editor -----------------------------------------------------------------------
+  // ---- the master: the multi tab's Volume, Pan and Tune --------------------------------------
+  await page.focus('.multi-tab [data-param="level"] .knob-dial');
+  await page.keyboard.press("ArrowDown");
+  await page.focus('.multi-tab [data-param="tune"] .knob-dial');
+  await page.keyboard.press("ArrowUp");
+  lay = await ev(() => window.synthkit.model.layout());
+  check(lay.master && lay.master.level < 0 && lay.master.tune > 0, "the multi tab's Volume and Tune set the multi's master", lay.master);
+  await ev(() => window.synthkit.model.history.undo());
+  await ev(() => window.synthkit.model.history.undo());
+  check(!(await ev(() => window.synthkit.model.layout())).master, "…and undo (a master at its defaults isn't saved)");
+
+  // ---- meters: each voice's, with a clip light ----------------------------------------------------
+  const meters = await ev(() => {
+    const r = window.synthkit.app.rack;
+    r.meter({ peak: 0.5, clip: false, limiterDb: 0, parts: [1.3, 0.05, 0, 0, 0, 0, 0, 0] });
+    const m = [...document.querySelectorAll(".voice-tab .meter")];
+    return { clip: m.map((e) => e.classList.contains("is-clip")), on: m.map((e) => e.classList.contains("is-on")),
+      label: m[0].getAttribute("aria-label"), master: document.querySelector(".multi-tab .meter").classList.contains("is-on") };
+  });
+  check(meters.clip[0] && !meters.clip[1] && meters.on[1] && meters.master && /clipping/.test(meters.label), "voice meters show sound and clipping (voice 1 clips)", meters);
+
+  // ---- zone editor (in the pinned Layers and splits) -------------------------------------------------
+  // (Undoing back past the pin unpinned it: pinned or not is part of the multi as it was.)
+  if (!(await pops()).layersDocked) { await page.click(".pop-toggle-layers"); await page.click(".pop-layers .pop-pin"); }
   check(await page.locator(".zrect").count() === 2, "the zone map shows both zones");
   await page.screenshot({ path: path.join(outDir, "multi-zones.png"), fullPage: true });
 
@@ -313,11 +386,20 @@ async function main() {
   check(lay.zones.length === 2 && lay.zones[0].velFade && lay.zones[0].velFade[1] > 0 && lay.zones[1].velFade[0] > 0, "Set up → velocity layers crossfades two parts", lay.zones);
   await ev(() => window.synthkit.model.history.undo());
   check((await ev(() => window.synthkit.model.layout())).zones[0].velFade === undefined, "a set-up is one undo step");
+  // Unpinning: it floats again, until a click elsewhere.
+  await page.click(".pop-layers .pop-pin");
+  pp = await pops();
+  check(pp.layers && !pp.layersDocked && pp.ui.layersPinned === false, "unpinning leaves it open, floating", pp);
+  await page.mouse.click(1300, 900);
+  check(!(await pops()).layers, "…until a click elsewhere");
 
-  // Mute.
-  await page.click(".voice:nth-child(1) .voice-flag:has-text('M')");
-  check((await ev(() => window.synthkit.model.layout())).parts[0].mute === true && await ev(() => document.querySelector(".voice").classList.contains("is-muted")), "M mutes a voice");
-  await page.click(".voice:nth-child(1) .voice-flag:has-text('M')");
+  // Mute and solo.
+  await page.click(`${tab(0)} .voice-mute`);
+  check((await ev(() => window.synthkit.model.layout())).parts[0].mute === true && await ev(() => document.querySelector(".voice-tab").classList.contains("is-muted")), "M mutes a voice");
+  await page.click(`${tab(0)} .voice-mute`);
+  await page.click(`${tab(1)} .voice-solo`);
+  check((await ev(() => window.synthkit.model.layout())).parts[1].solo === true, "S solos a voice");
+  await page.click(`${tab(1)} .voice-solo`);
 
   // ---- edits reach the audio thread tagged with their part ----------------------------------
   await page.mouse.click(5, 5);
@@ -327,53 +409,49 @@ async function main() {
     window.__sent = [];
     a.send = (m) => { window.__sent.push(m); orig(m); };
   });
-  await page.click(".voice:nth-child(1) .voice-toggle");
-  await page.click(".voice:nth-child(2) .voice-toggle");
+  await select(0);
+  await select(1);
   await ev(() => window.synthkit.model.set("filter.cutoff", 777));
   await ev(() => window.synthkit.model.setLayout({ ...window.synthkit.model.layout() }));
-  await page.fill(".voice:nth-child(1) .voice-num", "5");
-  await page.keyboard.press("Tab");
+  await page.focus(`${tab(0)} [data-param="sk.pan"] .knob-dial`);
+  await page.keyboard.press("ArrowRight");
   const sent = await ev(() => window.__sent);
-  check(sent.some((m) => m.t === "select" && m.p === 1), "opening a voice tells the audio thread");
+  check(sent.some((m) => m.t === "select" && m.p === 1), "selecting a voice tells the audio thread");
   check(sent.some((m) => m.t === "param" && m.p === 1), "a parameter edit says which part it is for", sent);
-  check(sent.some((m) => m.t === "param" && m.p === 0), "a closed voice's strip edit goes to its own part", sent);
+  check(sent.some((m) => m.t === "param" && m.p === 0), "a voice tab's edit goes to its own part", sent);
   check(sent.some((m) => m.t === "layout"), "a layout edit is sent to the audio thread");
-  await ev(() => window.synthkit.model.setIn(0, "sk.transpose", 0));
+  await ev(() => window.synthkit.model.history.undo());
   await page.mouse.click(5, 5);
 
   // ---- removing voices -------------------------------------------------------------------------
   await page.selectOption(".add-voice-select", await addOpt("Warm Pad"));             // a third voice (at the top)
-  await ev(() => window.synthkit.app.rack.setOpen(2));                                   // voice 3 open
+  await select(2);
   await ev(() => window.synthkit.model.set("filter.cutoff", 3210));
-  check(await page.locator(".voice .voice-remove:visible").count() === 3, "each voice has ×");
-  await page.click('.voice-remove[aria-label="Remove voice 2"]');                       // voice 3 (open) moves up, still open
+  await select(1);
+  check(await ev(() => document.querySelectorAll(".voice-strip .voice-remove").length === 1 && !document.querySelector(".voice-strip .voice-remove").disabled),
+    "the selected voice's strip has ×");
+  await page.click('.voice-remove[aria-label="Remove voice 2"]');                       // voice 3 moves up, selected
   lay = await ev(() => window.synthkit.model.layout());
   const moved = await ev(() => ({ part: window.synthkit.model.part, cutoff: window.synthkit.model.get("filter.cutoff") }));
   rs = await rackState();
-  check(lay.parts.length === 2 && lay.zones.every((z) => z.part < 2) && moved.part === 1 && Math.abs(moved.cutoff - 3210) < 20 && rs.open[1],
-    "× on voice 2 removes it; voice 3 moves up with its sound and zone, still open", { parts: lay.parts.length, moved, rs });
+  check(lay.parts.length === 2 && lay.zones.every((z) => z.part < 2) && moved.part === 1 && Math.abs(moved.cutoff - 3210) < 20 && rs.tabs === 2 && rs.selected[1],
+    "× removes the selected voice; the one after it moves up with its sound and zone, selected", { parts: lay.parts.length, moved, rs });
   await ev(() => window.synthkit.model.history.undo());
   check(await ev(() => window.synthkit.model.layout().parts.length) === 3, "removing a voice can be undone");
   await ev(() => window.synthkit.model.history.redo());
-  // Down to one voice: with its zone still a split it's still a multi;
-  // across the keyboard, it's a single voice again, open.
-  await ev(() => { const m = window.synthkit.model, l = m.layout(); l.zones = l.parts.map((_, p) => ({ part: p, key: p === 0 ? [0, 59] : [0, 127], vel: [1, 127] })); m.setLayout(l); });
+  // Down to one voice: still a multi (it's saved as one), with no ×.
+  await select(1);
   await page.click('.voice-remove[aria-label="Remove voice 2"]');
   rs = await rackState();
-  check(rs.voices === 1 && rs.layers && rs.flags, "one voice left on part of the keyboard: Layers and splits stays, so no key goes silent unseen", rs);
+  check(rs.tabs === 1 && rs.mode === "multi" && await ev(() => document.querySelector(".voice-strip .voice-remove").disabled),
+    "one voice left: still a multi, its × disabled", rs);
   await ev(() => window.synthkit.model.history.undo());
-  await ev(() => window.synthkit.model.history.undo());
-  await ev(() => { const m = window.synthkit.model, l = m.layout(); l.zones = l.parts.map((_, p) => ({ part: p, key: [0, 127], vel: [1, 127] })); m.setLayout(l); });
-  await page.click('.voice-remove[aria-label="Remove voice 2"]');
-  rs = await rackState();
-  check(rs.voices === 1 && rs.open[0] && !rs.remove && !rs.layers, "removing down to one voice across the keyboard: a single voice, open, no ×", rs);
-  await ev(() => window.synthkit.model.history.undo());
-  await page.click(".voice:nth-child(2) .voice-toggle");
+  await select(1);
 
   // ---- a part in a scale -----------------------------------------------------------------------------
-  // (The voice's patch's own sk.scale and sk.scaleKey, on its strip.)
-  const scaleSel = ".voice.is-open .voice-scale", keySel = ".voice.is-open .voice-key";
-  check(await ev((q) => document.querySelector(q).selectedOptions[0].textContent === "Chromatic", scaleSel) && await ev((q) => document.querySelector(q).hidden, keySel),
+  // (The voice's patch's own sk.scale and sk.scaleKey, on the selected voice's strip.)
+  const scaleSel = ".voice-strip .voice-scale", keySel = ".voice-strip .voice-key";
+  check(await ev((q) => document.querySelector(q).selectedOptions[0].textContent === "Chromatic", scaleSel) && await ev((q) => document.querySelector(q).disabled, keySel),
     "voices start chromatic, with no key to pick");
   const penta = await ev((q) => [...document.querySelector(q).options].find((o) => o.textContent === "Major Pentatonic").value, scaleSel);
   await page.selectOption(scaleSel, penta);
@@ -410,7 +488,7 @@ async function main() {
   await page.click(".sk-dialog button[data-value=cancel]");
   check(await ev(() => window.synthkit.app.sound.shown().name === "My split" && window.synthkit.app.sound.dirty && document.querySelector(".sound-select").selectedOptions[0].textContent.startsWith("My split")),
     "Cancel keeps the sound and its changes (and the list shows it)");
-  await page.click('.sound button[title^="Next"]');
+  await ev(() => { window.synthkit.app.sound.step(1); });
   await page.waitForSelector(".sk-dialog");
   await page.click(".sk-dialog button[data-value=save]");
   check(await ev(() => window.synthkit.app.sound.userMultis["My split"].parts.some((p) => Math.abs(p.patch.params["filter.cutoff"] - 999) < 1)),
@@ -460,7 +538,7 @@ async function main() {
     await ev(() => window.synthkit.app.sound.shown().name) === "My split" && await page.locator(".sound .preset-dirty").isHidden(),
     "the multi, its name and the selected part come back after a reload");
   rs = await rackState();
-  check(rs.voices === 2 && rs.open.every((o) => !o) && rs.layers, "…with its voices closed and Layers and splits showing", rs);
+  check(rs.multi && rs.tabs === 2 && rs.selected[1], "…as a multi, its voices' tabs, the selected one lit", rs);
   await page.screenshot({ path: path.join(outDir, "multi-sound.png"), fullPage: true });
 
   // ---- a split, rendered through the AudioWorklet --------------------------------------------------
@@ -541,6 +619,7 @@ async function main() {
     "Add voice gives a preset with a \"zone\" its own keys (Mono Bass: E1–G4); the other voice keeps its zone", zoned.zones);
 
   const setUp = async (label) => {
+    if (await ev(() => document.querySelector(".pop-layers").hidden)) await page.click(".pop-toggle-layers");
     await page.locator(".layers .btn", { hasText: "Set up" }).click();
     await page.locator(".menu [role=menuitem]", { hasText: label }).first().click();
     return ev(() => window.synthkit.model.layout().zones.map((z) => z.key));
@@ -598,14 +677,18 @@ async function main() {
       shown: !!panel && !panel.hidden && !document.querySelector(".room-body").hidden,
       state: panel ? panel.querySelector(".room-state").textContent : "",
       spaces: (m.info.spaces || []).length,
-      sends: [...document.querySelectorAll(".voice-send")].filter((e) => !e.hidden).length,
+      sends: document.querySelectorAll('.voice-tab [data-param="send"]').length,
+      lit: document.querySelector(".pop-toggle-fx").classList.contains("is-active"),
       knobs: document.querySelectorAll(".room-ctls .ctl").length,
       bus: m.layout().bus,
     };
   });
-  check(room.shown && /Hall/.test(room.state) && room.spaces === 5 && room.sends === 2 && room.knobs === 9 && room.bus.on && room.bus.level === 0,
-    "a multi with the room on shows the Room (on, Hall) and a Send on each voice", room);
+  check(room.shown && /Hall/.test(room.state) && room.spaces === 5 && room.sends === 2 && room.knobs === 9 && room.bus.on && room.bus.level === 0 && room.lit,
+    "a multi with the room on: the FX popover holds the Room (on, Hall), the FX button is lit, each voice tab has a Send", room);
+  await page.click(".pop-toggle-fx");
+  check(await ev(() => !document.querySelector(".pop-fx").hidden), "the FX button opens the Room");
   await page.screenshot({ path: path.join(outDir, "multi-room.png"), fullPage: true });
+  await page.mouse.click(1300, 900);
 
   const roomEdits = await ev(async () => {
     const sk = window.synthkit, m = sk.model, lm = sk.app.rack.room.lm;
@@ -614,12 +697,13 @@ async function main() {
     const afterKnobs = m.layout().bus;
     const state = document.querySelector(".room-state").textContent;
     await new Promise((r) => setTimeout(r, 800));   // later than quick repeats, which merge into one step
-    document.querySelectorAll(".voice-own")[0].click();
+    sk.app.rack.select(0);
+    document.querySelector(".voice-strip .voice-own").click();
     const own = m.layout().parts[0].fx;
-    const idle = document.querySelectorAll(".voice-send")[0].classList.contains("is-idle");
+    const idle = document.querySelectorAll('.voice-tab [data-param="send"]')[0].classList.contains("is-idle");
     m.history.undo();
     const undone = m.layout().parts[0].fx;
-    sk.app.rack.rows[1].sendModel.set("send", -40);   // the bottom of voice 2's Send: off
+    sk.app.rack.tabs[1].sendModel.set("send", -40);   // the bottom of voice 2's Send: off
     const off = m.layout().parts[1].send;
     return { level: afterKnobs.level, space: afterKnobs.space, own, idle, undone: undone === undefined, off, state, still: m.layout().bus.space };
   });
