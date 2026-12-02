@@ -329,7 +329,7 @@ button, input, select { font: inherit; color: inherit; }
 /* ---- keyboard -------------------------------------------------------- */
 .keyboard {
   display: flex; gap: 14px; padding: 12px 20px 18px; border-top: 1px solid var(--edge);
-  background: var(--panel); position: sticky; bottom: 0;
+  background: var(--panel); position: sticky; bottom: 0; z-index: 10;
 }
 .kb-wheels { display: flex; gap: 10px; padding-top: 28px; }
 .wheel-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
@@ -560,71 +560,162 @@ button, input, select { font: inherit; color: inherit; }
 /* Dragging controls must never start a text selection. */
 .shape-area, .amt, .knob-dial, .slider-track, .wheel, .xy-pad, .keys, .seg { -webkit-user-select: none; user-select: none; }
 
-/* ---- the rack: voices, Layers and splits, Add voice (API.md \0000a79, \0000a75b) --------------- */
-.rack { display: flex; flex-direction: column; gap: 12px; }
-.rack > .panel { flex: none; }
-.voice {
-  --part: var(--accent);
-  background: var(--panel); border: 1px solid var(--edge); border-left: 4px solid var(--part);
-  border-radius: var(--radius); box-shadow: var(--shadow);
+/* ---- the rack: the sound header, a single voice, a multi (API.md \0000a79, \0000a75b) --------- */
+.rack { --part: var(--accent); display: flex; flex-direction: column; isolation: isolate; }
+/* The header: a tab on the left that joins the sound's page, the sound menu on the right. */
+.sound-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; }
+.sound-head.is-plain { justify-content: flex-end; margin-bottom: 12px; }
+.sound-tab {
+  position: relative; z-index: 2; top: 1px; min-width: 0;
+  background: var(--panel); border: 1px solid var(--edge); border-bottom: 0;
+  border-radius: 12px 12px 0 0; padding: 10px 16px 12px;
 }
-.voice.is-open { box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--part) 55%, transparent); }
-.voice-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 8px 10px 8px 12px; }
-.voice-toggle {
-  display: inline-flex; align-items: center; gap: 6px; flex: none; width: 8.2em; white-space: nowrap;
-  border: 0; background: none; padding: 4px 2px; cursor: pointer; font: inherit; font-size: 12px; color: var(--ink-soft); text-align: left;
+.sound-tab:empty { display: none; }
+.tab-ctls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.tab-id { display: flex; flex-direction: column; gap: 1px; min-width: 7.5rem; max-width: 18rem; }
+.tab-kicker { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
+.tab-knobs { display: flex; align-items: flex-start; gap: 4px; }
+.tab-knobs .ctl, .voice-tab-knobs .ctl { min-width: 46px; }
+.tab-knobs .ctl-label, .tab-knobs .ctl-value, .voice-tab-knobs .ctl-label, .voice-tab-knobs .ctl-value { font-size: 10.5px; }
+.tab-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--edge); }
+.sound-menu {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px;
+  background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 5px; box-shadow: var(--shadow);
 }
-.voice-toggle:hover { color: var(--ink); }
-.voice-toggle .panel-chevron { transform: rotate(-90deg); }
-.voice.is-open .voice-toggle .panel-chevron { transform: none; }
-/* A fixed width, so every voice's knobs line up down the rack: the name, and
-   under it (in a multi) the voice's preset picker. */
-.voice-id { display: flex; flex-direction: column; align-items: stretch; gap: 3px; flex: 0 0 15em; width: 15em; min-width: 0; }
-.voice-id-name { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.voice-pick { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.voice-pick[hidden] { display: none; }
-.voice-pick-select { flex: 1; min-width: 0; padding: 3px 5px; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; font-size: 12px; }
-.voice-pick .voice-pick-step { min-width: 24px; padding: 2px 6px; border-color: transparent; color: var(--ink-soft); }
-.voice-name {
-  font-size: 16px; font-weight: 700; color: var(--ink); font-variation-settings: "wdth" 85;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+.sound-head.is-plain .sound-menu { margin-bottom: 0; }
+.sound-menu .presets { gap: 6px; }
+.sound-menu .undo { padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--edge); }
+.sound-filter { display: inline-flex; align-items: center; justify-content: center; position: relative; padding: 5px 7px; min-width: 32px; }
+.sound-filter.is-on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); color: var(--accent); }
+.sound-filter.is-on .sk-icon path { fill: currentColor; }
+.sound-filter.is-on::after { content: ""; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); border: 2px solid var(--panel); }
+.sound-filter[hidden] { display: none; }
+.sound-filtered-note { font-style: italic; color: var(--ink-soft); }
+.menu-title { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); padding: 6px 10px 2px; }
+.menu-item { display: flex; align-items: center; gap: 6px; }
+.menu-check { display: inline-block; width: 1em; color: var(--accent); font-weight: 700; }
+.menu-item.is-accent { color: var(--accent); font-weight: 600; }
+/* The sound's page */
+.sound-body {
+  position: relative; z-index: 1; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 0 12px 12px 12px; box-shadow: var(--shadow);
 }
-.voice.is-muted .voice-name { opacity: 0.5; text-decoration: line-through; }
-.voice-name-input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--part); border-radius: 6px; background: var(--field); color: var(--ink); font: inherit; font-size: 15px; font-weight: 700; }
-.voice-id .btn-icon { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; padding: 4px 6px; color: var(--ink-soft); border-color: transparent; }
-.voice-id .btn-icon:hover { color: var(--ink); }
-.voice-flags { display: flex; gap: 4px; }
-.voice-flags[hidden] { display: none; }
+.rack.is-single .sound-body { padding: 14px; }
+.rack.is-single .sound-body .panel { box-shadow: none; }
+/* A name with a pencil */
+.name-edit-box { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.name-text { font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.name-input { flex: 1; min-width: 6em; padding: 2px 6px; border: 1px solid var(--part); border-radius: 6px; background: var(--field); color: var(--ink); font: inherit; font-size: 15px; font-weight: 650; }
+.name-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; padding: 3px 5px; color: var(--ink-soft); border-color: transparent; }
+.name-btn:hover { color: var(--ink); }
+.name-btn[hidden], .name-text[hidden], .name-input[hidden] { display: none; }
+/* Meters: a bar and a clip light (API.md \0000a79) */
+.meter { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; flex: none; }
+.meter-clip { width: 7px; height: 7px; border-radius: 50%; background: var(--track); }
+.meter-bar { position: relative; width: 6px; height: 38px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.meter-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: #4fa77f; transition: height 60ms linear; }
+.meter.is-clip .meter-clip { background: var(--error); box-shadow: 0 0 6px var(--error); }
+.meter.is-clip .meter-fill { background: linear-gradient(to top, #4fa77f 0 65%, #e0b44f 65% 85%, var(--error) 85%); }
+/* Mute, solo, own effects */
+.voice-flags { display: flex; gap: 3px; }
 .voice-flag {
-  width: 26px; height: 24px; border: 1px solid var(--edge); border-radius: 6px; background: var(--field);
-  color: var(--ink-soft); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
+  min-width: 26px; height: 26px; padding: 0 5px; border-radius: 6px; border: 1px solid var(--edge); background: var(--field);
+  color: var(--ink-soft); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
 }
 .voice-flag.is-on { background: var(--part); border-color: var(--part); color: #fff; }
-.voice-ctls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
-.voice-ctls .ctl { min-width: 54px; }
-.voice-ctls .ctl-label { font-size: 11px; }
-.voice-ctls .ctl-value { font-size: 11px; }
-.voice-field { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; font-size: 11px; color: var(--ink-soft); }
-.voice-field-input { display: flex; gap: 4px; }
-.voice-num, .voice-sel { padding: 4px 6px; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; font-size: 13px; }
-.voice-num { width: 4.2em; font-variant-numeric: tabular-nums; }
-.voice-scale { max-width: 11em; }
-.voice-end { margin-left: auto; display: flex; align-items: center; gap: 4px; }
-.voice-save-copy { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-soft); padding: 5px 8px; }
+.voice-mute.is-on { background: #e0b44f; border-color: #e0b44f; color: #1d2123; }
+.voice-own { font-size: 11px; font-weight: 600; }
+/* Transpose and scale */
+.play-fields { display: flex; flex-direction: column; gap: 5px; }
+.voice-strip .play-fields { flex-direction: row; flex-wrap: wrap; gap: 6px 14px; }
+.play-field { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-soft); }
+.play-label { min-width: 4.4em; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); }
+.stepper .voice-num { width: 3.4em; border: 0; background: transparent; text-align: center; padding: 3px 0; -moz-appearance: textfield; }
+.stepper .voice-num::-webkit-inner-spin-button, .stepper .voice-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.step-btn { min-width: 22px; padding: 2px 6px; border: 0; color: var(--ink-soft); }
+.voice-num, .voice-sel { padding: 3px 6px; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; }
+.voice-key { width: 3.6em; }
+.voice-scale { max-width: 9.5em; }
+/* The multi's tab: the Layers and FX buttons */
+.pop-toggle {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 52px; height: 48px; border-radius: 9px; border: 1px solid var(--edge); background: var(--field); color: var(--ink);
+  font: inherit; font-size: 10.5px; cursor: pointer;
+}
+.pop-toggle:hover { border-color: var(--ink-soft); }
+.pop-toggle.is-open { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--field)); color: var(--accent); }
+.pop-toggle-fx.is-active:not(.is-open) .sk-icon { color: var(--accent); }
+/* Popovers under the multi tab: floating, or pinned (docked at the top of the page) */
+.sound-pop-slot { position: relative; height: 0; z-index: 5; }
+.sound-pop {
+  position: absolute; top: -1px; left: 10px; width: min(980px, calc(100% - 20px));
+  background: var(--panel); border: 1px solid var(--ink-soft); border-radius: 0 12px 12px 12px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45); padding: 12px 16px 16px;
+}
+.sound-pop.pop-fx { width: min(760px, calc(100% - 20px)); }
+.sound-pop[hidden] { display: none; }
+.sound-pop.is-pinned { position: static; width: auto; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; box-shadow: none; background: color-mix(in srgb, var(--field) 40%, var(--panel)); }
+.sound-dock { display: flex; flex-direction: column; border-radius: 0 12px 0 0; overflow: hidden; }
+.sound-dock[hidden] { display: none; }
+.pop-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.pop-title { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 14px; font-weight: 700; }
+.pop-spacer { flex: 1; }
+.pop-pin, .pop-close { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; padding: 4px 6px; color: var(--ink-soft); }
+.pop-pin.is-on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.pop-pin.is-on .sk-icon path { fill: currentColor; }
+.sound-pop .panel { padding: 0; border: 0; background: none; box-shadow: none; }
+.sound-pop .panel > .panel-title { display: none; }
+.sound-pop .layers .zones { margin-top: 0; padding: 0; border: 0; background: none; }
+.sound-pop.is-pinned .zmap { height: 150px; }
+/* A multi: voice tabs down the left, the selected voice's page on the right */
+.multi-row { display: flex; min-height: 420px; }
+.voice-tabs {
+  flex: 0 0 320px; display: flex; flex-direction: column; gap: 6px; padding: 14px 0 14px 12px;
+  background: color-mix(in srgb, var(--bg) 55%, var(--panel)); border-radius: 0 0 0 12px;
+}
+.voice-tab-list { display: flex; flex-direction: column; gap: 6px; }
+.voice-tab {
+  --tint: color-mix(in srgb, var(--part) 9%, var(--panel));
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px 9px 10px; margin-right: 12px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--edge) 70%, transparent); border-left: 4px solid color-mix(in srgb, var(--part) 55%, transparent);
+  border-radius: 10px; background: color-mix(in srgb, var(--bg) 80%, var(--panel));
+}
+.voice-tab:not(.is-selected) .voice-tab-main { opacity: 0.78; }
+.voice-tab:not(.is-selected) .name-text { color: var(--ink-soft); }
+.voice-tab.is-selected {
+  margin-right: -1px; position: relative; z-index: 1; border-radius: 10px 0 0 10px;
+  border-color: color-mix(in srgb, var(--part) 32%, var(--edge)); border-left-color: var(--part); border-right-color: transparent;
+  background: var(--tint);
+}
+.voice-tab-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.voice-tab-top { display: flex; align-items: center; gap: 6px; }
+.voice-tab-top .name-edit-box { flex: 1; }
+.voice-tab-name { display: flex; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.voice-tab .name-text { font-size: 14px; }
+.voice-tab.is-muted .name-text { text-decoration: line-through; opacity: 0.6; }
+.voice-tab-knobs { display: flex; gap: 2px; }
+.voice-tab-knobs .is-idle { opacity: 0.45; }
+.voice-tab .meter-bar { height: 52px; }
+.add-voice { display: flex; flex-direction: column; gap: 6px; margin: 10px 12px 0 0; }
+.add-voice-title { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-soft); }
+.add-voice-select { width: 100%; min-width: 0; border-style: dashed; font-weight: 500; }
+.add-voice-note { font-size: 11px; color: var(--ink-soft); }
+.voice-page {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 16px;
+  border-left: 1px solid color-mix(in srgb, var(--part) 32%, var(--edge)); border-top: 2px solid color-mix(in srgb, var(--part) 50%, transparent);
+  background: color-mix(in srgb, var(--part) 9%, var(--panel)); border-radius: 0 0 12px 0;
+}
+.voice-page .panel { box-shadow: none; }
+.voice-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-bottom: 10px; border-bottom: 1px solid var(--edge); }
+.voice-pick { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.voice-pick-select { width: 12rem; min-width: 0; padding: 4px 6px; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; font-size: 13px; }
+.voice-pick .voice-pick-step { min-width: 24px; padding: 2px 6px; border-color: transparent; color: var(--ink-soft); }
+.voice-save-copy { font-size: 12px; color: var(--ink-soft); padding: 4px 8px; margin-left: 4px; }
 .voice-save-copy:hover { color: var(--ink); }
-.voice-save-copy[hidden] { display: none; }
+.strip-spacer { flex: 1; }
 .voice-remove { display: inline-flex; align-items: center; justify-content: center; color: var(--ink-soft); }
-.voice-remove:hover { color: var(--error); }
-.voice-remove[hidden] { display: none; }
-.voice-body { padding: 4px 12px 14px; border-top: 1px solid var(--edge); }
-.voice-body[hidden] { display: none; }
-.voice-panels { padding-top: 8px; }
-.rack > .add-voice { padding-top: 10px; padding-bottom: 10px; }
-.add-voice-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
-.add-voice-row .panel-title { margin: 0; }
-.add-voice-select { min-width: 16em; }
-.add-voice-note { font-size: 12px; color: var(--ink-soft); }
-.layers[hidden] { display: none; }
+.voice-remove:hover:not(:disabled) { color: var(--error); }
 /* Keyswitches (API.md \0000a74): tinted on the keyboard, a band on the zone map */
 .key.is-keyswitch.key-white:not(.is-down) { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, var(--key)) 0 5px, var(--key) 5px 10px); }
 .key.is-keyswitch.key-black:not(.is-down) { background: color-mix(in srgb, var(--accent) 40%, var(--key-black)); }
@@ -632,28 +723,26 @@ button, input, select { font: inherit; color: inherit; }
   background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink-soft) 16%, transparent) 0 4px, transparent 4px 9px); }
 .zks span { position: absolute; bottom: 2px; left: 3px; font-size: 10px; color: var(--ink-soft); white-space: nowrap; }
 /* The Room: the shared bus (bus.js) */
-.room[hidden] { display: none; }
 .room-state { color: var(--ink-soft); font-weight: 400; }
 .room-ctls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
 .room-ctls .ctl { min-width: 56px; }
 .room-ctls .ctl-label, .room-ctls .ctl-value { font-size: 11px; }
 .room:not(.is-on) .room-ctls .ctl:not(.ctl-toggle) { opacity: 0.55; }
-/* A voice's send to the Room, and Own (its own effects instead) */
-.voice-send { display: flex; align-items: center; gap: 6px; }
-.voice-send[hidden] { display: none; }
-.voice-send.is-idle .ctl { opacity: 0.45; }
-.voice-own { width: auto; padding: 0 6px; font-size: 11px; }
-.layers .zones { margin-top: 0; padding: 0; border: 0; background: none; }
 .sound-tag { font-size: 0.6875rem; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.sound .sound-tag { display: none; }
+@media (max-width: 900px) {
+  .multi-row { flex-direction: column; }
+  .voice-tabs { flex: none; padding: 12px; border-radius: 0; }
+  .voice-tab, .voice-tab.is-selected { margin-right: 0; border-radius: 10px; border-right-color: inherit; }
+  .voice-page { border-left: 0; border-radius: 0 0 12px 12px; }
+}
 @media (max-width: 720px) {
-  .voice-strip { gap: 8px 12px; }
-  .voice-toggle { width: auto; }
-  .voice-toggle-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .voice-id { flex: 1 1 0; width: auto; }
-  .voice-ctls { order: 5; flex-basis: 100%; }
-  .voice-end { margin-left: 0; }
-  .voice-save-copy-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .voice-body { padding: 4px 8px 12px; }
+  .sound-head { align-items: stretch; flex-direction: column-reverse; }
+  .sound-tab { border-radius: 12px 12px 0 0; }
+  .sound-menu { margin-bottom: 0; }
+  .sound-menu .presets { flex: 1; }
+  .sound-body { border-radius: 0 0 12px 12px; }
+  .sound-pop { left: 0; width: 100%; }
 }
 .zones { margin-top: 8px; padding: 10px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); }
 .zones[hidden] { display: none; }
@@ -4732,6 +4821,50 @@ const skStore = {
 
 const catOf = (patch) => (patch && typeof patch.category === "string" ? patch.category : "");
 
+// Small stroke icons (16 \u00d7 16) for the sound header (rack.js) and its menu.
+const SK_ICON = {
+  filter: "M2 3h12l-4.5 5.5V13l-3-1.5v-3z",
+  layers: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3",
+  fx: "M2 12c2-6 3-8 4-8s1 8 2 8 1-5 2-5 1 3 2 3 1-1 2-1",
+  pin: "M6 2h4l-.5 4 2.5 2.5H4L6.5 6zM8 8.5V14",
+  pencil: "M10.5 2.5 13.5 5.5 5.5 13.5 2 14 2.5 10.5Z M9 4 12 7",
+  close: "M4 4 12 12 M12 4 4 12",
+  ok: "M3 8.5 6.5 12 13 4.5",
+};
+function skIcon(d, { size = 16, cls = "" } = {}) {
+  const s = svg("svg", { viewBox: "0 0 16 16", width: size, height: size, "aria-hidden": "true", class: "sk-icon " + cls });
+  s.append(svg("path", { d, fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  return s;
+}
+
+// The category filter (API.md \u00a79): a funnel button that opens the list of
+// categories. Lit while a category is picked; the picker's list then starts
+// with a note that it's filtered. bar: a PresetBar or the SoundBar.
+function skFilterButton(bar) {
+  const btn = h("button", { type: "button", class: "btn btn-icon sound-filter", "aria-haspopup": "menu", onclick: () => {
+    const r = btn.getBoundingClientRect();
+    const all = bar.entries();
+    const used = new Set(all.map((e) => e.category));
+    const count = (c) => all.filter((e) => e.category === c).length;
+    const items = [{ label: `All (${all.length})`, checked: bar.category === null, run: () => bar.pickCategory("*") }, null];
+    for (const c of bar.categories().filter((x) => used.has(x)))
+      items.push({ label: `${bar.catLabel(c)} (${count(c)})`, checked: bar.category === c, run: () => bar.pickCategory("c:" + c) });
+    bar.app.menu(r.left, r.bottom + 4, items, { title: "Show" });
+  } }, skIcon(SK_ICON.filter));
+  const show = () => {
+    const on = bar.category !== null;
+    const t = on ? `Filtered: showing ${bar.catLabel(bar.category)} only` : "Filter by category";
+    btn.classList.toggle("is-on", on);
+    btn.title = t;
+    btn.setAttribute("aria-label", t);
+  };
+  return { root: btn, show };
+}
+// The note at the top of a filtered list: an option that can't be picked.
+function skFilteredNote(bar) {
+  return h("option", { value: "filter:", disabled: true, class: "sound-filtered-note", text: `Filtered: ${bar.catLabel(bar.category)} only. Use the filter to show all.` });
+}
+
 class PresetBar {
   constructor(app) {
     this.app = app;
@@ -4811,7 +4944,7 @@ class PresetBar {
   }
 
   build() {
-    this.catSelect = h("select", { class: "preset-category", "aria-label": "Category", title: "Category", hidden: true, onchange: () => this.pickCategory(this.catSelect.value) });
+    this.filter = skFilterButton(this);
     this.select = h("select", { class: "preset-select", "aria-label": "Preset", onchange: () => this.pick(this.select.value) });
     this.dirtyDot = h("span", { class: "preset-dirty", title: "Changed since loaded", "aria-label": "Changed since loaded", hidden: true });
     this.nameInput = h("input", { class: "preset-name", type: "text", "aria-label": "Preset name", hidden: true });
@@ -4827,10 +4960,8 @@ class PresetBar {
     this.saveBtn = btn("Save", this.model.multi ? "Save this part's patch as a preset" : "Save preset", () => this.save());
     this.moreBtn = btn("More", "More preset actions", (e) => this.moreMenu(e), "btn-quiet");
     this.root = h("div", { class: "presets" },
-      this.catSelect,
-      btn("\u2039", "Previous preset", () => this.step(-1), "btn-icon"),
+      this.filter.root,
       h("div", { class: "preset-field" }, this.select, this.nameInput, this.dirtyDot),
-      btn("\u203a", "Next preset", () => this.step(1), "btn-icon"),
       this.saveBtn, this.moreBtn, this.fileInput);
     this.refresh();
   }
@@ -4878,18 +5009,14 @@ class PresetBar {
 
   refresh() {
     const cats = this.hasCategories();
-    this.catSelect.hidden = !cats;
+    this.filter.root.hidden = !cats;
     if (cats) {
       const used = new Set(this.entries().map((e) => e.category));
-      const shown = this.categories().filter((c) => used.has(c));
-      if (this.category !== null && !shown.includes(this.category)) this.category = null;
-      this.catSelect.textContent = "";
-      this.catSelect.append(h("option", { value: "*", text: "All" }));
-      for (const c of shown) this.catSelect.append(h("option", { value: "c:" + c, text: this.catLabel(c) }));
-      this.catSelect.value = this.category === null ? "*" : "c:" + this.category;
+      if (this.category !== null && !used.has(this.category)) this.category = null;
     } else {
       this.category = null;
     }
+    this.filter.show();
 
     this.select.textContent = "";
     const groups = new Map();
@@ -4899,6 +5026,7 @@ class PresetBar {
     // picker can always show it.
     const cur = this.current.kind === "session" ? null : this.find(this.current);
     const visible = this.visible();
+    if (this.category !== null) this.select.append(skFilteredNote(this));
     if (this.current.kind === "session") group("Now").append(h("option", { value: "session:", text: this.current.name + " (unsaved)" }));
     else if (cur && !visible.some((e) => this.value(e) === this.value(cur))) group("Now").append(h("option", { value: this.value(cur), text: `${cur.name} (${this.catLabel(cur.category)})` }));
     for (const e of visible) {
@@ -5000,6 +5128,7 @@ class PresetBar {
     const sb = this.app.sound;
     if (!sb) return;
     if (s) sb.restore(s);
+    else sb.setMode(sb.plain() ? "single" : "multi");   // a plugin state from before the modes
     if (!s || s.baseline == null) { sb.baseline = sb.sig(); if (!s) sb.multiCurrent = { kind: "session", name: "Untitled multi" }; }
     sb.refresh();
   }
@@ -6018,8 +6147,10 @@ function skDefaultZone(info, patch, part) {
 }
 
 class LayersPanel {
-  constructor(app) {
+  // popover: shown in the multi tab's popover (rack.js), always open, without its own title.
+  constructor(app, { popover = false } = {}) {
     this.app = app;
+    this.popover = popover;
     this.model = app.model;
     this.sel = -1;                                   // the zone selected in the editor
     this.l = this.model.layout();
@@ -6044,7 +6175,7 @@ class LayersPanel {
     }
     return zs.length - 1;
   }
-  get open() { const ui = this.l.ui || {}; return ui.layersOpen !== false; }
+  get open() { if (this.popover) return true; const ui = this.l.ui || {}; return ui.layersOpen !== false; }
 
   build() {
     this.zones = this.buildZones();
@@ -6518,8 +6649,10 @@ function skLayoutApp(app, lm) {
 // The Room panel: the shared bus's settings, collapsible like Layers and
 // splits (open or closed is the layout's "ui": {"roomOpen"}).
 class RoomPanel {
-  constructor(app) {
+  // popover: shown in the multi tab's FX popover (rack.js), always open, without its own title.
+  constructor(app, { popover = false } = {}) {
     this.app = app;
+    this.popover = popover;
     this.model = app.model;
     this.lm = skBusModel(this.model);
     const la = skLayoutApp(app, this.lm);
@@ -6538,7 +6671,7 @@ class RoomPanel {
     this.render();
   }
 
-  get open() { const ui = this.model.layout().ui || {}; return ui.roomOpen !== false; }
+  get open() { if (this.popover) return true; const ui = this.model.layout().ui || {}; return ui.roomOpen !== false; }
   setOpen(open) {
     const l = this.model.layout();
     l.ui = { ...(l.ui || {}), roomOpen: !!open };
@@ -6555,21 +6688,114 @@ class RoomPanel {
 }
 
 // ---- rack.js
-// The rack (API.md \u00a79): the sound's voices stacked top to bottom, each an
-// accordion. A voice's compact strip is always there: Show more / Compact
-// view, its name (with a pencil to rename it), mute and solo, volume, pan,
-// transpose, scale and key, tune, and \u00d7 to remove it. Show more opens the
-// voice's full interface under the strip: the synth's panels (and, in a
-// multi, the voice's own preset bar). One voice is open at a time, because the
-// panels edit the selected part (model.selectPart): opening a voice selects it.
+// The rack (API.md \u00a79): the sound, under a header of its own. On the left of
+// the header is a tab that joins the sound's page below it; on the right, the
+// sound menu (the preset or sound picker, Save, More) and undo.
 //
-// One voice outside a multi starts open; voices of a multi start closed. Add
-// voice (multi synths) turns one voice into a multi, or adds to one; a multi
-// gets Layers and splits (multi.js) and the Room (bus.js: the shared bus) at the top.
+// A single voice (SoundBar.mode "single", and every synth without multis):
+// the tab has the voice's name (with a pencil to rename it), a meter, mute,
+// volume, pan, tune, transpose and scale; the page is the synth's panels.
+//
+// A multi: the tab has the multi's name, a meter, its master volume, pan and
+// tune, and buttons for Layers and splits (multi.js) and FX (the Room,
+// bus.js), which open as popovers under the tab and can be pinned open. The
+// page has a tab per voice down the left (name, mute, solo, volume, pan,
+// tune, send, meter) with Add voice under them; the selected voice's page is
+// its strip (preset picker, transpose, scale, own effects, \u00d7) and the panels,
+// which edit the selected part (model.selectPart).
 
 // The strip's settings: the patch's own parameters (API.md \u00a73), so a voice
 // keeps them when it's saved, loaded or added from a preset.
 const SK_STRIP = { volume: "master", pan: "sk.pan", transpose: "sk.transpose", scale: "sk.scale", key: "sk.scaleKey", tune: "sk.a4" };
+
+// The multi's master (API.md \u00a75b): level, balance and tuning, kept in the layout.
+const SK_MASTER_OFF = -60;   // the level knob's bottom is off
+function skMasterModel(model) {
+  const specs = [
+    { id: "level", name: "Volume", type: "float", min: SK_MASTER_OFF, max: 12, def: 0,
+      format: (v) => (v <= SK_MASTER_OFF ? "Off" : `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(1)} dB`), info: "The whole multi's level." },
+    { id: "pan", name: "Pan", type: "float", min: -1, max: 1, def: 0,
+      format: (v) => { const n = Math.round(v * 100); return n === 0 ? "C" : `${n < 0 ? "L" : "R"}${Math.abs(n)}`; }, info: "The whole multi's balance." },
+    { id: "tune", name: "Tune", type: "float", min: -100, max: 100, def: 0,
+      format: (v) => { const c = Math.round(v); return `${c > 0 ? "+" : c < 0 ? "\u2212" : ""}${Math.abs(c)} ct`; }, info: "Tunes every voice, on top of its own Tune, in cents." },
+  ];
+  const read = (l) => {
+    const m = (l && l.master) || {};
+    const lv = typeof m.level === "number" ? m.level : 0;
+    return { level: Math.max(SK_MASTER_OFF, lv), pan: m.pan || 0, tune: m.tune || 0 };
+  };
+  const write = (l, id, v) => {
+    const m = { ...(l.master || {}) };
+    if (id === "level") m.level = v <= SK_MASTER_OFF ? -120 : v;
+    else m[id] = v;
+    for (const k of Object.keys(m)) if (!m[k]) delete m[k];
+    if (Object.keys(m).length) l.master = m; else delete l.master;
+  };
+  return skLayoutModel(model, specs, read, write);
+}
+
+// A small level meter (API.md \u00a79): a bar that rises with the level and a light
+// that turns red when the sound clips, held for a moment so it can be seen.
+function skMeter(label) {
+  const fill = h("span", { class: "meter-fill" });
+  const clipEl = h("span", { class: "meter-clip" });
+  const root = h("span", { class: "meter", role: "img", "aria-label": label + ": silent" }, clipEl, h("span", { class: "meter-bar" }, fill));
+  let clipUntil = 0, state = "";
+  return {
+    root,
+    set(peak, clip) {
+      const db = peak > 0 ? 20 * Math.log10(peak) : -100;
+      const n = Math.max(0, Math.min(1, (db + 48) / 48));
+      fill.style.height = (n * 100).toFixed(1) + "%";
+      const now = performance.now();
+      if (clip || peak >= 1) clipUntil = now + 1500;
+      const clipping = now < clipUntil;
+      root.classList.toggle("is-clip", clipping);
+      root.classList.toggle("is-on", n > 0);
+      const s = clipping ? "clipping" : n > 0 ? "playing" : "silent";
+      if (s !== state) { state = s; root.setAttribute("aria-label", `${label}: ${s}`); root.title = s[0].toUpperCase() + s.slice(1); }
+    },
+  };
+}
+
+// A name with a pencil: click the pencil (or the name, with the keyboard) to
+// rename in place; Enter or \u2713 keeps it, Escape or \u2717 doesn't.
+function skNameEdit({ get, set, label, cls = "" }) {
+  const nameEl = h("span", { class: "name-text" });
+  const input = h("input", { type: "text", class: "name-input", "aria-label": label, hidden: true });
+  const btn = (d, title, fn, extra = "") => h("button", { type: "button", class: "btn btn-quiet btn-icon name-btn " + extra, title, "aria-label": title, onclick: fn }, skIcon(d, { size: 13 }));
+  const edit = btn(SK_ICON.pencil, label, () => start(), "name-edit");
+  const ok = btn(SK_ICON.ok, "Keep this name", () => finish(true), "name-ok");
+  const cancel = btn(SK_ICON.close, "Cancel renaming", () => finish(false), "name-cancel");
+  ok.hidden = cancel.hidden = true;
+  for (const b of [ok, cancel]) b.addEventListener("pointerdown", (e) => e.preventDefault());
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    if (e.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => { if (!input.hidden) finish(true); });
+  const root = h("span", { class: "name-edit-box " + cls }, nameEl, input, edit, ok, cancel);
+  function start() {
+    input.value = get();
+    nameEl.hidden = edit.hidden = true;
+    input.hidden = ok.hidden = cancel.hidden = false;
+    input.focus();
+    input.select();
+  }
+  function finish(commit) {
+    if (input.hidden) return;
+    const name = input.value.trim();
+    input.hidden = ok.hidden = cancel.hidden = true;
+    nameEl.hidden = edit.hidden = false;
+    if (commit && name && name !== get()) set(name);
+    show();
+    edit.focus();
+  }
+  function show() { const n = get(); nameEl.textContent = n; nameEl.title = n; }
+  show();
+  return { root, show, start, nameEl };
+}
 
 // One part's parameters as a model, for the kit's controls (controls.js): a
 // voice strip edits its own part whether or not that part is selected. Pan
@@ -6609,7 +6835,7 @@ function skPartModel(model, part) {
   return pm;
 }
 
-// A knob for the strip: smaller, and Tune's arc starts from 440 Hz.
+// A knob for the tabs and strips: smaller, and Tune's arc starts from 440 Hz.
 class StripKnob extends Knob {
   build() {
     super.build();
@@ -6632,107 +6858,208 @@ function skFillPresetSelect(select, pr, entries, first) {
 }
 
 class Rack {
-  // panels: the synth's panels (Panels.build), shown in the open voice; none
-  // for a synth's own page, whose controls follow sk.part instead.
+  // panels: the synth's panels (Panels.build), shown on the sound's page; none
+  // for a synth's own page, whose controls follow sk.part instead (and which
+  // mounts the sound menu itself, if it wants one).
   constructor(app, panels = null) {
     this.app = app;
     this.model = app.model;
     this.panels = panels;
     this.multi = this.model.multi;
-    this.rows = [];
-    this.openPart = 0;
-    this.lastAdded = -1;            // the voice Add voice added last (-1: none since the sound loaded)
+    this.sound = app.sound;          // the SoundBar (multi synths)
+    this.lastAdded = -1;             // the voice Add voice added last (-1: none since the sound loaded)
+    this.tabs = [];
+    this.unsubs = [];
+    this.floating = null;            // the popover open under the multi tab: "layers" | "fx" | null
     // Voices as they're kept somewhere (a patch's JSON): loaded or saved with
     // the multi, loaded from a preset, or saved as a new voice. Replacing a
     // voice that's one of these loses nothing, so it doesn't ask.
     this.kept = new Set();
-    this.layers = this.multi ? new LayersPanel(app) : null;
-    this.room = this.multi ? new RoomPanel(app) : null;
-    this.list = h("div", { class: "rack-voices" });
-    this.addVoice = this.multi ? new AddVoice(this) : null;
-    // Top to bottom: Layers and splits, the Room, Add voice, then the voices (newest first).
-    this.root = h("div", { class: "rack" }, this.layers && this.layers.root, this.room && this.room.root, this.addVoice && this.addVoice.root, this.list);
-    this.wasMulti = this.isMulti();
-    this.openPart = this.wasMulti ? -1 : 0;
-    this.build();
+    if (this.multi) {
+      this.layers = new LayersPanel(app, { popover: true });
+      this.room = new RoomPanel(app, { popover: true });
+      this.addVoice = new AddVoice(this);
+      this.pops = {
+        layers: this.popover("layers", "Layers and splits", this.layers.root,
+          "Which keys and velocities play which voice. Overlapping zones layer; side by side they split the keyboard. Set up\u2026 arranges every voice at once."),
+        fx: this.popover("fx", "Room", this.room.root,
+          "A room every voice plays into, instead of a reverb per voice: one space, one cost. Each voice's Send (on its tab) sets how much goes in; a voice set to Own effects skips the room."),
+      };
+    }
 
+    // The header: the tab, and the sound menu with undo.
+    this.tabSlot = h("div", { class: "sound-tab" });
+    this.menuEl = panels ? h("div", { class: "sound-menu" }, (this.sound || app.presets).root, app.undoEl) : null;
+    this.head = h("div", { class: "sound-head" }, this.tabSlot, this.menuEl);
+    this.dock = h("div", { class: "sound-dock" });
+    this.popSlot = h("div", { class: "sound-pop-slot" });
+    this.nav = h("nav", { class: "voice-tabs", "aria-label": "Voices" });
+    this.navList = h("div", { class: "voice-tab-list", role: "tablist", "aria-orientation": "vertical" });
+    this.nav.append(this.navList, this.addVoice ? this.addVoice.root : null);
+    this.page = h("div", { class: "voice-page", role: "tabpanel" });
+    this.row = h("div", { class: "multi-row" }, this.nav, this.page);
+    this.body = h("div", { class: "sound-body" });
+    this.root = h("div", { class: "rack" }, this.head, this.body);
+
+    if (this.sound) this.sound.onMode(() => this.build());
     this.model.onLayout(() => this.layoutChanged());
-    // Another part selected (an undo, say): the open voice follows it. Not
-    // while adding or removing a voice, which reselect parts along the way.
-    this.model.onPart((p) => { if (this.busy) return; if (this.openPart >= 0 && this.openPart !== p) this.setOpen(p); else this.showOpen(); });
-    this.model.onName((p) => { if (this.rows[p]) this.rows[p].showName(); });
-    app.presets.listeners.add(() => { for (const r of this.rows) r.showName(); });
-    skStore.on(`synthkit:${this.model.info.synth.id}:presets`, () => { for (const r of this.rows) r.showName(); });
+    this.model.onPart(() => { if (!this.busy) this.showPart(); });
+    this.model.onName((p) => { const t = this.tabs[p]; if (t) t.showName(); if (this.singleTab) this.singleTab.showName(); if (this.strip) this.strip.showPick(); });
+    app.presets.listeners.add(() => { if (this.strip) this.strip.showPick(); });
+    skStore.on(`synthkit:${this.model.info.synth.id}:presets`, () => { if (this.strip) this.strip.showPick(); });
+    // Floating popovers close on a click elsewhere (not on their buttons), and on Escape.
+    document.addEventListener("pointerdown", (e) => {
+      if (!this.floating) return;
+      const pop = this.pops[this.floating];
+      if (pop.root.contains(e.target) || e.target.closest(".pop-toggle") || e.target.closest(".menu, .sk-dialog-back, .info-pop")) return;
+      this.setFloating(null);
+    }, true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.floating) this.setFloating(null); });
+    this.build();
   }
 
   get parts() { return this.multi ? this.model.layout().parts.length : 1; }
+  isMulti() { return !!(this.sound && !this.sound.isSingle); }
 
-  // More than one voice, or one that doesn't play every key and velocity, or
-  // the shared room on (or a voice's send set): the multi's controls (Layers
-  // and splits, the Room, mute, solo, send, remove) show, and Save keeps a multi.
-  isMulti(l = this.multi ? this.model.layout() : null) {
-    if (!l) return false;
-    if (l.parts.length > 1) return true;
-    if (l.bus && l.bus.on) return true;
-    if (l.parts.some((pt) => pt && (typeof pt.send === "number" || pt.fx === "own"))) return true;
-    const z = l.zones;
-    if (z.length !== 1) return true;
-    const [kl, kh] = z[0].key || [0, 127], [vl, vh] = z[0].vel || [1, 127];
-    return kl !== 0 || kh !== 127 || vl !== 1 || vh !== 127 || typeof z[0].channel === "number" || !!z[0].transpose || !!z[0].gain ||
-      !!(z[0].keyFade || z[0].velFade);
-  }
+  // ---- building ----------------------------------------------------------------------
 
   build() {
-    for (const r of this.rows) r.destroy();
-    this.list.textContent = "";
-    this.rows = [];
-    const n = this.parts;
-    for (let p = 0; p < n; p++) {
-      const row = new VoiceRow(this, p);
-      this.rows.push(row);
-      this.list.append(row.root);
-    }
-    this.showMulti();
-    this.showOpen();
-  }
-
-  showMulti() {
+    for (const u of this.unsubs) u();
+    this.unsubs = [];
+    for (const t of this.tabs) t.destroy();
+    this.tabs = [];
+    if (this.singleTab) { this.singleTab.destroy(); this.singleTab = null; }
+    if (this.multiTab) { this.multiTab.destroy(); this.multiTab = null; }
+    if (this.strip) { this.strip.destroy(); this.strip = null; }
+    this.tabSlot.textContent = "";
+    this.body.textContent = "";
     const multi = this.isMulti();
+    this.wasMulti = multi;
     this.root.classList.toggle("is-multi", multi);
-    if (this.layers) this.layers.root.hidden = !multi;
-    if (this.room) this.room.root.hidden = !multi;
-    for (const r of this.rows) r.showMulti(multi);
-    if (this.addVoice) this.addVoice.refresh();
+    this.root.classList.toggle("is-single", !multi);
+    if (!multi) {
+      this.floating = null;
+      if (this.multi && this.model.part !== 0) { this.busy = true; this.model.selectPart(0); this.busy = false; }
+      this.singleTab = new SingleTab(this);
+      this.tabSlot.append(this.singleTab.root);
+      if (this.panels) this.body.append(this.panels);
+      return;
+    }
+    this.multiTab = new MultiTab(this);
+    this.tabSlot.append(this.multiTab.root);
+    this.navList.textContent = "";
+    for (let p = 0; p < this.parts; p++) {
+      const t = new VoiceTab(this, p);
+      this.tabs.push(t);
+      this.navList.append(t.root);
+    }
+    this.body.append(this.dock, this.popSlot, this.row);
+    this.addVoice.refresh();
+    this.showPops();
+    this.showPart();
   }
 
   layoutChanged() {
-    const multi = this.isMulti();
-    // From one voice to several (adding one, its redo, undoing a removal):
-    // a multi's voices start closed.
-    if (!this.wasMulti && multi) this.openPart = -1;
-    if (this.rows.length !== this.parts) {
-      // From several voices down to one: it opens, as a single voice does.
-      if (this.wasMulti && !multi) this.openPart = 0;
-      if (this.openPart >= this.parts) this.openPart = -1;
-      this.build();
-    } else {
-      if (this.wasMulti && !multi && this.parts === 1) this.openPart = 0;
-      this.showMulti();
-      for (const r of this.rows) r.showFlags();
-      this.showOpen();
-    }
-    this.wasMulti = multi;
+    if (this.busy) return;   // adding or removing a voice: it builds when it's done
+    if (this.isMulti() !== this.wasMulti || (this.isMulti() && this.tabs.length !== this.parts)) { this.build(); return; }
+    for (const t of this.tabs) t.showFlags();
+    if (this.multiTab) this.multiTab.show();
+    if (this.singleTab) this.singleTab.showFlags();
+    this.showPops();
   }
 
-  // A whole new sound (the sound bar, an import, the session): the defaults.
+  // A whole new sound (the sound menu, an import, the session): the defaults.
   soundLoaded() {
     this.lastAdded = -1;
     this.keepClean();
     if (this.layers) this.layers.sel = -1;   // its default again (layers.defaultZone)
-    this.wasMulti = this.isMulti();
-    this.openPart = this.wasMulti ? -1 : 0;
-    if (this.openPart === 0 && this.model.part !== 0) this.model.selectPart(0);
+    this.floating = null;
     this.build();
+  }
+
+  // The selected voice: its tab lit, its strip and the panels on its page.
+  showPart() {
+    if (!this.isMulti()) return;
+    const p = Math.min(this.model.part, this.parts - 1);
+    this.tabs.forEach((t, i) => t.setSelected(i === p));
+    if (!this.strip || this.strip.part !== p) {
+      if (this.strip) this.strip.destroy();
+      this.strip = new VoiceStrip(this, p);
+      this.page.textContent = "";
+      this.page.append(this.strip.root);
+      if (this.panels) this.page.append(this.panels);
+    }
+    this.page.style.setProperty("--part", skPartColor(p));
+    this.page.setAttribute("aria-label", `Voice ${p + 1}: ${this.model.nameOf(p) || "Init"}`);
+  }
+
+  // Selects voice p (its page shows).
+  select(p) {
+    if (p < 0 || p >= this.parts) return;
+    if (p !== this.model.part) this.model.selectPart(p);
+    else this.showPart();
+  }
+
+  // ---- popovers (Layers and splits, FX) ------------------------------------------------
+
+  popover(id, title, content, info) {
+    const pinBtn = h("button", { type: "button", class: "btn btn-quiet btn-icon pop-pin", onclick: () => this.setPinned(id, !this.pinned(id)) }, skIcon(SK_ICON.pin));
+    const closeBtn = h("button", { type: "button", class: "btn btn-quiet btn-icon pop-close", title: "Close", "aria-label": `Close ${title}`, onclick: () => this.closePop(id) }, skIcon(SK_ICON.close));
+    const head = h("div", { class: "pop-head" },
+      h("h2", { class: "pop-title" }, h("span", { text: title }), skInfoButton(info, title)),
+      h("span", { class: "pop-spacer" }), pinBtn, closeBtn);
+    const root = h("section", { class: "sound-pop pop-" + id, "aria-label": title }, head, content);
+    return { root, pinBtn };
+  }
+  pinned(id) { const ui = this.model.layout().ui || {}; return !!ui[id === "layers" ? "layersPinned" : "fxPinned"]; }
+  // Pinned or not is saved with the multi (its "ui"; not an undo step, and not a change to the sound).
+  setPinned(id, on) {
+    const l = this.model.layout();
+    l.ui = { ...(l.ui || {}), [id === "layers" ? "layersPinned" : "fxPinned"]: !!on };
+    if (!on) this.floating = id;           // unpinned: it stays open, floating, until a click elsewhere
+    else if (this.floating === id) this.floating = null;
+    this.model.setLayout(l, { record: false });
+    this.showPops();
+  }
+  setFloating(id) { this.floating = id; this.showPops(); }
+  // The Layers / FX buttons: open it floating, or close it (pinned or not).
+  togglePop(id) {
+    if (this.pinned(id)) { this.setPinned(id, false); this.floating = null; this.showPops(); return; }
+    this.setFloating(this.floating === id ? null : id);
+  }
+  closePop(id) {
+    if (this.pinned(id)) { this.setPinned(id, false); }
+    this.floating = null;
+    this.showPops();
+  }
+  showPops() {
+    if (!this.pops || !this.isMulti()) return;
+    for (const id of ["layers", "fx"]) {
+      const pop = this.pops[id], pin = this.pinned(id);
+      const open = pin || this.floating === id;
+      if (pin && this.floating === id) this.floating = null;
+      pop.root.classList.toggle("is-pinned", pin);
+      pop.root.hidden = !open;
+      const t = pin ? `Unpin ${id === "fx" ? "FX" : "Layers and splits"} (closes when you click elsewhere)` : "Pin open";
+      pop.pinBtn.title = t;
+      pop.pinBtn.setAttribute("aria-label", t);
+      pop.pinBtn.setAttribute("aria-pressed", String(pin));
+      pop.pinBtn.classList.toggle("is-on", pin);
+      const where = pin ? this.dock : this.popSlot;
+      if (pop.root.parentNode !== where) where.append(pop.root);
+      if (this.multiTab) this.multiTab.showPop(id, open);
+    }
+    this.dock.hidden = !this.dock.querySelector(".sound-pop:not([hidden])");
+  }
+
+  // ---- meters ----------------------------------------------------------------------------
+
+  meter(mtr) {
+    const clip = !!mtr.clip || mtr.limiterDb > 0.5;
+    if (this.singleTab) this.singleTab.meter.set(mtr.peak, clip);
+    if (this.multiTab) this.multiTab.meter.set(mtr.peak, clip);
+    const parts = mtr.parts || [];
+    this.tabs.forEach((t, p) => t.meter.set(parts[p] || 0, false));
   }
 
   // ---- which voices are kept as they are ---------------------------------------------
@@ -6807,47 +7134,27 @@ class Rack {
     return true;
   }
 
-  // Opens voice p (selecting it), or closes them all (-1).
-  setOpen(p) {
-    if (p >= 0 && this.multi && p !== this.model.part) {
-      this.openPart = p;           // first, so onPart doesn't move it
-      this.model.selectPart(p);
-    }
-    this.openPart = p;
-    this.showOpen();
-  }
-
-  showOpen() {
-    this.rows.forEach((r, p) => r.setOpen(p === this.openPart));
-    const row = this.rows[this.openPart];
-    if (!row) return;
-    if (this.panels && this.panels.parentNode !== row.panelSlot) row.panelSlot.append(this.panels);
-  }
-
   // ---- adding and removing voices ----------------------------------------------------------
 
   // Adds a voice playing `patch` (from preset entry `entry`), layered over its
   // keys (its default zone: the preset's "zone", the synth's "defaultZone", or
   // the whole keyboard), as voice 1: the newest voice is at the top, and the others
   // move down a place (in a plugin, host automation stays with the place, as
-  // when a voice is removed). It starts closed. From one voice, that voice
-  // closes too (a multi's voices start closed); in a multi, the open voice
-  // stays open. One undo step.
+  // when a voice is removed). The new voice is selected. One undo step.
   addPatch(patch, entry) {
     const m = this.model, n = this.parts;
     if (!this.multi || n >= m.maxParts) return false;
     const pr = this.app.presets;
     const currents = { ...pr.currents, [pr.shownPart]: pr.current };
     const dirty = m.dirtyParts.slice(0, n);
-    const was = m.part, edited = m.lastEdited, open = this.openPart;
+    const edited = m.lastEdited;
     const ms = m.multiSave();
     ms.parts.unshift({ patch });
     ms.zones = [skDefaultZone(m.info, patch, 0), ...(ms.zones || []).map((z) => ({ ...z, part: z.part + 1 }))];
-    this.openPart = this.isMulti() && open >= 0 ? open + 1 : -1;
     this.busy = true;
     const res = m.loadMulti(ms, { label: `adding \u201c${patch.name || "a voice"}\u201d` });
     this.busy = false;
-    if (!res.ok) { this.openPart = open; this.app.toast(`Couldn't add the voice: ${res.error}`, "error"); return false; }
+    if (!res.ok) { this.app.toast(`Couldn't add the voice: ${res.error}`, "error"); return false; }
     for (const w of res.warnings || []) this.app.toast(w, "warn");
     m.dirtyParts = [false, ...dirty];
     m.lastEdited = edited >= 0 ? edited + 1 : -1;
@@ -6857,12 +7164,12 @@ class Rack {
     for (let p = 0; p < n; p++) if (currents[p]) shifted[p + 1] = currents[p];
     pr.currents = shifted;
     this.busy = true;
-    m.selectPart(this.openPart >= 0 ? this.openPart : was + 1, { quiet: true });
+    m.selectPart(0, { quiet: true });
     this.busy = false;
     pr.shownPart = m.part;
     pr.current = pr.currents[m.part] || pr.currentFor(m.savePatch());
     if (this.layers) { this.layers.sel = -1; this.layers.renderZones(); }
-    this.showOpen();
+    this.build();
     pr.refresh();
     pr.saveSession();
     if (this.app.sound) this.app.sound.refresh();
@@ -6884,12 +7191,10 @@ class Rack {
     const dirty = m.dirtyParts.slice(0, n);
     const edited = m.lastEdited, added = this.lastAdded;
     const shift = (k) => (k === i ? -1 : k > i ? k - 1 : k);
-    const open = this.openPart;
-    this.openPart = open === i ? -1 : open > i ? open - 1 : open;
     this.busy = true;
     const res = m.loadMulti(ms, { label: `removing \u201c${name || "voice " + (i + 1)}\u201d` });
     this.busy = false;
-    if (!res.ok) { this.openPart = open; this.app.toast(`Couldn't remove the voice: ${res.error}`, "error"); return; }
+    if (!res.ok) { this.app.toast(`Couldn't remove the voice: ${res.error}`, "error"); return; }
     // Each voice keeps its preset name and "changed" mark.
     dirty.splice(i, 1);
     m.dirtyParts = dirty;
@@ -6899,7 +7204,7 @@ class Rack {
     const shifted = {};
     for (let p = 0; p < n; p++) if (p !== i && currents[p]) shifted[p > i ? p - 1 : p] = currents[p];
     pr.currents = shifted;
-    const keep = this.openPart >= 0 ? this.openPart : was > i ? was - 1 : Math.min(was, n - 2);
+    const keep = was > i ? was - 1 : Math.min(was, n - 2);
     this.busy = true;
     m.selectPart(keep, { quiet: true });
     this.busy = false;
@@ -6907,7 +7212,7 @@ class Rack {
     pr.current = shifted[m.part] || pr.currentFor(m.savePatch());
     pr.refresh();
     pr.saveSession();
-    this.showOpen();
+    this.build();
   }
 
   // Own effects (API.md \u00a75b): voice p skips the shared room.
@@ -6951,6 +7256,7 @@ class Rack {
     if (!pr.storeCopy(copy)) return false;
     this.keep(p);   // its changes are kept now (as the copy)
     if (this.addVoice) this.addVoice.refresh();
+    if (this.strip) this.strip.showPick();
     if (this.app.sound) this.app.sound.refresh();
     this.app.toast(`Saved a copy as \u201c${name}\u201d in your presets`);
     return true;
@@ -6969,140 +7275,221 @@ class Rack {
   }
 }
 
-class VoiceRow {
+// Controls for one part that don't select it: no MIDI learn or Modulate\u2026
+// menu (those act on the selected part's panels), and no greying out.
+function skPartApp(app, part) {
+  const pm = skPartModel(app.model, part);
+  const papp = Object.create(app);
+  papp.model = pm;
+  papp.enable = null;
+  papp.paramMenu = () => {};
+  return { papp, pm };
+}
+
+// Transpose (a number with \u2212 and +), and Scale with its key, for one part.
+function skPlayFields(rack, part, unsubs) {
+  const m = rack.model, { pm } = skPartApp(rack.app, part);
+  const tp = m.param(SK_STRIP.transpose), sp = m.param(SK_STRIP.scale), kp = m.param(SK_STRIP.key);
+  const out = { root: h("div", { class: "play-fields" }) };
+  if (tp) {
+    const input = h("input", { type: "number", class: "voice-num", min: tp.min, max: tp.max, step: 1, "aria-label": `Transpose, semitones`, title: "Transpose, in semitones" });
+    input.addEventListener("keydown", (e) => e.stopPropagation());
+    const setT = (v) => { pm.set(tp.index, Math.max(tp.min, Math.min(tp.max, Math.round(v))), "ui"); show(); };
+    input.addEventListener("change", () => setT(Number(input.value) || 0));
+    const step = (d, text, label) => h("button", { type: "button", class: "btn btn-quiet step-btn", "aria-label": label, title: label, onclick: () => setT(pm.get(SK_STRIP.transpose) + d) }, text);
+    const show = () => { if (document.activeElement !== input) input.value = Math.round(pm.get(SK_STRIP.transpose)); };
+    unsubs.push(m.onIn(part, tp.index, show));
+    show();
+    out.transpose = input;
+    out.root.append(h("div", { class: "play-field", role: "group", "aria-label": "Transpose" }, h("span", { class: "play-label", text: "Transpose" }),
+      h("span", { class: "stepper" }, step(-1, "\u2212", "Transpose down a semitone"), input, step(1, "+", "Transpose up a semitone"))));
+  }
+  if (sp) {
+    const scale = h("select", { class: "voice-sel voice-scale", "aria-label": "Scale", title: "Keep the keys in a scale: a key outside it plays the nearest scale note",
+      onchange: () => pm.set(sp.index, Number(scale.value), "ui") }, ...(sp.choices || []).map((c, i) => h("option", { value: sp.min + i, text: c })));
+    const key = kp ? h("select", { class: "voice-sel voice-key", "aria-label": "Key of the scale", title: "The scale's key",
+      onchange: () => pm.set(kp.index, Number(key.value), "ui") }, ...(kp.choices || []).map((c, i) => h("option", { value: kp.min + i, text: c.replace("#", "\u266f").replace(/^([A-G])b$/, "$1\u266d") }))) : null;
+    const show = () => {
+      const v = Math.round(pm.get(SK_STRIP.scale));
+      scale.value = String(v);
+      if (key) { key.value = String(Math.round(pm.get(SK_STRIP.key))); key.disabled = v === 0; key.title = v === 0 ? "Chromatic needs no key" : "The scale's key"; }
+    };
+    unsubs.push(m.onIn(part, sp.index, show));
+    if (kp) unsubs.push(m.onIn(part, kp.index, show));
+    show();
+    out.scale = scale;
+    out.key = key;
+    out.root.append(h("div", { class: "play-field", role: "group", "aria-label": "Scale" }, h("span", { class: "play-label", text: "Scale" }), key, scale));
+  }
+  return out;
+}
+
+// A knob on one part's parameter (volume, pan, tune).
+function skPartKnob(rack, papp, part, key, label, unsubs, extra = {}) {
+  const prm = rack.model.param(SK_STRIP[key]);
+  if (!prm) return null;
+  const k = new StripKnob(papp, prm, { label, size: "small", ...extra });
+  unsubs.push(k.unsub);
+  return k.root;
+}
+
+const skFlagBtn = (text, title, onclick, cls = "") => h("button", { type: "button", class: "voice-flag " + cls, title, "aria-label": title, "aria-pressed": "false", onclick }, text);
+const skShowFlag = (b, on) => { b.classList.toggle("is-on", on); b.setAttribute("aria-pressed", String(on)); };
+
+// The single voice's tab: its name, meter, mute, volume, pan, tune, transpose and scale.
+class SingleTab {
+  constructor(rack) {
+    this.rack = rack;
+    const m = rack.model, unsubs = (this.unsubs = []);
+    const { papp } = skPartApp(rack.app, 0);
+    this.name = skNameEdit({ get: () => m.nameOf(0) || "Init", set: (n) => rack.rename(0, n), label: "Rename this voice", cls: "voice-name" });
+    this.meter = skMeter("Level");
+    this.muteBtn = m.multi ? skFlagBtn("M", "Mute", () => rack.setFlag(0, "mute"), "voice-mute") : null;
+    this.play = skPlayFields(rack, 0, unsubs);
+    this.root = h("div", { class: "tab-ctls single-tab" },
+      h("div", { class: "tab-id" }, h("span", { class: "tab-kicker", text: "Voice" }), this.name.root),
+      this.meter.root,
+      this.muteBtn,
+      h("div", { class: "tab-knobs" },
+        skPartKnob(rack, papp, 0, "volume", "Volume", unsubs),
+        skPartKnob(rack, papp, 0, "pan", "Pan", unsubs),
+        skPartKnob(rack, papp, 0, "tune", "Tune", unsubs, { origin: 440, info: "Fine tuning, in cents (A4 = 440 Hz at 0)." })),
+      this.play.root.children.length ? h("span", { class: "tab-sep", "aria-hidden": "true" }) : null,
+      this.play.root.children.length ? this.play.root : null);
+    this.showFlags();
+  }
+  showName() { this.name.show(); }
+  showFlags() {
+    if (!this.muteBtn) return;
+    const pt = (this.rack.model.layout().parts || [])[0] || {};
+    skShowFlag(this.muteBtn, !!pt.mute);
+  }
+  destroy() { for (const u of this.unsubs) u(); this.unsubs = []; }
+}
+
+// The multi's tab: its name, meter, master volume, pan and tune, and the
+// buttons that open Layers and splits and FX.
+class MultiTab {
+  constructor(rack) {
+    this.rack = rack;
+    const app = rack.app, sound = rack.sound;
+    this.lm = skMasterModel(rack.model);
+    const la = skLayoutApp(app, this.lm);
+    const knob = (id, label) => new StripKnob(la, this.lm.param(id), { label, size: "small" }).root;
+    this.name = skNameEdit({ get: () => sound.shown().name || "Untitled multi", set: (n) => sound.renameMulti(n), label: "Rename this multi", cls: "multi-name" });
+    this.kicker = h("span", { class: "tab-kicker" });
+    this.meter = skMeter("Output level");
+    const popBtn = (id, label, d) => h("button", { type: "button", class: "pop-toggle pop-toggle-" + id, "aria-expanded": "false", "aria-controls": "", title: label,
+      onclick: () => rack.togglePop(id) }, skIcon(d, { size: 18 }), h("span", { text: id === "fx" ? "FX" : "Layers" }));
+    this.btns = { layers: popBtn("layers", "Layers and splits", SK_ICON.layers), fx: popBtn("fx", "FX: the Room", SK_ICON.fx) };
+    this.root = h("div", { class: "tab-ctls multi-tab" },
+      h("div", { class: "tab-id" }, this.kicker, this.name.root),
+      this.meter.root,
+      h("div", { class: "tab-knobs" }, knob("level", "Volume"), knob("pan", "Pan"), knob("tune", "Tune")),
+      h("span", { class: "tab-sep", "aria-hidden": "true" }),
+      this.btns.layers, this.btns.fx);
+    this.unsub = sound ? (() => { const fn = () => this.show(); sound.listeners.add(fn); return () => sound.listeners.delete(fn); })() : () => {};
+    this.show();
+  }
+  show() {
+    const n = this.rack.parts;
+    this.kicker.textContent = `Multi \u00b7 ${n} ${n === 1 ? "voice" : "voices"}`;
+    this.name.show();
+    const b = skBus(this.rack.model.layout());
+    this.btns.fx.classList.toggle("is-active", !!b.on);
+    this.btns.fx.title = b.on ? `FX: the Room (${b.space})` : "FX: the Room (off)";
+  }
+  showPop(id, open) {
+    const b = this.btns[id];
+    b.classList.toggle("is-open", open);
+    b.setAttribute("aria-expanded", String(open));
+  }
+  destroy() { this.unsub(); if (this.lm.destroy) this.lm.destroy(); }
+}
+
+// A voice's tab in a multi: its name (select it), mute, solo, volume, pan,
+// tune, send and meter. The selected voice's tab joins its page.
+class VoiceTab {
+  constructor(rack, part) {
+    this.rack = rack;
+    this.part = part;
+    const m = rack.model, p = part, unsubs = (this.unsubs = []);
+    const { papp } = skPartApp(rack.app, p);
+    this.sendModel = skSendModel(m, p);
+    unsubs.push(() => this.sendModel.destroy());
+    const sendKnob = new StripKnob(skLayoutApp(rack.app, this.sendModel), this.sendModel.param("send"), { label: "Send", size: "small" });
+    unsubs.push(sendKnob.unsub);
+    this.sendEl = sendKnob.root;
+    this.selBtn = h("button", { type: "button", class: "voice-tab-name", role: "tab", "aria-selected": "false", onclick: () => rack.select(p) });
+    this.name = skNameEdit({ get: () => m.nameOf(p) || "Init", set: (n) => rack.rename(p, n), label: `Rename voice ${p + 1}`, cls: "voice-name" });
+    this.name.root.prepend(this.selBtn);
+    this.selBtn.append(this.name.nameEl);
+    this.muteBtn = skFlagBtn("M", `Mute voice ${p + 1}`, () => rack.setFlag(p, "mute"), "voice-mute");
+    this.soloBtn = skFlagBtn("S", `Solo voice ${p + 1}`, () => rack.setFlag(p, "solo"), "voice-solo");
+    this.meter = skMeter(`Voice ${p + 1} level`);
+    this.root = h("div", { class: "voice-tab", style: `--part:${skPartColor(p)}` },
+      h("div", { class: "voice-tab-main" },
+        h("div", { class: "voice-tab-top" }, this.name.root, h("span", { class: "voice-flags" }, this.muteBtn, this.soloBtn)),
+        h("div", { class: "voice-tab-knobs" },
+          skPartKnob(rack, papp, p, "volume", "Volume", unsubs),
+          skPartKnob(rack, papp, p, "pan", "Pan", unsubs),
+          skPartKnob(rack, papp, p, "tune", "Tune", unsubs, { origin: 440, info: "Fine tuning, in cents (A4 = 440 Hz at 0)." }),
+          this.sendEl)),
+      this.meter.root);
+    // A click on the tab's background selects the voice too.
+    this.root.addEventListener("click", (e) => { if (!e.target.closest("button, input, select, .ctl")) rack.select(p); });
+    this.showFlags();
+  }
+  showName() { this.name.show(); }
+  showFlags() {
+    const l = this.rack.model.layout(), pt = (l.parts || [])[this.part] || {};
+    skShowFlag(this.muteBtn, !!pt.mute);
+    skShowFlag(this.soloBtn, !!pt.solo);
+    this.root.classList.toggle("is-muted", !!pt.mute);
+    const own = pt.fx === "own", busOn = !!(l.bus && l.bus.on);
+    this.sendEl.classList.toggle("is-idle", !busOn || own);   // the send does nothing: room off, or this voice's own effects
+    this.sendEl.title = own ? "This voice plays through its own effects" : !busOn ? "The Room (FX) is off" : "";
+  }
+  setSelected(on) {
+    this.root.classList.toggle("is-selected", on);
+    this.selBtn.setAttribute("aria-selected", String(on));
+    this.selBtn.tabIndex = on ? 0 : -1;
+  }
+  destroy() { for (const u of this.unsubs) u(); this.unsubs = []; }
+}
+
+// The selected voice's strip, at the top of its page: another preset for it
+// (\u2039 the list \u203a), Save as new voice, transpose and scale, own effects, and \u00d7.
+class VoiceStrip {
   constructor(rack, part) {
     this.rack = rack;
     this.app = rack.app;
     this.model = rack.model;
     this.part = part;
-    this.unsubs = [];
-    this.build();
-  }
-
-  destroy() { for (const u of this.unsubs) u(); this.unsubs = []; }
-
-  build() {
-    const m = this.model, p = this.part, pm = skPartModel(m, p);
-    // Controls for this part only: no MIDI learn or Modulate\u2026 menu (those act
-    // on the selected part's panels), and no greying out.
-    const papp = Object.create(this.app);
-    papp.model = pm;
-    papp.enable = null;
-    papp.paramMenu = () => {};
-    this.papp = papp;
-    this.pm = pm;
-    const id = `sk-voice-${p}`;
-
-    this.toggleText = h("span", { class: "voice-toggle-text" });
-    this.toggle = h("button", { type: "button", class: "voice-toggle", "aria-controls": id + "-body", onclick: () => this.rack.setOpen(this.isOpen ? -1 : p) },
-      SK_CHEVRON(), this.toggleText);
-
-    // The name, and renaming it in place.
-    this.nameEl = h("span", { class: "voice-name" });
-    this.nameInput = h("input", { type: "text", class: "voice-name-input", "aria-label": `Name of voice ${p + 1}`, hidden: true });
-    this.nameInput.addEventListener("keydown", (e) => {
-      e.stopPropagation();
-      if (e.key === "Enter") this.finishRename(true);
-      if (e.key === "Escape") this.finishRename(false);
-    });
-    const icon = (d) => { const s = svg("svg", { viewBox: "0 0 16 16", width: 14, height: 14, "aria-hidden": "true" }); s.append(svg("path", { d, fill: "none", stroke: "currentColor", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" })); return s; };
-    this.editBtn = h("button", { type: "button", class: "btn btn-quiet btn-icon voice-edit", title: "Rename this voice", "aria-label": `Rename voice ${p + 1}`, onclick: () => this.startRename() },
-      icon("M10.5 2.5 13.5 5.5 5.5 13.5 2 14 2.5 10.5Z M9 4 12 7"));
-    this.okBtn = h("button", { type: "button", class: "btn btn-quiet btn-icon voice-ok", title: "Keep this name", "aria-label": "Keep this name", hidden: true, onclick: () => this.finishRename(true) }, icon("M3 8.5 6.5 12 13 4.5"));
-    this.cancelBtn = h("button", { type: "button", class: "btn btn-quiet btn-icon voice-cancel", title: "Cancel", "aria-label": "Cancel renaming", hidden: true, onclick: () => this.finishRename(false) }, icon("M4 4 12 12 M12 4 4 12"));
-    // Keep the input's blur from cancelling before \u2713 / \u2717 get the click.
-    for (const b of [this.okBtn, this.cancelBtn]) b.addEventListener("pointerdown", (e) => e.preventDefault());
-    this.nameInput.addEventListener("blur", () => { if (!this.nameInput.hidden) this.finishRename(true); });
-
-    // Another preset for this voice (in a multi): \u2039 the list \u203a.
+    const p = part, unsubs = (this.unsubs = []);
     this.pickSel = h("select", { class: "voice-pick-select", "aria-label": `Preset for voice ${p + 1}`, title: "Play another preset in this voice",
       onchange: () => this.pick(Number(this.pickSel.value)) });
-    const arrow = (text, d, label) => h("button", { type: "button", class: "btn btn-quiet btn-icon voice-pick-step", title: label, "aria-label": `${label} for voice ${p + 1}`, onclick: () => this.step(d) }, text);
-    this.pickRow = h("div", { class: "voice-pick" }, arrow("\u2039", -1, "Previous preset"), this.pickSel, arrow("\u203a", 1, "Next preset"));
     this.pickSel.addEventListener("keydown", (e) => e.stopPropagation());
-
-    this.muteBtn = h("button", { type: "button", class: "voice-flag", title: `Mute voice ${p + 1}`, "aria-label": `Mute voice ${p + 1}`, onclick: () => this.rack.setFlag(p, "mute") }, "M");
-    // Its send to the shared room (bus.js), and Own: its own effects instead.
-    this.sendModel = skSendModel(m, p);
-    this.unsubs.push(() => this.sendModel.destroy());
-    const sendKnob = new StripKnob(skLayoutApp(this.app, this.sendModel), this.sendModel.param("send"), { label: "Send", size: "small" });
-    this.unsubs.push(sendKnob.unsub);
-    this.ownBtn = h("button", { type: "button", class: "voice-flag voice-own", title: `Voice ${p + 1} plays through its own effects, not the shared room`,
-      "aria-label": `Own effects for voice ${p + 1}`, onclick: () => this.rack.setOwnFx(p) }, "Own");
-    this.sendBox = h("div", { class: "voice-send" }, sendKnob.root, this.ownBtn);
-    this.soloBtn = h("button", { type: "button", class: "voice-flag", title: `Solo voice ${p + 1}`, "aria-label": `Solo voice ${p + 1}`, onclick: () => this.rack.setFlag(p, "solo") }, "S");
-
-    const knob = (key, label, extra = {}) => {
-      const prm = m.param(SK_STRIP[key]);
-      if (!prm) return null;
-      const k = new StripKnob(papp, prm, { label, size: "small", ...extra });
-      this.unsubs.push(k.unsub);
-      return k.root;
-    };
-
-    // Transpose: a number with arrows.
-    const tp = m.param(SK_STRIP.transpose);
-    this.transpose = tp ? h("input", { type: "number", class: "voice-num", min: tp.min, max: tp.max, step: 1, "aria-label": `Transpose voice ${p + 1}, semitones`, title: "Transpose, in semitones" }) : null;
-    if (this.transpose) {
-      this.transpose.addEventListener("keydown", (e) => e.stopPropagation());
-      this.transpose.addEventListener("change", () => {
-        const v = Math.max(tp.min, Math.min(tp.max, Math.round(Number(this.transpose.value) || 0)));
-        pm.set(tp.index, v, "ui");
-        this.showTranspose();
-      });
-      this.unsubs.push(m.onIn(p, tp.index, () => this.showTranspose()));
-    }
-
-    // Scale, and its key once there's a scale.
-    const sp = m.param(SK_STRIP.scale), kp = m.param(SK_STRIP.key);
-    this.scale = sp ? h("select", { class: "voice-sel voice-scale", "aria-label": `Scale of voice ${p + 1}`, title: "Keep the keys in a scale: a key outside it plays the nearest scale note",
-      onchange: () => pm.set(sp.index, Number(this.scale.value), "ui") }, ...(sp.choices || []).map((c, i) => h("option", { value: sp.min + i, text: c }))) : null;
-    this.key = kp ? h("select", { class: "voice-sel voice-key", "aria-label": `Key of voice ${p + 1}'s scale`, title: "The scale's key",
-      onchange: () => pm.set(kp.index, Number(this.key.value), "ui") }, ...(kp.choices || []).map((c, i) => h("option", { value: kp.min + i, text: c.replace("#", "\u266f").replace(/^([A-G])b$/, "$1\u266d") }))) : null;
-    if (sp) this.unsubs.push(m.onIn(p, sp.index, () => this.showScale()));
-    if (kp) this.unsubs.push(m.onIn(p, kp.index, () => this.showScale()));
-
-    // A copy of this voice as one of your presets (multi only: a single voice
-    // saves with the sound bar's Save).
+    const arrow = (text, d, label) => h("button", { type: "button", class: "btn btn-quiet btn-icon voice-pick-step", title: label, "aria-label": `${label} for voice ${p + 1}`, onclick: () => this.step(d) }, text);
     this.saveCopyBtn = h("button", { type: "button", class: "btn btn-quiet voice-save-copy", title: "Save a copy of this voice as a new preset",
-      "aria-label": `Save voice ${p + 1} as a new voice preset`, onclick: () => this.rack.saveCopy(p) },
-      icon("M3 2.5h8l2.5 2.5v8.5h-10.5Z M5.5 2.5v3.5h5v-3.5 M5.5 13.5v-4h5v4"), h("span", { class: "voice-save-copy-text", text: "Save as new voice" }));
-    this.removeBtn = h("button", { type: "button", class: "btn btn-quiet btn-icon voice-remove", title: `Remove voice ${p + 1}`, "aria-label": `Remove voice ${p + 1}`, onclick: () => this.rack.removePart(p) }, icon("M4 4 12 12 M12 4 4 12"));
-
-    const field = (label, ...els) => h("label", { class: "voice-field" }, h("span", { class: "voice-field-label", text: label }), h("span", { class: "voice-field-input" }, ...els));
-    this.strip = h("div", { class: "voice-strip" },
-      this.toggle,
-      h("div", { class: "voice-id" },
-        h("div", { class: "voice-id-name" }, this.nameEl, this.nameInput, this.editBtn, this.okBtn, this.cancelBtn),
-        this.pickRow),
-      h("div", { class: "voice-flags" }, this.muteBtn, this.soloBtn),
-      h("div", { class: "voice-ctls" },
-        knob("volume", "Volume"),
-        knob("pan", "Pan"),
-        this.transpose ? field("Transpose", this.transpose) : null,
-        this.scale ? field("Scale", this.scale, this.key) : null,
-        knob("tune", "Tune", { origin: 440, info: "Fine tuning, in cents (A4 = 440 Hz at 0)." }),
-        this.sendBox),
-      h("div", { class: "voice-end" }, this.saveCopyBtn, this.removeBtn));
-
-    this.panelSlot = h("div", { class: "voice-panels" });
-    this.body = h("div", { class: "voice-body", id: id + "-body" }, this.panelSlot);
-    this.root = h("section", { class: "voice", id, style: `--part:${skPartColor(p)}`, "aria-label": `Voice ${p + 1}` }, this.strip, this.body);
-    this.isOpen = null;
-    this.showName();
-    this.showTranspose();
-    this.showScale();
+      "aria-label": `Save voice ${p + 1} as a new voice preset`, onclick: () => rack.saveCopy(p) }, "Save as new voice\u2026");
+    this.play = skPlayFields(rack, p, unsubs);
+    this.ownBtn = skFlagBtn("Own FX", `Voice ${p + 1} plays through its own effects, not the shared Room`, () => rack.setOwnFx(p), "voice-own");
+    this.removeBtn = h("button", { type: "button", class: "btn btn-quiet btn-icon voice-remove", title: `Remove voice ${p + 1}`, "aria-label": `Remove voice ${p + 1}`,
+      onclick: () => rack.removePart(p) }, skIcon(SK_ICON.close));
+    this.root = h("div", { class: "voice-strip" },
+      h("div", { class: "voice-pick" }, arrow("\u2039", -1, "Previous preset"), this.pickSel, arrow("\u203a", 1, "Next preset"), this.saveCopyBtn),
+      h("span", { class: "strip-spacer" }),
+      this.play.root, this.ownBtn, this.removeBtn);
+    unsubs.push(this.model.onLayout(() => this.showFlags()));
+    this.showPick();
     this.showFlags();
-    this.setOpen(false);
   }
-
-  showName() {
-    const name = this.model.nameOf(this.part) || "Init";
-    this.nameEl.textContent = name;
-    this.nameEl.title = name;
-    if (this.pickRow && !this.pickRow.hidden) this.showPick();
+  showFlags() {
+    const l = this.model.layout(), pt = (l.parts || [])[this.part] || {};
+    skShowFlag(this.ownBtn, pt.fx === "own");
+    this.removeBtn.disabled = (l.parts || []).length <= 1;
   }
-
   // The list, showing the preset of the voice's name (else the name alone).
   showPick() {
     const pr = this.app.presets;
@@ -7116,7 +7503,7 @@ class VoiceRow {
   async pick(i) {
     const e = this.entries[i];
     if (e) await this.rack.pickVoice(this.part, e);
-    if (this.rack.rows[this.part] === this) this.showPick();   // (cancelled: back to what it was)
+    if (this.rack.strip === this) this.showPick();   // (cancelled: back to what it was)
   }
   step(d) {
     const n = this.entries.length;
@@ -7124,69 +7511,11 @@ class VoiceRow {
     const i = this.at < 0 ? (d > 0 ? 0 : n - 1) : (this.at + d + n) % n;
     this.pick(i);
   }
-  showTranspose() {
-    if (!this.transpose || document.activeElement === this.transpose) return;
-    this.transpose.value = Math.round(this.pm.get(SK_STRIP.transpose));
-  }
-  showScale() {
-    if (!this.scale) return;
-    const v = Math.round(this.pm.get(SK_STRIP.scale));
-    this.scale.value = String(v);
-    if (this.key) {
-      this.key.value = String(Math.round(this.pm.get(SK_STRIP.key)));
-      this.key.hidden = v === 0;   // Chromatic needs no key
-    }
-  }
-  showFlags() {
-    const l = this.model.layout(), pt = (l.parts || [])[this.part] || {};
-    for (const [b, on] of [[this.muteBtn, !!pt.mute], [this.soloBtn, !!pt.solo]]) {
-      b.classList.toggle("is-on", on);
-      b.setAttribute("aria-pressed", String(on));
-    }
-    this.root.classList.toggle("is-muted", !!pt.mute);
-    const own = pt.fx === "own", busOn = !!(l.bus && l.bus.on);
-    this.ownBtn.classList.toggle("is-on", own);
-    this.ownBtn.setAttribute("aria-pressed", String(own));
-    this.sendBox.classList.toggle("is-idle", !busOn || own);   // the send does nothing: room off, or this voice's own effects
-  }
-  showMulti(multi) {
-    this.muteBtn.parentNode.hidden = !multi;
-    this.sendBox.hidden = !multi;
-    this.removeBtn.hidden = !multi;
-    this.saveCopyBtn.hidden = !multi;
-    this.pickRow.hidden = !multi;
-    if (multi) this.showPick();
-  }
-
-  setOpen(open) {
-    if (this.isOpen === open) return;
-    this.isOpen = open;
-    this.body.hidden = !open;
-    this.root.classList.toggle("is-open", open);
-    this.toggle.setAttribute("aria-expanded", String(open));
-    this.toggleText.textContent = open ? "Compact view" : "Show more";
-    this.toggle.title = open ? "Show just this strip" : "Show all of this voice's controls";
-  }
-
-  startRename() {
-    this.nameInput.value = this.model.nameOf(this.part);
-    this.nameEl.hidden = this.editBtn.hidden = true;
-    this.nameInput.hidden = this.okBtn.hidden = this.cancelBtn.hidden = false;
-    this.nameInput.focus();
-    this.nameInput.select();
-  }
-  finishRename(commit) {
-    if (this.nameInput.hidden) return;
-    const name = this.nameInput.value.trim();
-    this.nameInput.hidden = this.okBtn.hidden = this.cancelBtn.hidden = true;
-    this.nameEl.hidden = this.editBtn.hidden = false;
-    if (commit && name && name !== this.model.nameOf(this.part)) this.rack.rename(this.part, name);
-    this.editBtn.focus();
-  }
+  destroy() { for (const u of this.unsubs) u(); this.unsubs = []; }
 }
 
-// Add voice: pick a preset and it plays as another voice, layered over the
-// keyboard (Layers and splits arranges it from there).
+// Add voice, under the voice tabs: pick a preset and it plays as another
+// voice, layered over the keyboard (Layers and splits arranges it from there).
 class AddVoice {
   constructor(rack) {
     this.rack = rack;
@@ -7194,12 +7523,10 @@ class AddVoice {
     this.model = rack.model;
     this.select = h("select", { class: "preset-select add-voice-select", "aria-label": "Add a voice: pick a preset", onchange: () => this.pick() });
     this.note = h("span", { class: "add-voice-note" });
-    // One row: the title, then the picker.
-    this.root = h("section", { class: "panel is-wide add-voice", "aria-label": "Add voice" },
-      h("div", { class: "add-voice-row" },
-        h("h2", { class: "panel-title" }, h("span", { text: "Add voice" }),
-          skInfoButton("Pick a preset to play it as another voice, at the top of the voices, layered over the keyboard. With more than one voice, Layers and splits (above) decides which keys play which.", "Add voice")),
-        this.select, this.note));
+    this.root = h("section", { class: "add-voice", "aria-label": "Add voice" },
+      h("h2", { class: "add-voice-title" }, h("span", { text: "Add voice" }),
+        skInfoButton("Pick a preset to play it as another voice, at the top of the voices, layered over the keyboard. Layers and splits (on the multi's tab) decides which keys play which.", "Add voice")),
+      this.select, this.note);
     this.app.presets.listeners.add(() => this.refresh());
     skStore.on(`synthkit:${this.model.info.synth.id}:presets`, () => this.refresh());
     this.refresh();
@@ -7207,12 +7534,12 @@ class AddVoice {
 
   refresh() {
     const pr = this.app.presets;
-    const full = this.rack.parts >= this.model.maxParts;
+    const n = this.rack.parts || 1, full = n >= this.model.maxParts;
     this.entries = pr.entries();
-    skFillPresetSelect(this.select, pr, this.entries, h("option", { value: "", text: full ? "No room for more voices" : "Choose a preset\u2026" }));
+    skFillPresetSelect(this.select, pr, this.entries, h("option", { value: "", text: full ? "No room for more voices" : "+ Choose a preset\u2026" }));
     this.select.value = "";
     this.select.disabled = full;
-    this.note.textContent = full ? `${this.model.maxParts} voices is the most a sound can have.` : "";
+    this.note.textContent = full ? `${this.model.maxParts} voices is the most a sound can have.` : `${n} of ${this.model.maxParts} voices`;
   }
 
   pick() {
@@ -7225,13 +7552,14 @@ class AddVoice {
 }
 
 // ---- sound.js
-// The sound bar (API.md \u00a75b): the top of the page for a synth with a multi.
-// It picks a whole sound, either one of the presets (played as one part across
-// the keyboard) or a saved multi (listed under "Multis"), and saves what you
-// have: one plain part saves as a preset, anything more as a multi. The
-// patch of each voice is picked in its own preset bar, in the rack (rack.js).
-// Presets themselves stay in the preset bar (presets.js), which this bar uses
-// for them.
+// The sound menu (API.md \u00a75b, \u00a79) for a synth with a multi: the right-hand
+// side of the sound header (rack.js). It picks a whole sound, either one of
+// the presets (a single voice) or a saved multi (listed under "Multis"), and
+// saves what you have. The sound is in one of two modes: "single" (one voice,
+// saved as a preset) or "multi" (saved as a multi). Picking a preset makes it
+// single, picking a multi makes it multi, and Make Multi (in More) turns a
+// single voice into a new, unsaved multi. Presets themselves stay in the
+// preset bar (presets.js), which this menu uses for them.
 
 const SK_MULTIS = "Multis";
 
@@ -7252,8 +7580,10 @@ class SoundBar {
     // part's preset), and the multi as it was loaded or saved, for "changed".
     this.multiCurrent = { kind: "session", name: "Untitled multi" };
     this.baseline = null;
+    this.mode = "single";
     this.category = skStore.get(this.key("soundCategory"), null);
     this.listeners = new Set();
+    this.modeListeners = new Set();
     this.build();
 
     const hist = this.model.history;
@@ -7284,23 +7614,74 @@ class SoundBar {
   // The multi without its name, to tell whether it changed.
   sig() { const m = this.model.multiSave(); delete m.name; delete m.ui; return JSON.stringify(m); }
 
+  get isSingle() { return this.mode !== "multi"; }
+
   // What the bar shows: {type: "patch"|"multi", kind, name, file?}.
   shown() {
-    if (this.plain()) return { type: "patch", ...this.presets.current };
+    if (this.isSingle) return { type: "patch", ...this.presets.current };
     return { type: "multi", ...this.multiCurrent };
   }
   get dirty() {
-    if (this.plain()) return !!this.model.dirtyParts[0];
+    if (this.isSingle) return !!this.model.dirtyParts[0];
     return this.multiCurrent.kind === "session" || this.sig() !== this.baseline;
   }
 
   // For the session, the plugin's state and undo.
-  state() { return { current: { ...this.multiCurrent }, baseline: this.baseline }; }
+  state() { return { current: { ...this.multiCurrent }, baseline: this.baseline, mode: this.mode }; }
   restore(s) {
     if (!s) return;
     if (s.current) this.multiCurrent = { ...s.current };
     if (s.baseline !== undefined) this.baseline = s.baseline;
+    // Sessions from before the modes: a multi when it's more than one plain part.
+    const mode = s.mode === "single" || s.mode === "multi" ? s.mode : this.plain() ? "single" : "multi";
+    this.setMode(mode);
     if (this.multiCurrent.kind === "user" && !this.userMultis[this.multiCurrent.name]) this.multiCurrent = { kind: "session", name: this.multiCurrent.name };
+  }
+
+  // Single or multi. The rack (rack.js) and the More menu follow.
+  setMode(mode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    for (const fn of this.modeListeners) { try { fn(mode); } catch (err) { console.error(err); } }
+  }
+  onMode(fn) { this.modeListeners.add(fn); return () => this.modeListeners.delete(fn); }
+
+  // Make Multi: the single voice becomes voice 1 of a new multi, named in a
+  // dialog (the voice's name to start). The multi isn't saved until Save, so
+  // it shows as changed. One undo step.
+  async makeMulti() {
+    if (!this.isSingle) return false;
+    const voice = this.model.nameOf(0) || this.presets.current.name || "Multi";
+    const name = await this.app.askName({
+      title: "Make Multi",
+      label: "Multi name",
+      initial: voice,
+      taken: (n) => this.nameTaken(n),
+      message: `\u201c${voice}\u201d becomes the first voice of a new multi. You can add voices, layers, splits and the Room next. It isn't saved until you press Save.`,
+      ok: "Make Multi",
+    });
+    if (name === null) return false;
+    const hist = this.model.history;
+    // A step of its own: undo goes back to the single voice (the sound itself doesn't change).
+    if (hist) { const ms = this.model.multiSave(); hist.record("multi", ms, ms, { label: "Make Multi" }); }
+    this.multiCurrent = { kind: "session", name };
+    this.baseline = null;
+    this.setMode("multi");
+    if (hist) hist.closeOpen();
+    this.refresh();
+    this.presets.saveSession();
+    return true;
+  }
+
+  // The multi's name, from the pencil on the multi tab: a multi of yours is
+  // renamed where it's kept; any other is just called that until it's saved.
+  renameMulti(name) {
+    name = String(name || "").trim();
+    if (!name || this.isSingle || name === this.multiCurrent.name) return;
+    if (this.multiCurrent.kind === "user") { this.renameTo(name); return; }
+    this.multiCurrent = { kind: "session", name };
+    this.refresh();
+    this.presets.saveSession();
   }
 
   // ---- the list ------------------------------------------------------------------------
@@ -7333,7 +7714,7 @@ class SoundBar {
   // ---- building and showing --------------------------------------------------------------
 
   build() {
-    this.catSelect = h("select", { class: "preset-category", "aria-label": "Category", title: "Category", onchange: () => this.pickCategory(this.catSelect.value) });
+    this.filter = skFilterButton(this);
     this.select = h("select", { class: "preset-select sound-select", "aria-label": "Sound", onchange: () => this.pick(this.select.value) });
     this.dirtyDot = h("span", { class: "preset-dirty", title: "Changed since loaded", "aria-label": "Changed since loaded", hidden: true });
     this.tag = h("span", { class: "sound-tag", text: "multi", hidden: true });
@@ -7349,10 +7730,8 @@ class SoundBar {
     this.saveBtn = btn("Save", "Save sound", () => this.save());
     this.moreBtn = btn("More", "More sound actions", (e) => this.moreMenu(e), "btn-quiet");
     this.root = h("div", { class: "presets sound" },
-      this.catSelect,
-      btn("\u2039", "Previous sound", () => this.step(-1), "btn-icon"),
+      this.filter.root,
       h("div", { class: "preset-field" }, this.select, this.nameInput, this.dirtyDot),
-      btn("\u203a", "Next sound", () => this.step(1), "btn-icon"),
       this.tag, this.saveBtn, this.moreBtn, this.fileInput);
     this.refresh();
   }
@@ -7366,10 +7745,7 @@ class SoundBar {
     const used = new Set(this.entries().map((e) => e.category));
     const shown = this.categories().filter((c) => used.has(c));
     if (this.category !== null && !shown.includes(this.category)) this.category = null;
-    this.catSelect.textContent = "";
-    this.catSelect.append(h("option", { value: "*", text: "All" }));
-    for (const c of shown) this.catSelect.append(h("option", { value: "c:" + c, text: this.catLabel(c) }));
-    this.catSelect.value = this.category === null ? "*" : "c:" + this.category;
+    this.filter.show();
 
     const cur = this.shown();
     const curEntry = cur.kind === "session" ? null : this.find(cur);
@@ -7377,6 +7753,7 @@ class SoundBar {
     const groups = new Map();
     const group = (label) => { if (!groups.has(label)) groups.set(label, h("optgroup", { label })); return groups.get(label); };
     const visible = this.visible();
+    if (this.category !== null) this.select.append(skFilteredNote(this));
     if (!curEntry) group("Now").append(h("option", { value: "session:", text: cur.name + " (unsaved)" }));
     else if (!visible.some((e) => this.value(e) === this.value(curEntry))) group("Now").append(h("option", { value: this.value(curEntry), text: `${curEntry.name} (${this.catLabel(curEntry.category)})` }));
     for (const e of visible) group(this.catLabel(e.category) + (e.kind === "user" ? " \u00b7 yours" : "")).append(h("option", { value: this.value(e), text: e.name }));
@@ -7385,7 +7762,8 @@ class SoundBar {
     this.dirtyDot.hidden = !this.dirty;
     this.tag.hidden = cur.type !== "multi";
 
-    const state = { ...cur, dirty: this.dirty };
+    this.root.classList.toggle("is-multi", cur.type === "multi");
+    const state = { ...cur, dirty: this.dirty, mode: this.mode };
     for (const fn of this.listeners) { try { fn(state); } catch (err) { console.error(err); } }
   }
 
@@ -7425,6 +7803,7 @@ class SoundBar {
     if (!res.ok) { this.app.toast(`Couldn't load "${e.name}": ${res.error}`, "error"); return false; }
     for (const w of res.warnings || []) this.app.toast(`${e.name}: ${w}`, "warn");
     this.presets.multiLoaded();
+    this.setMode(e.type === "multi" ? "multi" : "single");
     if (e.type === "patch") {
       this.presets.current = this.presets.ref(e);
       this.presets.currents = {};
@@ -7469,7 +7848,7 @@ class SoundBar {
   }
   // A name for what's showing: a preset when it's one plain part, else a multi.
   storeAs(name) {
-    if (this.plain()) { this.presets.store(name); this.refresh(); }
+    if (this.isSingle) { this.presets.store(name); this.refresh(); }
     else this.storeMulti(name);
   }
 
@@ -7478,7 +7857,7 @@ class SoundBar {
     this.select.hidden = true;
     this.nameInput.hidden = false;
     this.nameInput.value = initial;
-    this.nameInput.setAttribute("aria-label", this.plain() ? "Preset name" : "Multi name");
+    this.nameInput.setAttribute("aria-label", this.isSingle ? "Preset name" : "Multi name");
     this.nameInput.focus();
     this.nameInput.select();
   }
@@ -7520,7 +7899,7 @@ class SoundBar {
   // ---- files -----------------------------------------------------------------------------
 
   exportFile() {
-    if (this.plain()) return this.presets.exportFile();
+    if (this.isSingle) return this.presets.exportFile();
     const name = this.shown().name || "multi";
     const json = JSON.stringify(this.model.multiSave(name), null, 2);
     if (skHost) { this.app.audio.send({ t: "export", kind: "multi", name, json }); return; }
@@ -7555,8 +7934,9 @@ class SoundBar {
     if (!res.ok) { this.app.toast(`Couldn't import ${fileName}: ${res.error}`, "error"); return; }
     for (const w of res.warnings || []) this.app.toast(`${fileName}: ${w}`, "warn");
     this.presets.multiLoaded();
+    this.setMode(isMulti ? "multi" : "single");
     this.app.soundLoaded();
-    if (isMulti || !this.plain()) this.storeMulti(name);
+    if (isMulti) this.storeMulti(name);
     else { this.presets.store(name); this.multiCurrent = { kind: "session", name: `${name} multi` }; this.baseline = this.sig(); this.refresh(); }
   }
 
@@ -7566,6 +7946,7 @@ class SoundBar {
     const user = cur.kind === "user";
     const patch = cur.type === "patch";
     this.app.menu(r.left, r.bottom + 4, [
+      ...(this.isSingle ? [{ label: "Make Multi\u2026", accent: true, run: () => this.makeMulti() }, null] : []),
       { label: "Save as new\u2026", run: () => this.startNaming("save", cur.name + (user ? " 2" : "")) },
       { label: "Rename\u2026", run: () => this.startNaming("rename", cur.name), disabled: !user },
       { label: "Delete", run: () => this.remove(), disabled: !user },
@@ -7794,10 +8175,12 @@ class App {
       const panelEl = panels.build(this.layout.sections ? this.layout : null);
       problems.push(...panels.problems);
       this.rack = this.rackOn ? new Rack(this, panelEl) : null;
+      // Without the rack ("voiceStrip": false): the preset menu and undo in a row of their own.
+      const plain = this.rack ? null : h("div", { class: "sound-head is-plain" }, h("div", { class: "sound-menu" }, this.presets.root, this.undoEl));
       rootEl.append(
         this.header(),
         this.banner,
-        h("main", { class: "main" }, this.rack ? this.rack.root : panelEl),
+        h("main", { class: "main" }, this.rack ? this.rack.root : [plain, panelEl]),
         this.layout.keyboard === false ? null : this.keyboard.root,
         this.toasts);
       if (this.layout.keyboard === false) this.keyboard.typing = false;
@@ -7879,7 +8262,7 @@ class App {
     const dirty = sb ? sb.dirty : !!this.model.dirty;
     if (!dirty || !skPrefs.get().warnUnsaved) return true;
     const cur = sb ? sb.shown() : pr.current;
-    const multi = sb ? !sb.plain() : false;
+    const multi = sb ? !sb.isSingle : false;
     const again = h("input", { type: "checkbox", class: "sk-dont-ask" });
     const choice = await skDialog({
       title: "Unsaved changes",
@@ -7910,7 +8293,7 @@ class App {
 
   // A name for something new, in a dialog. A name that's taken gets a number
   // after it ("Warm Pad 2"). null if cancelled.
-  async askName({ title, label = "Name", initial = "", taken = () => false, extra = null, ok = "Save" }) {
+  async askName({ title, label = "Name", initial = "", taken = () => false, extra = null, ok = "Save", message = "" }) {
     const input = h("input", { type: "text", class: "sk-field", "aria-label": label });
     input.value = skUniqueName(initial, taken);
     const note = h("p", { class: "sk-hint", hidden: true });
@@ -7922,6 +8305,7 @@ class App {
     let name = null;
     const res = await skDialog({
       title,
+      message,
       body: h("div", { class: "sk-name-form" }, h("label", { class: "sk-field-row" }, h("span", { text: label }), input), note, extra),
       buttons: [
         { label: "Cancel", value: "cancel" },
@@ -8092,12 +8476,13 @@ class App {
     // DAW sets the tempo, so they become a readout.
     if (this.host) this.keyboard.addToBar(this.tempoEl());
     else this.keyboard.addToBar(this.tempoEl(), this.midi.root);
+    // The sound's menu (presets, Save, More) and undo live in the sound header
+    // (rack.js); the top keeps the synth's name, the output and the actions.
     return h("header", { class: "top" },
       h("div", { class: "brand" },
         h("h1", { class: "synth-name", text: info.name }),
         h("span", { class: "synth-meta", text: [info.vendor, info.version && "v" + info.version].filter(Boolean).join(" ") })),
-      (this.sound || this.presets).root,
-      this.undoEl,
+      h("span", { class: "top-spacer" }),
       this.outputEl,
       h("div", { class: "top-actions" }, this.panicEl, this.prefsBtn, this.themeBtn));
   }
@@ -8201,6 +8586,7 @@ class App {
 
   meter(mtr) {
     if (this.host) this.followHost(mtr);
+    if (this.rack) this.rack.meter(mtr);
     for (const fn of this.meterTaps || []) { try { fn(mtr); } catch (err) { console.error(err); } }
     this.modMeters.update(mtr.mod, mtr.voices > 0);
     this.lastVoices = mtr.voices;
@@ -8279,12 +8665,17 @@ class App {
 
   refreshLearned() { for (const c of this.controls) c.learned(this.midi.ccFor(c.p.id)); }
 
-  menu(x, y, items) {
+  // items: { label, run, disabled?, checked? (a choice: \u2713 when true), accent? } or null (a line).
+  menu(x, y, items, { title = "" } = {}) {
     this.closeMenu();
     const list = h("div", { class: "menu", role: "menu" });
+    if (title) list.append(h("div", { class: "menu-title", text: title }));
     for (const it of items) {
       if (!it) { list.append(h("div", { class: "menu-sep", role: "separator" })); continue; }
-      list.append(h("button", { type: "button", class: "menu-item", role: "menuitem", disabled: it.disabled, onclick: () => { this.closeMenu(); it.run(); } }, it.label));
+      const choice = it.checked !== undefined;
+      list.append(h("button", { type: "button", class: "menu-item" + (it.accent ? " is-accent" : ""), role: choice ? "menuitemradio" : "menuitem",
+        "aria-checked": choice ? String(!!it.checked) : null, disabled: it.disabled, onclick: () => { this.closeMenu(); it.run(); } },
+        choice ? h("span", { class: "menu-check", "aria-hidden": "true", text: it.checked ? "\u2713" : "" }) : null, it.label));
     }
     document.body.append(list);
     const r = list.getBoundingClientRect();
