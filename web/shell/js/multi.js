@@ -30,6 +30,7 @@ class LayersPanel {
     this.l = this.model.layout();
     this.build();
     this.model.onLayout((l) => { this.l = l; this.render(); });
+    this.model.onName(() => this.renderZones());
     this.render();
   }
 
@@ -111,7 +112,7 @@ class LayersPanel {
     };
     const keyName = (v) => skKeyLabel(v);
     this.form = h("div", { class: "zform" },
-      choice("part", "Voice", () => Array.from({ length: this.parts }, (_, i) => [String(i), `${i + 1}`]), (z) => String(z.part), (z, v) => { z.part = Number(v); }),
+      choice("part", "Voice", () => Array.from({ length: this.parts }, (_, i) => [String(i), this.voiceLabel(i)]), (z) => String(z.part), (z, v) => { z.part = Number(v); }),
       num("keyLo", "Lowest key", 0, 127, (z) => z.key[0], (z, v) => { z.key[0] = v; if (z.key[1] < v) z.key[1] = v; }, keyName),
       num("keyHi", "Highest key", 0, 127, (z) => z.key[1], (z, v) => { z.key[1] = v; if (z.key[0] > v) z.key[0] = v; }, keyName),
       num("velLo", "Softest", 1, 127, (z) => z.vel[0], (z, v) => { z.vel[0] = v; if (z.vel[1] < v) z.vel[1] = v; }),
@@ -156,7 +157,7 @@ class LayersPanel {
         "aria-label": this.zoneText(z, i), style: `--part:${skPartColor(z.part)};left:${(kl / 128) * 100}%;width:${(wk / 128) * 100}%;top:${((127 - vh) / 127) * 100}%;height:${(wv / 127) * 100}%` });
       const fade = (cls, frac) => { if (frac > 0) rect.append(h("i", { class: "zfade " + cls, style: `--f:${Math.min(1, frac) * 100}%` })); };
       fade("zf-l", kfi / wk); fade("zf-r", kfo / wk); fade("zf-b", vfi / wv); fade("zf-t", vfo / wv);
-      rect.append(h("span", { class: "zrect-tag", text: z.part + 1 }));
+      rect.append(h("span", { class: "zrect-tag", text: this.voiceLabel(z.part) }));
       rect.addEventListener("keydown", (e) => this.zoneKey(e, i));
       rect.addEventListener("focus", () => { if (this.sel !== i) { this.sel = i; this.syncSelection(); } });
       this.rects.append(rect);
@@ -167,9 +168,12 @@ class LayersPanel {
     this.syncForm();
   }
 
+  // A voice by its number and its patch's name: "1. Bass".
+  voiceLabel(p) { return `${p + 1}. ${this.model.nameOf(p) || "Init"}`; }
+
   zoneText(z, i) {
     const [kl, kh] = z.key || [0, 127], [vl, vh] = z.vel || [1, 127];
-    const bits = [`Voice ${z.part + 1}`, `${skKeyLabel(kl)}–${skKeyLabel(kh)}`];
+    const bits = [this.voiceLabel(z.part), `${skKeyLabel(kl)}–${skKeyLabel(kh)}`];
     if (vl > 1 || vh < 127) bits.push(`vel ${vl}–${vh}`);
     if (typeof z.channel === "number") bits.push(`ch ${z.channel + 1}`);
     if (z.transpose) bits.push(`${z.transpose > 0 ? "+" : ""}${z.transpose} st`);
