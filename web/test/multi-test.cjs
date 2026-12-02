@@ -121,8 +121,9 @@ async function main() {
 
   // ---- Add voice ------------------------------------------------------------------------------
   const addOpt = (name) => ev((name) => [...document.querySelector(".add-voice-select").options].find((o) => o.textContent === name).value, name);
-  check(await ev(() => { const n = document.querySelector(".voice-tabs"); return !!(n.querySelector(".voice-tab-list").compareDocumentPosition(n.querySelector(".add-voice")) & Node.DOCUMENT_POSITION_FOLLOWING); }),
-    "Add voice is under the voice tabs");
+  check(await ev(() => { const n = document.querySelector(".voice-tabs"); return n.firstElementChild === n.querySelector(".add-voice") &&
+    !!(n.querySelector(".add-voice").compareDocumentPosition(n.querySelector(".voice-tab-list")) & Node.DOCUMENT_POSITION_FOLLOWING); }),
+    "Add voice is at the top of the voice column, above the voice tabs");
   await page.selectOption(".add-voice-select", await addOpt("Mono Bass"));
   let lay = await ev(() => window.synthkit.model.layout());
   rs = await rackState();
@@ -333,10 +334,41 @@ async function main() {
   });
   check(meters.clip[0] && !meters.clip[1] && meters.on[1] && meters.master && /clipping/.test(meters.label), "voice meters show sound and clipping (voice 1 clips)", meters);
 
+  // ---- voice tabs hold still -------------------------------------------------------------------
+  // A value's text growing or shrinking doesn't move a tab's knobs, and selecting a voice doesn't
+  // move its tab's controls (the selected tab joins its page without getting wider inside).
+  const tabXs = () => ev(() => [...document.querySelectorAll(".voice-tab")].map((t) =>
+    ['[data-param="master"]', '[data-param="sk.pan"]', '[data-param="sk.a4"]', '[data-param="send"]', ".voice-mute", ".voice-solo", ".meter"]
+      .map((q) => Math.round(t.querySelector(q).getBoundingClientRect().left)).join()));
+  const xs0 = await tabXs();
+  check(xs0.every((x) => x === xs0[0]), "every voice tab lines its controls up the same, selected or not", xs0);
+  await ev(() => { window.synthkit.model.setIn(0, "master", -37.5, "ui"); window.synthkit.app.rack.tabs[0].sendModel.set("send", -1.5); });
+  check(JSON.stringify(await tabXs()) === JSON.stringify(xs0), "a longer value (−37.5 dB) doesn't move the knobs", await tabXs());
+  await ev(() => window.synthkit.model.history.undo());
+  await ev(() => window.synthkit.model.history.undo());
+  await select(1);
+  check(JSON.stringify(await tabXs()) === JSON.stringify(xs0), "selecting another voice doesn't move M, S, the knobs or the meter", await tabXs());
+  await select(0);
+
   // ---- zone editor (in the pinned Layers and splits) -------------------------------------------------
   // (Undoing back past the pin unpinned it: pinned or not is part of the multi as it was.)
   if (!(await pops()).layersDocked) { await page.click(".pop-toggle-layers"); await page.click(".pop-layers .pop-pin"); }
   check(await page.locator(".zrect").count() === 2, "the zone map shows both zones");
+  // Voices by number and patch name ("1. Mono Bass"): the zone list, the map and the zone's Voice picker.
+  const zoneNames = () => ev(() => ({
+    chips: [...document.querySelectorAll(".zchip")].map((c) => c.textContent.split(" \u00b7 ")[0]),
+    tags: [...document.querySelectorAll(".zrect-tag")].map((t) => t.textContent),
+    picker: [...document.querySelector('.zform select[aria-label="Voice"]').options].map((o) => o.textContent),
+    names: [0, 1].map((p) => window.synthkit.model.nameOf(p)),
+  }));
+  let zn = await zoneNames();
+  const want = zn.names.map((n, p) => `${p + 1}. ${n}`);
+  check(JSON.stringify(zn.chips) === JSON.stringify(want) && JSON.stringify(zn.tags) === JSON.stringify(want) && JSON.stringify(zn.picker) === JSON.stringify(want),
+    "Layers and splits names each voice by number and patch (\"1. Mono Bass\")", zn);
+  await ev(() => window.synthkit.app.rack.rename(1, "Pad bed"));
+  zn = await zoneNames();
+  check(zn.chips[1] === "2. Pad bed" && zn.tags[1] === "2. Pad bed" && zn.picker[1] === "2. Pad bed", "…and follows a rename", zn);
+  await ev(() => window.synthkit.model.history.undo());
   await page.screenshot({ path: path.join(outDir, "multi-zones.png"), fullPage: true });
 
   await page.click(".zchip:nth-child(1)");
@@ -539,6 +571,25 @@ async function main() {
     "the multi, its name and the selected part come back after a reload");
   rs = await rackState();
   check(rs.multi && rs.tabs === 2 && rs.selected[1], "…as a multi, its voices' tabs, the selected one lit", rs);
+  // The mode is part of the session: a one-voice multi (Make Multi, not saved yet) comes back a
+  // multi, not a single voice, and a single voice comes back single.
+  await page.selectOption(".sound-select", warm);
+  await page.click('.sound button[title="More sound actions"]');
+  await page.click('.menu-item:has-text("Make Multi")');
+  await page.waitForSelector(".sk-dialog");
+  await page.fill(".sk-dialog .sk-field", "Lone pad");
+  await page.click(".sk-dialog button[data-value=ok]");
+  await page.waitForTimeout(600);
+  await boot();
+  rs = await rackState();
+  check(rs.mode === "multi" && rs.tabs === 1 && await ev(() => window.synthkit.app.sound.shown().name === "Lone pad" && window.synthkit.app.sound.dirty),
+    "a one-voice multi from Make Multi comes back a multi after a reload, named and still unsaved", rs);
+  await page.selectOption(".sound-select", warm);
+  await page.waitForTimeout(600);
+  await boot();
+  rs = await rackState();
+  check(rs.mode === "single" && !rs.multi && await ev(() => !!document.querySelector(".single-tab")), "a single voice comes back single", rs);
+  await page.selectOption(".sound-select", "m:user:My split");
   await page.screenshot({ path: path.join(outDir, "multi-sound.png"), fullPage: true });
 
   // ---- a split, rendered through the AudioWorklet --------------------------------------------------

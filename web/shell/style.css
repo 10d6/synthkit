@@ -689,7 +689,7 @@ button, input, select { font: inherit; color: inherit; }
 .voice-tab-knobs { display: flex; gap: 0; }
 .voice-tab-knobs .is-idle { opacity: 0.45; }
 .voice-tab .meter-bar { height: 52px; }
-.add-voice { display: flex; flex-direction: column; gap: 6px; margin: 10px 12px 0 0; }
+.add-voice { display: flex; flex-direction: column; gap: 6px; margin: 0 12px 8px 0; padding-bottom: 10px; border-bottom: 1px solid var(--edge); }
 .add-voice-title { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-soft); }
 .add-voice-select { width: 100%; min-width: 0; border-style: dashed; font-weight: 500; }
 .add-voice-note { font-size: 11px; color: var(--ink-soft); }

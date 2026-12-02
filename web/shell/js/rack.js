@@ -10,7 +10,7 @@
 // tune, and buttons for Layers and splits (multi.js) and FX (the Room,
 // bus.js), which open as popovers under the tab and can be pinned open. The
 // page has a tab per voice down the left (name, mute, solo, volume, pan,
-// tune, send, meter) with Add voice under them; the selected voice's page is
+// tune, send, meter) with Add voice above them; the selected voice's page is
 // its strip (preset picker, transpose, scale, own effects, ×) and the panels,
 // which edit the selected part (model.selectPart).
 
@@ -205,7 +205,7 @@ class Rack {
     this.popSlot = h("div", { class: "sound-pop-slot" });
     this.nav = h("nav", { class: "voice-tabs", "aria-label": "Voices" });
     this.navList = h("div", { class: "voice-tab-list", role: "tablist", "aria-orientation": "vertical" });
-    this.nav.append(this.navList, this.addVoice ? this.addVoice.root : null);
+    this.nav.append(this.addVoice ? this.addVoice.root : null, this.navList);   // Add voice at the top, then the voices
     this.page = h("div", { class: "voice-page", role: "tabpanel" });
     this.row = h("div", { class: "multi-row" }, this.nav, this.page);
     this.body = h("div", { class: "sound-body" });
@@ -824,7 +824,7 @@ class VoiceStrip {
   destroy() { for (const u of this.unsubs) u(); this.unsubs = []; }
 }
 
-// Add voice, under the voice tabs: pick a preset and it plays as another
+// Add voice, above the voice tabs: pick a preset and it plays as another
 // voice, layered over the keyboard (Layers and splits arranges it from there).
 class AddVoice {
   constructor(rack) {

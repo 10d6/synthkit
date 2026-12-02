@@ -1199,11 +1199,13 @@ M and S (mute and solo), *Volume*, *Pan*, *Tune* and *Send* (its send to the
 Room; its bottom is off, and it greys out while it does nothing), and a meter
 whose light turns red when the voice clips. A voice's tab edits that voice
 whether or not it's selected. Clicking a tab **selects** the voice: its tab
-is lit and joins its page on the right, which has the voice's **strip** (a
+is lit (the others are darker) and joins its page on the right, both tinted
+in the voice's colour; the tab's controls stay where they are. The page has
+the voice's **strip** (a
 picker, ‹ the presets ›, *Save as new voice…*, *Transpose*, *Scale* and key,
 *Own FX* and ×) above the synth's panels. Everything on the page (panels,
 modulation, the arp, undo) edits **the selected part**, so a synth's panels
-need no change for multis. **Add voice**, under the tabs, adds a preset as
+need no change for multis. **Add voice**, above the tabs, adds a preset as
 another voice layered over its keys (its **default zone**: the preset's
 `"zone"`, else `synth.json`'s `defaultZone`, else the whole keyboard), as
 **voice 1**, selected: the newest voice is at the top and the others move
@@ -1225,7 +1227,9 @@ category; a name already taken by a preset gets a number after it: "Warm Pad
 changed.
 
 *Layers and splits* is the zone editor: zones are rectangles on a map of keys
-(across) and velocity (up), coloured by voice, with their fades shaded; drag
+(across) and velocity (up), coloured by voice and labelled with its number
+and patch name ("1. Bass", as in the zone list and the Voice picker; they
+follow a rename), with their fades shaded; drag
 one to move it, drag an edge to resize, or use the numbers below (key and
 velocity ranges, fades, curve, MIDI channel, transpose, gain). Arrow keys
 nudge the focused zone (Shift resizes, Alt steps by an octave). *Set up…*
