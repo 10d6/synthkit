@@ -21,8 +21,10 @@ function skDefaultZone(info, patch, part) {
 }
 
 class LayersPanel {
-  constructor(app) {
+  // popover: shown in the multi tab's popover (rack.js), always open, without its own title.
+  constructor(app, { popover = false } = {}) {
     this.app = app;
+    this.popover = popover;
     this.model = app.model;
     this.sel = -1;                                   // the zone selected in the editor
     this.l = this.model.layout();
@@ -47,7 +49,7 @@ class LayersPanel {
     }
     return zs.length - 1;
   }
-  get open() { const ui = this.l.ui || {}; return ui.layersOpen !== false; }
+  get open() { if (this.popover) return true; const ui = this.l.ui || {}; return ui.layersOpen !== false; }
 
   build() {
     this.zones = this.buildZones();

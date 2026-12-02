@@ -149,8 +149,10 @@ function skLayoutApp(app, lm) {
 // The Room panel: the shared bus's settings, collapsible like Layers and
 // splits (open or closed is the layout's "ui": {"roomOpen"}).
 class RoomPanel {
-  constructor(app) {
+  // popover: shown in the multi tab's FX popover (rack.js), always open, without its own title.
+  constructor(app, { popover = false } = {}) {
     this.app = app;
+    this.popover = popover;
     this.model = app.model;
     this.lm = skBusModel(this.model);
     const la = skLayoutApp(app, this.lm);
@@ -169,7 +171,7 @@ class RoomPanel {
     this.render();
   }
 
-  get open() { const ui = this.model.layout().ui || {}; return ui.roomOpen !== false; }
+  get open() { if (this.popover) return true; const ui = this.model.layout().ui || {}; return ui.roomOpen !== false; }
   setOpen(open) {
     const l = this.model.layout();
     l.ui = { ...(l.ui || {}), roomOpen: !!open };

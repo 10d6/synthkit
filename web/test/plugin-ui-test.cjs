@@ -197,7 +197,7 @@ async function main() {
 
   // 14. A multi in the plugin (API.md §5b): the rack is there, the DAW's multi loads
   // without echo, and part-aware messages carry the part.
-  check(await page.evaluate(() => !!document.querySelector(".rack .voice") && !!document.querySelector("header .sound")), "the sound bar and the rack show in the plugin", "no rack in plugin mode");
+  check(await page.evaluate(() => !!document.querySelector(".rack .single-tab") && !!document.querySelector(".rack .sound-head .sound")), "the sound menu and the rack show in the plugin", "no rack in plugin mode");
   const factoryMulti = await page.evaluate(() => window.synthkit.model.info.multis.map((m) => m.multi).find((m) => m && m.parts.length >= 2));
   check(!!factoryMulti, "the synth has a multi with two parts to test with", "no two-part factory multi");
   await clear();
@@ -207,6 +207,8 @@ async function main() {
     `after multi state: ${JSON.stringify(l14)}`);
   check((await sent()).filter((m) => m.t !== "meta" && m.t !== "select").length === 0,
     "a multi from the DAW isn't echoed back", `sent ${JSON.stringify((await sent()).map((m) => m.t))}`);
+  check(await page.evaluate(() => window.synthkit.app.sound.mode === "multi" && document.querySelectorAll(".voice-tab").length === 2),
+    "a two-part multi from the DAW (saved before the modes) shows as a multi", "not a multi");
 
   await clear();
   await page.evaluate(() => window.synthkit.model.set("filter.cutoff", 1234, "ui"));
