@@ -1,6 +1,6 @@
-// The rack (API.md §9): the sound, under a header of its own. On the left of
-// the header is a tab that joins the sound's page below it; on the right, the
-// sound menu (the preset or sound picker, Save, More) and undo.
+// The rack (API.md §9): the sound, under a tab that joins the sound's page
+// below it. (The sound menu, Save, More and undo are in the page's header,
+// app.js.)
 //
 // A single voice (SoundBar.mode "single", and every synth without multis):
 // the tab has the voice's name (with a pencil to rename it), a meter, mute,
@@ -10,7 +10,7 @@
 // tune, and buttons for Layers and splits (multi.js) and FX (the Room,
 // bus.js), which open as popovers under the tab and can be pinned open. The
 // page has a tab per voice down the left (name, mute, solo, volume, pan,
-// tune, send, meter) with Add voice above them; the selected voice's page is
+// tune, send, meter) with Add voice under them; the selected voice's page is
 // its strip (preset picker, transpose, scale, own effects, ×) and the panels,
 // which edit the selected part (model.selectPart).
 
@@ -169,8 +169,7 @@ function skFillPresetSelect(select, pr, entries, first) {
 
 class Rack {
   // panels: the synth's panels (Panels.build), shown on the sound's page; none
-  // for a synth's own page, whose controls follow sk.part instead (and which
-  // mounts the sound menu itself, if it wants one).
+  // for a synth's own page, whose controls follow sk.part instead.
   constructor(app, panels = null) {
     this.app = app;
     this.model = app.model;
@@ -197,15 +196,14 @@ class Rack {
       };
     }
 
-    // The header: the tab, and the sound menu with undo.
+    // The sound's tab.
     this.tabSlot = h("div", { class: "sound-tab" });
-    this.menuEl = panels ? h("div", { class: "sound-menu" }, (this.sound || app.presets).root, app.undoEl) : null;
-    this.head = h("div", { class: "sound-head" }, this.tabSlot, this.menuEl);
+    this.head = h("div", { class: "sound-head" }, this.tabSlot);
     this.dock = h("div", { class: "sound-dock" });
     this.popSlot = h("div", { class: "sound-pop-slot" });
     this.nav = h("nav", { class: "voice-tabs", "aria-label": "Voices" });
     this.navList = h("div", { class: "voice-tab-list", role: "tablist", "aria-orientation": "vertical" });
-    this.nav.append(this.addVoice ? this.addVoice.root : null, this.navList);   // Add voice at the top, then the voices
+    this.nav.append(this.navList, this.addVoice ? this.addVoice.root : null);
     this.page = h("div", { class: "voice-page", role: "tabpanel" });
     this.row = h("div", { class: "multi-row" }, this.nav, this.page);
     this.body = h("div", { class: "sound-body" });
@@ -824,7 +822,7 @@ class VoiceStrip {
   destroy() { for (const u of this.unsubs) u(); this.unsubs = []; }
 }
 
-// Add voice, above the voice tabs: pick a preset and it plays as another
+// Add voice, under the voice tabs: pick a preset and it plays as another
 // voice, layered over the keyboard (Layers and splits arranges it from there).
 class AddVoice {
   constructor(rack) {

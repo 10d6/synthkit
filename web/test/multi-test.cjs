@@ -54,9 +54,9 @@ async function main() {
     await ev(() => !!document.querySelector(".rack .sound-body .panels")),
     "a single voice: its tab and the synth's panels, no voice tabs or Add voice", rs);
   check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 4, "factory multis are embedded in the page");
-  check(await ev(() => !document.querySelector("header.top .presets") && !document.querySelector("header.top .undo") &&
-    !!document.querySelector(".rack .sound-head .sound-menu .sound") && !!document.querySelector(".rack .sound-head .sound-menu .undo")),
-    "the sound menu and undo are in the sound header, not the page's header");
+  check(await ev(() => !!document.querySelector("header.top .sound-menu .sound") && !!document.querySelector("header.top .sound-menu .undo") &&
+    !document.querySelector(".rack .sound") && !document.querySelector(".rack .undo")),
+    "the sound menu and undo are in the page's header, beside the synth's name");
   // The single voice's tab, left to right.
   const order = await ev(() => {
     const t = document.querySelector(".single-tab");
@@ -121,9 +121,9 @@ async function main() {
 
   // ---- Add voice ------------------------------------------------------------------------------
   const addOpt = (name) => ev((name) => [...document.querySelector(".add-voice-select").options].find((o) => o.textContent === name).value, name);
-  check(await ev(() => { const n = document.querySelector(".voice-tabs"); return n.firstElementChild === n.querySelector(".add-voice") &&
-    !!(n.querySelector(".add-voice").compareDocumentPosition(n.querySelector(".voice-tab-list")) & Node.DOCUMENT_POSITION_FOLLOWING); }),
-    "Add voice is at the top of the voice column, above the voice tabs");
+  check(await ev(() => { const n = document.querySelector(".voice-tabs"); return n.lastElementChild === n.querySelector(".add-voice") &&
+    !!(n.querySelector(".voice-tab-list").compareDocumentPosition(n.querySelector(".add-voice")) & Node.DOCUMENT_POSITION_FOLLOWING); }),
+    "Add voice is under the voice tabs");
   await page.selectOption(".add-voice-select", await addOpt("Mono Bass"));
   let lay = await ev(() => window.synthkit.model.layout());
   rs = await rackState();

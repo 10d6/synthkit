@@ -553,8 +553,7 @@ button, input, select { font: inherit; color: inherit; }
 /* ---- the rack: the sound header, a single voice, a multi (API.md §9, §5b) --------- */
 .rack { --part: var(--accent); display: flex; flex-direction: column; isolation: isolate; }
 /* The header: a tab on the left that joins the sound's page, the sound menu on the right. */
-.sound-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; }
-.sound-head.is-plain { justify-content: flex-end; margin-bottom: 12px; }
+.sound-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; }
 .sound-tab {
   position: relative; z-index: 2; top: 1px; min-width: 0;
   background: var(--panel); border: 1px solid var(--edge); border-bottom: 0;
@@ -570,11 +569,8 @@ button, input, select { font: inherit; color: inherit; }
 .tab-knobs .ctl-label, .tab-knobs .ctl-value, .voice-tab-knobs .ctl-label, .voice-tab-knobs .ctl-value { white-space: nowrap; }
 .tab-knobs .ctl-label, .tab-knobs .ctl-value, .voice-tab-knobs .ctl-label, .voice-tab-knobs .ctl-value { font-size: 10.5px; }
 .tab-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--edge); }
-.sound-menu {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px;
-  background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 5px; box-shadow: var(--shadow);
-}
-.sound-head.is-plain .sound-menu { margin-bottom: 0; }
+/* The sound menu (filter, list, Save, More) and undo, in the page's header */
+.sound-menu { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .sound-menu .presets { gap: 6px; }
 .sound-menu .undo { padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--edge); }
 .sound-filter { display: inline-flex; align-items: center; justify-content: center; position: relative; padding: 5px 7px; min-width: 32px; }
@@ -689,7 +685,7 @@ button, input, select { font: inherit; color: inherit; }
 .voice-tab-knobs { display: flex; gap: 0; }
 .voice-tab-knobs .is-idle { opacity: 0.45; }
 .voice-tab .meter-bar { height: 52px; }
-.add-voice { display: flex; flex-direction: column; gap: 6px; margin: 0 12px 8px 0; padding-bottom: 10px; border-bottom: 1px solid var(--edge); }
+.add-voice { display: flex; flex-direction: column; gap: 6px; margin: 10px 12px 0 0; }
 .add-voice-title { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-soft); }
 .add-voice-select { width: 100%; min-width: 0; border-style: dashed; font-weight: 500; }
 .add-voice-note { font-size: 11px; color: var(--ink-soft); }
@@ -729,9 +725,8 @@ button, input, select { font: inherit; color: inherit; }
   .voice-page { border-left: 0; border-radius: 0 0 12px 12px; }
 }
 @media (max-width: 720px) {
-  .sound-head { align-items: stretch; flex-direction: column-reverse; }
-  .sound-tab { border-radius: 12px 12px 0 0; }
-  .sound-menu { margin-bottom: 0; }
+  .sound-head { align-items: stretch; flex-direction: column; }
+  .sound-menu { width: 100%; }
   .sound-menu .presets { flex: 1; }
   .sound-body { border-radius: 0 0 12px 12px; }
   .sound-pop { left: 0; width: 100%; }

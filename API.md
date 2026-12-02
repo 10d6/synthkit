@@ -1161,8 +1161,8 @@ patch problem.
 (§10) loads each one, checks it round-trips, plays every zone, and plays
 across the keyboard to see that it ends in silence.
 
-**In the page.** A synth with `features.multi` has a *sound menu* on the
-right of the sound header (§9) in place of the preset menu. It picks **whole
+**In the page.** A synth with `features.multi` has a *sound menu* in the
+page's header (§9) in place of the preset menu. It picks **whole
 sounds**: the presets, in their categories, and the multis, in a *Multis*
 category (factory ones from `multis/*.json`, built into the page, then yours,
 kept in this browser like presets). The sound is in one of two **modes**:
@@ -1205,7 +1205,7 @@ the voice's **strip** (a
 picker, ‹ the presets ›, *Save as new voice…*, *Transpose*, *Scale* and key,
 *Own FX* and ×) above the synth's panels. Everything on the page (panels,
 modulation, the arp, undo) edits **the selected part**, so a synth's panels
-need no change for multis. **Add voice**, above the tabs, adds a preset as
+need no change for multis. **Add voice**, under the tabs, adds a preset as
 another voice layered over its keys (its **default zone**: the preset's
 `"zone"`, else `synth.json`'s `defaultZone`, else the whole keyboard), as
 **voice 1**, selected: the newest voice is at the top and the others move
@@ -1714,11 +1714,11 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
 kit builds one section per parameter `group`, followed by the voicing,
 envelope and modulation panels.
 
-**The rack.** The page's header keeps the synth's name, the output (scope,
-level, voices), *Stop all sound*, Preferences and the theme. Under it is the
-**sound header**: on the left a **tab** that joins the sound's page below it,
-on the right the **sound menu**: the category filter (§5), the list of
-sounds, *Save*, *More*, and undo and redo. For a **single voice** (a synth
+**The rack.** The page's header has the synth's name, the **sound menu**
+(the category filter (§5), the list of sounds, *Save*, *More*), undo and
+redo, the output (scope, level, voices), *Stop all sound*, Preferences and
+the theme. Under it, the sound has a **tab** that joins its page below it.
+For a **single voice** (a synth
 without multis, or a multi synth in single mode, §5b) the tab has the voice's
 name (its patch's), with a pencil that turns it into a field with ✓ and ✗
 (Enter and Escape too); a **meter**; M (mute, multi synths only); *Volume*,
@@ -1732,7 +1732,7 @@ left and the selected voice's page on the right. **Meters** are kept simple:
 a bar that shows the sound is there, and a light that turns red, for a moment,
 when it clips. `"voiceStrip": false` (top level) turns the rack off for a synth
 without multis: the panels are the page, with the Output panel (level, pan,
-transpose, scale, key, A4), and the sound menu sits in a row above them.
+transpose, scale, key, A4).
 
 **Unsaved changes.** Before something replaces a sound that has changes not
 yet saved (picking another sound or preset, *Start from
