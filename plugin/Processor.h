@@ -52,7 +52,8 @@ class Parameter : public juce::AudioProcessorParameterWithID {
 class MixParameter : public juce::AudioProcessorParameterWithID {
  public:
   // Per part: Mute, Solo, Send. The bus (part -1): the rest.
-  enum Kind { Mute, Solo, Send, BusOn, BusSpace, BusLevel, BusDecay, BusSize, BusDamping, kinds };
+  enum Kind { Mute, Solo, Send, BusOn, BusSpace, BusLevel, BusDecay, BusSize, BusDamping, MasterLevel, MasterPan, MasterTune, kinds };
+  static constexpr int kMaster = -2;   // the part of the master's parameters (-1: the bus)
   MixParameter(int part, Kind kind);
 
   float getValue() const override { return norm_.load(std::memory_order_relaxed); }
@@ -82,6 +83,8 @@ class MixParameter : public juce::AudioProcessorParameterWithID {
 struct MeterSnapshot {
   int voices = 0;
   float limiterDb = 0, peak = 0;
+  bool clip = false;                       // the mix went over 0 dBFS before the limiter
+  std::array<float, sk::kMaxParts> parts{};   // each part's peak (a multi's voices)
   double beat = 0, bpm = 120;
   bool playing = false;
   int num = 4, den = 4;

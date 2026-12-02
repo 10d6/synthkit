@@ -77,14 +77,17 @@ juce::StringArray Parameter::getAllValueStrings() const {
 // ---- MixParameter -----------------------------------------------------------------
 
 namespace {
-const char* const kMixIds[] = {"mute", "solo", "send", "on", "space", "level", "decay", "size", "damping"};
-const char* const kMixNames[] = {"Mute", "Solo", "Send", "On", "Space", "Level", "Decay", "Size", "Damping"};
+const char* const kMixIds[] = {"mute", "solo", "send", "on", "space", "level", "decay", "size", "damping", "level", "pan", "tune"};
+const char* const kMixNames[] = {"Mute", "Solo", "Send", "On", "Space", "Level", "Decay", "Size", "Damping", "Level", "Pan", "Tune"};
 constexpr double kSendOff = -40;   // a send or bus level at the bottom is off (-120 in the layout)
+constexpr double kMasterOff = -60;  // the master level at the bottom is off
 
 juce::String mixId(int part, MixParameter::Kind k) {
+  if (part == MixParameter::kMaster) return juce::String("mix.master.") + kMixIds[k];
   return part < 0 ? juce::String("mix.bus.") + kMixIds[k] : "mix.p" + juce::String(part + 1) + "." + kMixIds[k];
 }
 juce::String mixName(int part, MixParameter::Kind k) {
+  if (part == MixParameter::kMaster) return juce::String("Master ") + kMixNames[k];
   return part < 0 ? juce::String("Room ") + kMixNames[k] : "P" + juce::String(part + 1) + " " + kMixNames[k];
 }
 }  // namespace
@@ -104,6 +107,9 @@ float MixParameter::toNorm(double v) const {
     case BusDecay: return static_cast<float>(juce::jlimit(0.0, 1.0, std::log(v / 0.25) / std::log(16.0)));
     case BusSize: return static_cast<float>(juce::jlimit(0.0, 1.0, std::log(v / 0.5) / std::log(4.0)));
     case BusDamping: return static_cast<float>(juce::jlimit(0.0, 1.0, v / 100));
+    case MasterLevel: return static_cast<float>(juce::jlimit(0.0, 1.0, (std::max(v, kMasterOff) - kMasterOff) / (12 - kMasterOff)));
+    case MasterPan: return static_cast<float>(juce::jlimit(0.0, 1.0, (v + 1) / 2));
+    case MasterTune: return static_cast<float>(juce::jlimit(0.0, 1.0, (v + 100) / 200));
     default: return v >= 0.5 ? 1.f : 0.f;
   }
 }
@@ -115,6 +121,9 @@ double MixParameter::fromNorm(float n) const {
     case BusDecay: return 0.25 * std::pow(16.0, n);
     case BusSize: return 0.5 * std::pow(4.0, n);
     case BusDamping: return n * 100.0;
+    case MasterLevel: { const double db = kMasterOff + n * (12 - kMasterOff); return db <= kMasterOff + 1e-6 ? -120.0 : db; }
+    case MasterPan: return n * 2.0 - 1.0;
+    case MasterTune: return n * 200.0 - 100.0;
     default: return n >= 0.5f ? 1 : 0;
   }
 }
@@ -128,6 +137,7 @@ float MixParameter::getDefaultValue() const {
     case BusDecay: return toNorm(b.decay);
     case BusSize: return toNorm(b.size);
     case BusDamping: return toNorm(b.damping);
+    case MasterLevel: case MasterPan: case MasterTune: return toNorm(0);
     default: return 0;
   }
 }
@@ -153,6 +163,9 @@ juce::String MixParameter::getText(float norm, int) const {
     case BusSpace: return sk::dsp::kReverbSpaces[juce::jlimit(0, sk::dsp::kReverbSpaceCount - 1, static_cast<int>(v))].name;
     case BusDecay: case BusSize: return juce::String(juce::roundToInt(v * 100)) + " %";
     case BusDamping: return juce::String(juce::roundToInt(v)) + " %";
+    case MasterLevel: return v <= -120 ? juce::String("Off") : juce::String(v, 1) + " dB";
+    case MasterPan: { const int p = juce::roundToInt(v * 100); return p == 0 ? juce::String("C") : (p < 0 ? "L" : "R") + juce::String(std::abs(p)); }
+    case MasterTune: return juce::String(juce::roundToInt(v)) + " ct";
     default: return norm >= 0.5f ? "On" : "Off";
   }
 }
@@ -167,6 +180,11 @@ float MixParameter::getValueForText(const juce::String& text) const {
       return toNorm(t.getIntValue());
     case BusDecay: case BusSize: return toNorm(t.getDoubleValue() / 100);
     case BusDamping: return toNorm(t.getDoubleValue());
+    case MasterLevel: return t.startsWith("off") ? 0.f : toNorm(t.getDoubleValue());
+    case MasterPan:
+      if (t == "c") return toNorm(0);
+      return toNorm((t.startsWith("l") ? -1.0 : 1.0) * t.trimCharactersAtStart("lr").getDoubleValue() / 100);
+    case MasterTune: return toNorm(t.getDoubleValue());
     default: return t.startsWith("on") || t.getIntValue() > 0 ? 1.f : 0.f;
   }
 }
@@ -184,6 +202,9 @@ float MixParameter::fromLayout(const sk::MultiLayout& l) const {
     case BusDecay: return toNorm(b.decay);
     case BusSize: return toNorm(b.size);
     case BusDamping: return toNorm(b.damping);
+    case MasterLevel: return toNorm(l.master.levelDb);
+    case MasterPan: return toNorm(l.master.pan);
+    case MasterTune: return toNorm(l.master.tuneCents);
     default: return 0;
   }
 }
@@ -202,6 +223,9 @@ void MixParameter::toLayout(float norm, sk::MultiLayout& l) const {
     case BusDecay: b.decay = static_cast<float>(v); break;
     case BusSize: b.size = static_cast<float>(v); break;
     case BusDamping: b.damping = static_cast<float>(v); break;
+    case MasterLevel: l.master.levelDb = static_cast<float>(v); break;
+    case MasterPan: l.master.pan = static_cast<float>(v); break;
+    case MasterTune: l.master.tuneCents = static_cast<float>(v); break;
     default: break;
   }
 }
@@ -240,6 +264,7 @@ Processor::Processor()
     for (int part = 0; part < parts; ++part) add(part, MixParameter::Send);
     for (auto k : {MixParameter::BusOn, MixParameter::BusSpace, MixParameter::BusLevel, MixParameter::BusDecay, MixParameter::BusSize, MixParameter::BusDamping})
       add(-1, k);
+    for (auto k : {MixParameter::MasterLevel, MixParameter::MasterPan, MixParameter::MasterTune}) add(MixParameter::kMaster, k);
     mixAgreed_.assign(mix_.size(), 0.f);
   }
   events_.reserve(4096);
@@ -560,6 +585,8 @@ MeterSnapshot Processor::meters() {
   auto stats = multi_ ? multi_->takeStats() : owned_->takeStats();
   m.voices = stats.activeVoices;
   m.limiterDb = stats.limiterReductionDb;
+  m.clip = stats.peakBeforeLimiterDb > 0;
+  if (multi_) multi_->takePartPeaks(m.parts.data(), sk::kMaxParts);
   m.peak = peak_.exchange(0);
   m.beat = beat_.load();
   m.bpm = bpm_.load();
