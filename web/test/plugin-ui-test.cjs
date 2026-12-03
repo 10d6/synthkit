@@ -197,7 +197,7 @@ async function main() {
 
   // 14. A multi in the plugin (API.md §5b): the rack is there, the DAW's multi loads
   // without echo, and part-aware messages carry the part.
-  check(await page.evaluate(() => !!document.querySelector(".rack .single-tab") && !!document.querySelector(".rack .sound-head .sound")), "the sound menu and the rack show in the plugin", "no rack in plugin mode");
+  check(await page.evaluate(() => !!document.querySelector(".rack .single-tab") && !!document.querySelector("header .sound")), "the sound menu and the rack show in the plugin", "no rack in plugin mode");
   const factoryMulti = await page.evaluate(() => window.synthkit.model.info.multis.map((m) => m.multi).find((m) => m && m.parts.length >= 2));
   check(!!factoryMulti, "the synth has a multi with two parts to test with", "no two-part factory multi");
   await clear();
@@ -209,6 +209,19 @@ async function main() {
     "a multi from the DAW isn't echoed back", `sent ${JSON.stringify((await sent()).map((m) => m.t))}`);
   check(await page.evaluate(() => window.synthkit.app.sound.mode === "multi" && document.querySelectorAll(".voice-tab").length === 2),
     "a two-part multi from the DAW (saved before the modes) shows as a multi", "not a multi");
+  // The mode comes with the window's state: one part can be a multi (Make Multi) or a single voice.
+  const onePart = { ...factoryMulti, parts: factoryMulti.parts.slice(0, 1), zones: [{ part: 0, key: [0, 127] }] };
+  const modeAfter = async (sound) => {
+    await page.evaluate(([mu, sound]) => window.__deliver({ t: "state", multi: mu, ui: { part: 0, currents: {}, dirtyParts: [], sound } }), [onePart, sound]);
+    return page.evaluate(() => ({ mode: window.synthkit.app.sound.mode, tabs: document.querySelectorAll(".voice-tab").length, single: !!document.querySelector(".single-tab"), name: window.synthkit.app.sound.shown().name }));
+  };
+  const asMulti = await modeAfter({ mode: "multi", current: { kind: "session", name: "Lone pad" }, baseline: null });
+  check(asMulti.mode === "multi" && asMulti.tabs === 1 && asMulti.name === "Lone pad", "a one-part multi saved as a multi in the DAW comes back a multi", JSON.stringify(asMulti));
+  const asSingle = await modeAfter({ mode: "single", current: { kind: "session", name: "Untitled multi" }, baseline: null });
+  check(asSingle.mode === "single" && asSingle.single && asSingle.tabs === 0, "…and one saved as a single voice comes back single", JSON.stringify(asSingle));
+  const legacy = await modeAfter(undefined);
+  check(legacy.mode === "single", "a one-part state from before the modes is a single voice", JSON.stringify(legacy));
+  await page.evaluate((mu) => window.__deliver({ t: "state", multi: mu, ui: { part: 1, currents: {}, dirtyParts: [] } }), factoryMulti);
 
   await clear();
   await page.evaluate(() => window.synthkit.model.set("filter.cutoff", 1234, "ui"));

@@ -1161,8 +1161,8 @@ patch problem.
 (§10) loads each one, checks it round-trips, plays every zone, and plays
 across the keyboard to see that it ends in silence.
 
-**In the page.** A synth with `features.multi` has a *sound menu* on the
-right of the sound header (§9) in place of the preset menu. It picks **whole
+**In the page.** A synth with `features.multi` has a *sound menu* in the
+page's header (§9) in place of the preset menu. It picks **whole
 sounds**: the presets, in their categories, and the multis, in a *Multis*
 category (factory ones from `multis/*.json`, built into the page, then yours,
 kept in this browser like presets). The sound is in one of two **modes**:
@@ -1199,7 +1199,9 @@ M and S (mute and solo), *Volume*, *Pan*, *Tune* and *Send* (its send to the
 Room; its bottom is off, and it greys out while it does nothing), and a meter
 whose light turns red when the voice clips. A voice's tab edits that voice
 whether or not it's selected. Clicking a tab **selects** the voice: its tab
-is lit and joins its page on the right, which has the voice's **strip** (a
+is lit (the others are darker) and joins its page on the right, both tinted
+in the voice's colour; the tab's controls stay where they are. The page has
+the voice's **strip** (a
 picker, ‹ the presets ›, *Save as new voice…*, *Transpose*, *Scale* and key,
 *Own FX* and ×) above the synth's panels. Everything on the page (panels,
 modulation, the arp, undo) edits **the selected part**, so a synth's panels
@@ -1225,7 +1227,9 @@ category; a name already taken by a preset gets a number after it: "Warm Pad
 changed.
 
 *Layers and splits* is the zone editor: zones are rectangles on a map of keys
-(across) and velocity (up), coloured by voice, with their fades shaded; drag
+(across) and velocity (up), coloured by voice and labelled with its number
+and patch name ("1. Bass", as in the zone list and the Voice picker; they
+follow a rename), with their fades shaded; drag
 one to move it, drag an edge to resize, or use the numbers below (key and
 velocity ranges, fades, curve, MIDI channel, transpose, gain). Arrow keys
 nudge the focused zone (Shift resizes, Alt steps by an octave). *Set up…*
@@ -1710,11 +1714,11 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
 kit builds one section per parameter `group`, followed by the voicing,
 envelope and modulation panels.
 
-**The rack.** The page's header keeps the synth's name, the output (scope,
-level, voices), *Stop all sound*, Preferences and the theme. Under it is the
-**sound header**: on the left a **tab** that joins the sound's page below it,
-on the right the **sound menu**: the category filter (§5), the list of
-sounds, *Save*, *More*, and undo and redo. For a **single voice** (a synth
+**The rack.** The page's header has the synth's name, the **sound menu**
+(the category filter (§5), the list of sounds, *Save*, *More*), undo and
+redo, the output (scope, level, voices), *Stop all sound*, Preferences and
+the theme. Under it, the sound has a **tab** that joins its page below it.
+For a **single voice** (a synth
 without multis, or a multi synth in single mode, §5b) the tab has the voice's
 name (its patch's), with a pencil that turns it into a field with ✓ and ✗
 (Enter and Escape too); a **meter**; M (mute, multi synths only); *Volume*,
@@ -1728,7 +1732,7 @@ left and the selected voice's page on the right. **Meters** are kept simple:
 a bar that shows the sound is there, and a light that turns red, for a moment,
 when it clips. `"voiceStrip": false` (top level) turns the rack off for a synth
 without multis: the panels are the page, with the Output panel (level, pan,
-transpose, scale, key, A4), and the sound menu sits in a row above them.
+transpose, scale, key, A4).
 
 **Unsaved changes.** Before something replaces a sound that has changes not
 yet saved (picking another sound or preset, *Start from

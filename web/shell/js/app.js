@@ -78,12 +78,10 @@ class App {
       const panelEl = panels.build(this.layout.sections ? this.layout : null);
       problems.push(...panels.problems);
       this.rack = this.rackOn ? new Rack(this, panelEl) : null;
-      // Without the rack ("voiceStrip": false): the preset menu and undo in a row of their own.
-      const plain = this.rack ? null : h("div", { class: "sound-head is-plain" }, h("div", { class: "sound-menu" }, this.presets.root, this.undoEl));
       rootEl.append(
         this.header(),
         this.banner,
-        h("main", { class: "main" }, this.rack ? this.rack.root : [plain, panelEl]),
+        h("main", { class: "main" }, this.rack ? this.rack.root : panelEl),
         this.layout.keyboard === false ? null : this.keyboard.root,
         this.toasts);
       if (this.layout.keyboard === false) this.keyboard.typing = false;
@@ -379,13 +377,13 @@ class App {
     // DAW sets the tempo, so they become a readout.
     if (this.host) this.keyboard.addToBar(this.tempoEl());
     else this.keyboard.addToBar(this.tempoEl(), this.midi.root);
-    // The sound's menu (presets, Save, More) and undo live in the sound header
-    // (rack.js); the top keeps the synth's name, the output and the actions.
+    // The sound menu (filter, list, Save, More) and undo sit beside the synth's
+    // name; the sound's own controls are on its tab, in the rack (rack.js).
     return h("header", { class: "top" },
       h("div", { class: "brand" },
         h("h1", { class: "synth-name", text: info.name }),
         h("span", { class: "synth-meta", text: [info.vendor, info.version && "v" + info.version].filter(Boolean).join(" ") })),
-      h("span", { class: "top-spacer" }),
+      h("div", { class: "sound-menu" }, (this.sound || this.presets).root, this.undoEl),
       this.outputEl,
       h("div", { class: "top-actions" }, this.panicEl, this.prefsBtn, this.themeBtn));
   }

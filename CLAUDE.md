@@ -69,7 +69,7 @@ web/wasm/                C API exported to JavaScript
 web/shell/               the page: template, style, js/ (model, audio, host
                          (plugin bridge), controls, panels, modulation, arp
                          (the arp/sequencer piano roll and generator), presets,
-                         rack (the sound header and tabs: a single voice,
+                         rack (the sound's tab and page: a single voice,
                          a multi's voice tabs, Add voice, the Layers and FX
                          popovers, meters), multi (Layers and splits), sound
                          (the sound menu: single/multi mode, Make Multi),

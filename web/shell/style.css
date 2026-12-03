@@ -553,8 +553,7 @@ button, input, select { font: inherit; color: inherit; }
 /* ---- the rack: the sound header, a single voice, a multi (API.md §9, §5b) --------- */
 .rack { --part: var(--accent); display: flex; flex-direction: column; isolation: isolate; }
 /* The header: a tab on the left that joins the sound's page, the sound menu on the right. */
-.sound-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; }
-.sound-head.is-plain { justify-content: flex-end; margin-bottom: 12px; }
+.sound-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; }
 .sound-tab {
   position: relative; z-index: 2; top: 1px; min-width: 0;
   background: var(--panel); border: 1px solid var(--edge); border-bottom: 0;
@@ -565,14 +564,13 @@ button, input, select { font: inherit; color: inherit; }
 .tab-id { display: flex; flex-direction: column; gap: 1px; min-width: 7.5rem; max-width: 18rem; }
 .tab-kicker { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
 .tab-knobs { display: flex; align-items: flex-start; gap: 4px; }
-.tab-knobs .ctl, .voice-tab-knobs .ctl { min-width: 46px; }
+/* A fixed width, so a value's text getting longer or shorter doesn't move the knobs. */
+.tab-knobs .ctl, .voice-tab-knobs .ctl { flex: none; width: 58px; min-width: 0; }
+.tab-knobs .ctl-label, .tab-knobs .ctl-value, .voice-tab-knobs .ctl-label, .voice-tab-knobs .ctl-value { white-space: nowrap; }
 .tab-knobs .ctl-label, .tab-knobs .ctl-value, .voice-tab-knobs .ctl-label, .voice-tab-knobs .ctl-value { font-size: 10.5px; }
 .tab-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--edge); }
-.sound-menu {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px;
-  background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 5px; box-shadow: var(--shadow);
-}
-.sound-head.is-plain .sound-menu { margin-bottom: 0; }
+/* The sound menu (filter, list, Save, More) and undo, in the page's header */
+.sound-menu { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .sound-menu .presets { gap: 6px; }
 .sound-menu .undo { padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--edge); }
 .sound-filter { display: inline-flex; align-items: center; justify-content: center; position: relative; padding: 5px 7px; min-width: 32px; }
@@ -674,7 +672,7 @@ button, input, select { font: inherit; color: inherit; }
 .voice-tab:not(.is-selected) .voice-tab-main { opacity: 0.78; }
 .voice-tab:not(.is-selected) .name-text { color: var(--ink-soft); }
 .voice-tab.is-selected {
-  margin-right: -1px; position: relative; z-index: 1; border-radius: 10px 0 0 10px;
+  margin-right: -1px; padding-right: 25px; position: relative; z-index: 1; border-radius: 10px 0 0 10px;
   border-color: color-mix(in srgb, var(--part) 32%, var(--edge)); border-left-color: var(--part); border-right-color: transparent;
   background: var(--tint);
 }
@@ -684,7 +682,7 @@ button, input, select { font: inherit; color: inherit; }
 .voice-tab-name { display: flex; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
 .voice-tab .name-text { font-size: 14px; }
 .voice-tab.is-muted .name-text { text-decoration: line-through; opacity: 0.6; }
-.voice-tab-knobs { display: flex; gap: 2px; }
+.voice-tab-knobs { display: flex; gap: 0; }
 .voice-tab-knobs .is-idle { opacity: 0.45; }
 .voice-tab .meter-bar { height: 52px; }
 .add-voice { display: flex; flex-direction: column; gap: 6px; margin: 10px 12px 0 0; }
@@ -723,13 +721,12 @@ button, input, select { font: inherit; color: inherit; }
 @media (max-width: 900px) {
   .multi-row { flex-direction: column; }
   .voice-tabs { flex: none; padding: 12px; border-radius: 0; }
-  .voice-tab, .voice-tab.is-selected { margin-right: 0; border-radius: 10px; border-right-color: inherit; }
+  .voice-tab, .voice-tab.is-selected { margin-right: 0; padding-right: 12px; border-radius: 10px; border-right-color: inherit; }
   .voice-page { border-left: 0; border-radius: 0 0 12px 12px; }
 }
 @media (max-width: 720px) {
-  .sound-head { align-items: stretch; flex-direction: column-reverse; }
-  .sound-tab { border-radius: 12px 12px 0 0; }
-  .sound-menu { margin-bottom: 0; }
+  .sound-head { align-items: stretch; flex-direction: column; }
+  .sound-menu { width: 100%; }
   .sound-menu .presets { flex: 1; }
   .sound-body { border-radius: 0 0 12px 12px; }
   .sound-pop { left: 0; width: 100%; }
@@ -745,7 +742,7 @@ button, input, select { font: inherit; color: inherit; }
 .zrects { position: absolute; inset: 0; }
 .zrect { position: absolute; box-sizing: border-box; min-width: 3px; min-height: 3px; border: 2px solid var(--part); border-radius: 3px; background: color-mix(in srgb, var(--part) 26%, transparent); overflow: hidden; }
 .zrect.is-selected { background: color-mix(in srgb, var(--part) 42%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--part) 50%, transparent); z-index: 2; }
-.zrect-tag { position: absolute; left: 3px; top: 1px; font-size: 0.6875rem; font-weight: 700; color: var(--ink); pointer-events: none; }
+.zrect-tag { position: absolute; left: 3px; right: 3px; top: 1px; font-size: 0.6875rem; font-weight: 700; color: var(--ink); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .zfade { position: absolute; pointer-events: none; }
 .zf-l { left: 0; top: 0; bottom: 0; width: var(--f); background: linear-gradient(to right, var(--field), transparent); }
 .zf-r { right: 0; top: 0; bottom: 0; width: var(--f); background: linear-gradient(to left, var(--field), transparent); }
