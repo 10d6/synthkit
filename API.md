@@ -2161,6 +2161,12 @@ autoplay rule (emulated, since headless Chromium doesn't enforce it) the first
 click must start the sound, even after something tried to start it before;
 the page must offer Connect MIDI; a (fake) MIDI keyboard must play it; and
 each parameter's `cc()` mapping must move it and show on the page.
+The first chord from the computer keyboard must start voices within 1.5 s
+of the keys; that time includes the engine's start-up (`prepare`), and the
+test reports it, with a note past 500 ms. Most of a typical start-up is
+`dsp::Reverb`'s first build of its spaces (§8b); a synth's own expensive
+`prepare` work (tables, calibrations) is worth computing ahead or once per
+process.
 
 **Commands** (built as `<name>_render`):
 
