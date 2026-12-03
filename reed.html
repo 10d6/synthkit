@@ -563,8 +563,7 @@ button, input, select { font: inherit; color: inherit; }
 /* ---- the rack: the sound header, a single voice, a multi (API.md \0000a79, \0000a75b) --------- */
 .rack { --part: var(--accent); display: flex; flex-direction: column; isolation: isolate; }
 /* The header: a tab on the left that joins the sound's page, the sound menu on the right. */
-.sound-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; }
-.sound-head.is-plain { justify-content: flex-end; margin-bottom: 12px; }
+.sound-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; }
 .sound-tab {
   position: relative; z-index: 2; top: 1px; min-width: 0;
   background: var(--panel); border: 1px solid var(--edge); border-bottom: 0;
@@ -575,14 +574,13 @@ button, input, select { font: inherit; color: inherit; }
 .tab-id { display: flex; flex-direction: column; gap: 1px; min-width: 7.5rem; max-width: 18rem; }
 .tab-kicker { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
 .tab-knobs { display: flex; align-items: flex-start; gap: 4px; }
-.tab-knobs .ctl, .voice-tab-knobs .ctl { min-width: 46px; }
+/* A fixed width, so a value's text getting longer or shorter doesn't move the knobs. */
+.tab-knobs .ctl, .voice-tab-knobs .ctl { flex: none; width: 58px; min-width: 0; }
+.tab-knobs .ctl-label, .tab-knobs .ctl-value, .voice-tab-knobs .ctl-label, .voice-tab-knobs .ctl-value { white-space: nowrap; }
 .tab-knobs .ctl-label, .tab-knobs .ctl-value, .voice-tab-knobs .ctl-label, .voice-tab-knobs .ctl-value { font-size: 10.5px; }
 .tab-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--edge); }
-.sound-menu {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px;
-  background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 5px; box-shadow: var(--shadow);
-}
-.sound-head.is-plain .sound-menu { margin-bottom: 0; }
+/* The sound menu (filter, list, Save, More) and undo, in the page's header */
+.sound-menu { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .sound-menu .presets { gap: 6px; }
 .sound-menu .undo { padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--edge); }
 .sound-filter { display: inline-flex; align-items: center; justify-content: center; position: relative; padding: 5px 7px; min-width: 32px; }
@@ -684,7 +682,7 @@ button, input, select { font: inherit; color: inherit; }
 .voice-tab:not(.is-selected) .voice-tab-main { opacity: 0.78; }
 .voice-tab:not(.is-selected) .name-text { color: var(--ink-soft); }
 .voice-tab.is-selected {
-  margin-right: -1px; position: relative; z-index: 1; border-radius: 10px 0 0 10px;
+  margin-right: -1px; padding-right: 25px; position: relative; z-index: 1; border-radius: 10px 0 0 10px;
   border-color: color-mix(in srgb, var(--part) 32%, var(--edge)); border-left-color: var(--part); border-right-color: transparent;
   background: var(--tint);
 }
@@ -694,7 +692,7 @@ button, input, select { font: inherit; color: inherit; }
 .voice-tab-name { display: flex; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
 .voice-tab .name-text { font-size: 14px; }
 .voice-tab.is-muted .name-text { text-decoration: line-through; opacity: 0.6; }
-.voice-tab-knobs { display: flex; gap: 2px; }
+.voice-tab-knobs { display: flex; gap: 0; }
 .voice-tab-knobs .is-idle { opacity: 0.45; }
 .voice-tab .meter-bar { height: 52px; }
 .add-voice { display: flex; flex-direction: column; gap: 6px; margin: 10px 12px 0 0; }
@@ -733,13 +731,12 @@ button, input, select { font: inherit; color: inherit; }
 @media (max-width: 900px) {
   .multi-row { flex-direction: column; }
   .voice-tabs { flex: none; padding: 12px; border-radius: 0; }
-  .voice-tab, .voice-tab.is-selected { margin-right: 0; border-radius: 10px; border-right-color: inherit; }
+  .voice-tab, .voice-tab.is-selected { margin-right: 0; padding-right: 12px; border-radius: 10px; border-right-color: inherit; }
   .voice-page { border-left: 0; border-radius: 0 0 12px 12px; }
 }
 @media (max-width: 720px) {
-  .sound-head { align-items: stretch; flex-direction: column-reverse; }
-  .sound-tab { border-radius: 12px 12px 0 0; }
-  .sound-menu { margin-bottom: 0; }
+  .sound-head { align-items: stretch; flex-direction: column; }
+  .sound-menu { width: 100%; }
   .sound-menu .presets { flex: 1; }
   .sound-body { border-radius: 0 0 12px 12px; }
   .sound-pop { left: 0; width: 100%; }
@@ -755,7 +752,7 @@ button, input, select { font: inherit; color: inherit; }
 .zrects { position: absolute; inset: 0; }
 .zrect { position: absolute; box-sizing: border-box; min-width: 3px; min-height: 3px; border: 2px solid var(--part); border-radius: 3px; background: color-mix(in srgb, var(--part) 26%, transparent); overflow: hidden; }
 .zrect.is-selected { background: color-mix(in srgb, var(--part) 42%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--part) 50%, transparent); z-index: 2; }
-.zrect-tag { position: absolute; left: 3px; top: 1px; font-size: 0.6875rem; font-weight: 700; color: var(--ink); pointer-events: none; }
+.zrect-tag { position: absolute; left: 3px; right: 3px; top: 1px; font-size: 0.6875rem; font-weight: 700; color: var(--ink); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .zfade { position: absolute; pointer-events: none; }
 .zf-l { left: 0; top: 0; bottom: 0; width: var(--f); background: linear-gradient(to right, var(--field), transparent); }
 .zf-r { right: 0; top: 0; bottom: 0; width: var(--f); background: linear-gradient(to left, var(--field), transparent); }
@@ -6298,6 +6295,7 @@ class LayersPanel {
     this.l = this.model.layout();
     this.build();
     this.model.onLayout((l) => { this.l = l; this.render(); });
+    this.model.onName(() => this.renderZones());
     this.render();
   }
 
@@ -6379,7 +6377,7 @@ class LayersPanel {
     };
     const keyName = (v) => skKeyLabel(v);
     this.form = h("div", { class: "zform" },
-      choice("part", "Voice", () => Array.from({ length: this.parts }, (_, i) => [String(i), `${i + 1}`]), (z) => String(z.part), (z, v) => { z.part = Number(v); }),
+      choice("part", "Voice", () => Array.from({ length: this.parts }, (_, i) => [String(i), this.voiceLabel(i)]), (z) => String(z.part), (z, v) => { z.part = Number(v); }),
       num("keyLo", "Lowest key", 0, 127, (z) => z.key[0], (z, v) => { z.key[0] = v; if (z.key[1] < v) z.key[1] = v; }, keyName),
       num("keyHi", "Highest key", 0, 127, (z) => z.key[1], (z, v) => { z.key[1] = v; if (z.key[0] > v) z.key[0] = v; }, keyName),
       num("velLo", "Softest", 1, 127, (z) => z.vel[0], (z, v) => { z.vel[0] = v; if (z.vel[1] < v) z.vel[1] = v; }),
@@ -6424,7 +6422,7 @@ class LayersPanel {
         "aria-label": this.zoneText(z, i), style: `--part:${skPartColor(z.part)};left:${(kl / 128) * 100}%;width:${(wk / 128) * 100}%;top:${((127 - vh) / 127) * 100}%;height:${(wv / 127) * 100}%` });
       const fade = (cls, frac) => { if (frac > 0) rect.append(h("i", { class: "zfade " + cls, style: `--f:${Math.min(1, frac) * 100}%` })); };
       fade("zf-l", kfi / wk); fade("zf-r", kfo / wk); fade("zf-b", vfi / wv); fade("zf-t", vfo / wv);
-      rect.append(h("span", { class: "zrect-tag", text: z.part + 1 }));
+      rect.append(h("span", { class: "zrect-tag", text: this.voiceLabel(z.part) }));
       rect.addEventListener("keydown", (e) => this.zoneKey(e, i));
       rect.addEventListener("focus", () => { if (this.sel !== i) { this.sel = i; this.syncSelection(); } });
       this.rects.append(rect);
@@ -6435,9 +6433,12 @@ class LayersPanel {
     this.syncForm();
   }
 
+  // A voice by its number and its patch's name: "1. Bass".
+  voiceLabel(p) { return `${p + 1}. ${this.model.nameOf(p) || "Init"}`; }
+
   zoneText(z, i) {
     const [kl, kh] = z.key || [0, 127], [vl, vh] = z.vel || [1, 127];
-    const bits = [`Voice ${z.part + 1}`, `${skKeyLabel(kl)}\u2013${skKeyLabel(kh)}`];
+    const bits = [this.voiceLabel(z.part), `${skKeyLabel(kl)}\u2013${skKeyLabel(kh)}`];
     if (vl > 1 || vh < 127) bits.push(`vel ${vl}\u2013${vh}`);
     if (typeof z.channel === "number") bits.push(`ch ${z.channel + 1}`);
     if (z.transpose) bits.push(`${z.transpose > 0 ? "+" : ""}${z.transpose} st`);
@@ -6830,9 +6831,9 @@ class RoomPanel {
 }
 
 // ---- rack.js
-// The rack (API.md \u00a79): the sound, under a header of its own. On the left of
-// the header is a tab that joins the sound's page below it; on the right, the
-// sound menu (the preset or sound picker, Save, More) and undo.
+// The rack (API.md \u00a79): the sound, under a tab that joins the sound's page
+// below it. (The sound menu, Save, More and undo are in the page's header,
+// app.js.)
 //
 // A single voice (SoundBar.mode "single", and every synth without multis):
 // the tab has the voice's name (with a pencil to rename it), a meter, mute,
@@ -7001,8 +7002,7 @@ function skFillPresetSelect(select, pr, entries, first) {
 
 class Rack {
   // panels: the synth's panels (Panels.build), shown on the sound's page; none
-  // for a synth's own page, whose controls follow sk.part instead (and which
-  // mounts the sound menu itself, if it wants one).
+  // for a synth's own page, whose controls follow sk.part instead.
   constructor(app, panels = null) {
     this.app = app;
     this.model = app.model;
@@ -7029,10 +7029,9 @@ class Rack {
       };
     }
 
-    // The header: the tab, and the sound menu with undo.
+    // The sound's tab.
     this.tabSlot = h("div", { class: "sound-tab" });
-    this.menuEl = panels ? h("div", { class: "sound-menu" }, (this.sound || app.presets).root, app.undoEl) : null;
-    this.head = h("div", { class: "sound-head" }, this.tabSlot, this.menuEl);
+    this.head = h("div", { class: "sound-head" }, this.tabSlot);
     this.dock = h("div", { class: "sound-dock" });
     this.popSlot = h("div", { class: "sound-pop-slot" });
     this.nav = h("nav", { class: "voice-tabs", "aria-label": "Voices" });
@@ -8317,12 +8316,10 @@ class App {
       const panelEl = panels.build(this.layout.sections ? this.layout : null);
       problems.push(...panels.problems);
       this.rack = this.rackOn ? new Rack(this, panelEl) : null;
-      // Without the rack ("voiceStrip": false): the preset menu and undo in a row of their own.
-      const plain = this.rack ? null : h("div", { class: "sound-head is-plain" }, h("div", { class: "sound-menu" }, this.presets.root, this.undoEl));
       rootEl.append(
         this.header(),
         this.banner,
-        h("main", { class: "main" }, this.rack ? this.rack.root : [plain, panelEl]),
+        h("main", { class: "main" }, this.rack ? this.rack.root : panelEl),
         this.layout.keyboard === false ? null : this.keyboard.root,
         this.toasts);
       if (this.layout.keyboard === false) this.keyboard.typing = false;
@@ -8618,13 +8615,13 @@ class App {
     // DAW sets the tempo, so they become a readout.
     if (this.host) this.keyboard.addToBar(this.tempoEl());
     else this.keyboard.addToBar(this.tempoEl(), this.midi.root);
-    // The sound's menu (presets, Save, More) and undo live in the sound header
-    // (rack.js); the top keeps the synth's name, the output and the actions.
+    // The sound menu (filter, list, Save, More) and undo sit beside the synth's
+    // name; the sound's own controls are on its tab, in the rack (rack.js).
     return h("header", { class: "top" },
       h("div", { class: "brand" },
         h("h1", { class: "synth-name", text: info.name }),
         h("span", { class: "synth-meta", text: [info.vendor, info.version && "v" + info.version].filter(Boolean).join(" ") })),
-      h("span", { class: "top-spacer" }),
+      h("div", { class: "sound-menu" }, (this.sound || this.presets).root, this.undoEl),
       this.outputEl,
       h("div", { class: "top-actions" }, this.panicEl, this.prefsBtn, this.themeBtn));
   }
