@@ -5,10 +5,13 @@
 // - under a real browser's autoplay rule, the first click starts the sound;
 //   a (fake) MIDI keyboard plays it and mapped controllers move parameters
 // - playing from the computer keyboard (or, on a synth's own page without
-//   the kit's keyboard, the page's note calls) starts voices
+//   the kit's keyboard, the page's note calls) starts voices, within 1.5 s
+//   of the keys (the engine's start-up included; the time is reported)
 // - a scenario rendered offline through the real AudioWorklet is written
 //   to <out dir>/web-render.f32 for comparison with the native renderer
 const { chromium } = require("playwright");
+// How long the first chord may take, keys to voices (start-up included).
+const FIRST_NOTE_MS = 1500;
 const fs = require("fs");
 const path = require("path");
 
@@ -50,11 +53,27 @@ async function main() {
       const typing = await page.evaluate(() => window.synthkit.app.keyboard.typing);
       if (typing) for (const k of ["a", "d", "g"]) await page.keyboard.down(k);
       else await page.evaluate(() => { for (const n of [60, 64, 67]) window.synthkit.app.noteOn(n, 100); });
-      await page.waitForTimeout(500);
-      const voices = await page.evaluate(() => window.synthkit.app.voices.textContent);
+      // The first chord: voices within FIRST_NOTE_MS of the keys (the time
+      // includes the engine's start-up, which the first keys wait for). It
+      // was a fixed 500 ms, which a synth whose start-up is most of that
+      // fails on GitHub's runners (~2x slower than a workstation): String
+      // Model's page took 510-580 ms there, mostly dsp::Reverb's first build
+      // of its spaces. Polled up to 1500 ms; the time is reported, and a
+      // start-up past 500 ms gets a note (not a failure).
+      const t0 = Date.now();
+      let voices = "";
+      for (;;) {
+        voices = await page.evaluate(() => window.synthkit.app.voices.textContent);
+        if (/^[1-9]/.test(voices) || Date.now() - t0 > FIRST_NOTE_MS) break;
+        await page.waitForTimeout(10);
+      }
+      const ms = Date.now() - t0;
       const how = typing ? "computer keyboard" : "page's note calls";
-      if (!/^[1-9]/.test(voices)) fail(`${how} didn't start voices (meter says "${voices}")`);
-      else pass(`${typing ? "computer keyboard plays" : "page's note calls play"} (${voices})`);
+      if (!/^[1-9]/.test(voices)) fail(`${how} didn't start voices within ${FIRST_NOTE_MS} ms (meter says "${voices}")`);
+      else {
+        pass(`${typing ? "computer keyboard plays" : "page's note calls play"} (${voices}, ${ms} ms after the keys)`);
+        if (ms > 500) console.log(`  note  the first chord took ${ms} ms: a slow start-up (dsp::Reverb's first build is most of it; API.md §11)`);
+      }
       if (typing) for (const k of ["a", "d", "g"]) await page.keyboard.up(k);
       else await page.evaluate(() => { for (const n of [60, 64, 67]) window.synthkit.app.noteOff(n); });
       if (kitUi) {
