@@ -2930,6 +2930,103 @@ TEST(multi_scale_steps) {
   CHECK(back.m->layout().master.scale == 0);
 }
 
+// Echo (sk.echo…): the keys again, later, as notes of their own.
+TEST(echo_plays_the_keys_later) {
+  auto echo = [](Harness& h, int time, int reps, double decay = -6, bool dry = false, bool climb = false) {
+    auto& p = h.eng->params();
+    int t = -1;
+    for (int i = 0; i < static_cast<int>(p.spec(h.param("sk.echo")).choices.size()); ++i)
+      if (p.spec(h.param("sk.echo")).choices[static_cast<std::size_t>(i)] == std::string(time == 4 ? "1/4" : time == 8 ? "1/8" : "1 bar")) t = i;
+    CHECK(t > 0);
+    p.set(h.param("sk.echo"), t);
+    p.set(h.param("sk.echoRepeats"), reps);
+    p.set(h.param("sk.echoDecay"), decay);
+    p.set(h.param("sk.echoDry"), dry ? 1 : 0);
+    p.set(h.param("sk.echoClimb"), climb ? 1 : 0);
+  };
+  // 1/4 at 120 bpm is 24000 samples. Without Dry the key itself is silent.
+  {
+    Harness h;
+    echo(h, 4, 2);
+    h.run(23000, {{0, on(60)}, {6000, off(60)}});
+    CHECK(gLog.starts.empty());
+    h.run(2000);
+    CHECK(gLog.starts.size() == 1 && gLog.starts[0].note == 60);
+    h.run(5000);                                                    // 6000 samples long, like the key
+    CHECK(h.eng->takeStats().activeVoices <= 1);
+    h.run(19000);
+    CHECK(gLog.starts.size() == 2);                                 // the second repeat, at 48000
+    CHECK(activeNow(h, 96000) == 0);
+  }
+  // Dry plays the key at once too; each repeat is Decay quieter.
+  {
+    Harness h;
+    echo(h, 4, 1, -12, true);
+    auto out = h.run(48000, {{0, on(60)}, {12000, off(60)}});
+    CHECK(gLog.starts.size() == 2);
+    CHECK_NEAR(rmsDb(out, 26000, 30000) - rmsDb(out, 2000, 6000), -12, 0.5);
+  }
+  // A bar follows the time signature (3/4 at 120: 1.5 s).
+  {
+    Harness h;
+    h.ht.timeSigNum = 3;
+    echo(h, 1, 1);
+    h.run(71000, {{0, on(60)}, {6000, off(60)}});
+    CHECK(gLog.starts.empty());
+    h.run(2000);
+    CHECK(gLog.starts.size() == 1);
+    h.run(96000);
+  }
+  // Climb: each repeat another Interval further along the key (C major, a third).
+  {
+    Harness h;
+    h.eng->params().set(h.param("sk.scale"), multiScaleIndex("Major"));
+    h.eng->params().set(h.param("sk.interval"), 2);
+    echo(h, 8, 3, 0, true, true);
+    h.run(48000, {{0, on(60)}, {3000, off(60)}});
+    std::vector<int> notes;
+    for (auto& st : gLog.starts) notes.push_back(st.note);
+    CHECK((notes == std::vector<int>{64, 64, 67, 71}));              // the key's E, then E, G, B
+    CHECK(activeNow(h, 96000) == 0);
+  }
+  // A key held longer than the echo: each repeat of the same note ends the one
+  // before, and every one stops in the end.
+  {
+    Harness h;
+    echo(h, 8, 4, -3, true);
+    h.run(60000, {{0, on(60)}, {50000, off(60)}});
+    CHECK(gLog.starts.size() == 5);
+    CHECK(h.eng->takeStats().activeVoices >= 1);
+    CHECK(activeNow(h, 120000) == 0);
+    // Keys pressed fast, over each other's echoes.
+    for (int i = 0; i < 20; ++i) h.run(1500, {{0, on(60 + (i % 3))}, {1000, off(60 + (i % 3))}});
+    CHECK(activeNow(h, 200000) == 0);
+  }
+  // All notes off (and panic) lose the echoes still to come.
+  {
+    Harness h;
+    echo(h, 4, 4);
+    h.run(2000, {{0, on(60)}, {1000, off(60)}});
+    h.eng->allNotesOff();
+    h.run(120000);
+    CHECK(gLog.starts.empty());
+    h.run(2000, {{0, on(60)}, {1000, off(60)}});
+    MidiEvent cc = CC{123, 0.f, 0};
+    h.run(2000, {{0, cc}});
+    h.run(120000);
+    CHECK(gLog.starts.empty());
+  }
+  // Echo turned off while a key is held: its echoes still end.
+  {
+    Harness h;
+    echo(h, 4, 2);
+    h.run(30000, {{0, on(60)}});
+    h.eng->params().set(h.param("sk.echo"), 0);
+    h.run(2000, {{0, off(60)}});
+    CHECK(activeNow(h, 96000) == 0 && gLog.starts.size() == 2);
+  }
+}
+
 // The patch's transpose, scale and pan (sk.transpose, sk.scale, sk.scaleKey,
 // sk.pan): every engine has them, so a voice keeps them wherever it plays.
 TEST(engine_transpose_scale_pan) {
@@ -3088,6 +3185,20 @@ TEST(multi_old_part_settings_move_into_the_patch) {
   CHECK(clipped == 1);
   CHECK(std::lround(b.get(b.find("sk.transpose"))) == -7);       // a hand-written part's transpose is its patch's
   CHECK(!r.m->save()["parts"][0].contains("level") && !r.m->save()["parts"][0].contains("scale"));
+}
+
+// A hand-written multi's part can set any of its patch's parameters, and its interval.
+TEST(multi_part_params_adjust_the_patch) {
+  MultiRig r(1);
+  auto res = r.m->load(Json::parse(R"({"format":"sk.multi","parts":[
+    {"patch":{"name":"A"},"interval":3,"params":{"sk.echo":"1/8.","sk.echoRepeats":3,"sk.pan":0.5,"nope":1,"sk.echoDry":"maybe"}}]})"));
+  CHECK(res.ok);
+  ParamStore& a = r.m->part(0).params();
+  const auto& times = a.spec(a.find("sk.echo")).choices;
+  CHECK(times[static_cast<std::size_t>(std::lround(a.get(a.find("sk.echo"))))] == "1/8.");
+  CHECK(std::lround(a.get(a.find("sk.echoRepeats"))) == 3 && std::lround(a.get(a.find("sk.interval"))) == 3);
+  CHECK_NEAR(a.get(a.find("sk.pan")), 0.5, 1e-6);
+  CHECK(res.warnings.size() == 2);                              // no "nope"; "maybe" isn't a value
 }
 
 TEST(multi_layout_is_corrected) {

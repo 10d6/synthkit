@@ -53,7 +53,7 @@ async function main() {
   check(!rs.multi && rs.mode === "single" && rs.tabs === 0 && await ev(() => !document.querySelector(".add-voice") || document.querySelector(".add-voice").offsetParent === null) &&
     await ev(() => !!document.querySelector(".rack .sound-body .panels")),
     "a single voice: its tab and the synth's panels, no voice tabs or Add voice", rs);
-  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 5, "factory multis are embedded in the page");
+  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 6, "factory multis are embedded in the page");
   check(await ev(() => !!document.querySelector("header.top .sound-menu .sound") && !!document.querySelector("header.top .sound-menu .undo") &&
     !document.querySelector(".rack .sound") && !document.querySelector(".rack .undo")),
     "the sound menu and undo are in the page's header, beside the synth's name");
@@ -312,9 +312,20 @@ async function main() {
   await page.fill('.voice-strip [aria-label="Interval, in steps"]', "2");
   await page.keyboard.press("Tab");
   check(await ivName() === "2 steps above", "a voice's own scale counts the steps instead (a pentatonic has no 3rd)", await ivName());
+  // Echo: the time, then repeats, decay, Dry and Climb once it's on.
+  check(await ev(() => document.querySelector(".voice-strip .echo-more").hidden), "Echo is off: only its time shows");
+  await page.selectOption('.voice-strip [aria-label="Echo time"]', { label: "1/8." });
+  check(await ev(() => !document.querySelector(".voice-strip .echo-more").hidden) && await ev(() => window.synthkit.model.format("sk.echo", window.synthkit.model.getIn(1, "sk.echo"))) === "1/8.",
+    "picking a time turns Echo on for the selected voice, and shows the rest");
+  await page.selectOption('.voice-strip [aria-label="Echo repeats"]', "3");
+  await page.fill('.voice-strip [aria-label="Echo decay, dB per repeat"]', "-9");
+  await page.keyboard.press("Tab");
+  await page.click(".voice-strip .voice-echo-flag >> text=Climb");
+  check(await ev(() => { const m = window.synthkit.model; return m.getIn(1, "sk.echoRepeats") === 3 && m.getIn(1, "sk.echoDecay") === -9 && m.getIn(1, "sk.echoClimb") === 1 && m.getIn(1, "sk.echoDry") === 0 && m.getIn(0, "sk.echo") === 0; }),
+    "repeats, decay and Climb set the voice's echo (and only that voice's)");
   await ev((d) => { const hi = window.synthkit.model.history; while (hi.undoStack.length > d) hi.undo(); }, depth);
-  check(await ev(() => !window.synthkit.model.layout().master && window.synthkit.model.getIn(1, "sk.interval") === 0 && window.synthkit.model.getIn(1, "sk.scale") === 0),
-    "undo takes back the key and the interval", await ev(() => [window.synthkit.model.layout().master, window.synthkit.model.getIn(1, "sk.interval")]));
+  check(await ev(() => !window.synthkit.model.layout().master && window.synthkit.model.getIn(1, "sk.interval") === 0 && window.synthkit.model.getIn(1, "sk.scale") === 0 && window.synthkit.model.getIn(1, "sk.echo") === 0),
+    "undo takes back the key, the interval and the echo", await ev(() => [window.synthkit.model.layout().master, window.synthkit.model.getIn(1, "sk.interval")]));
 
   // Renaming: the pencil, then ✓ (or Enter), ✗ (or Escape).
   await page.click(`${tab(0)} .name-edit`);

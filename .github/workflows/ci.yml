@@ -51,6 +51,9 @@ jobs:
           python3 tools/stress.py build/examples/basic/basic_render 60 --mode overlap delay.mix=0 --out stuck
           python3 tools/stress.py build/examples/basic/basic_render 40 --multi examples/basic/multis/bass-and-pad.json delay.mix=0 --out stuck
           python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap --multi examples/basic/multis/pluck-and-pad-by-velocity.json delay.mix=0 --out stuck
+          # Echo: its notes end too (the tail is long enough for the last repeats).
+          python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 sk.echo=6 sk.echoRepeats=4 sk.echoDry=1 sk.echoClimb=1 sk.interval=2 --tail 6 --out stuck
+          python3 tools/stress.py build/examples/basic/basic_render 40 --multi examples/basic/multis/pluck-echo-a-fifth-up.json --tail 6 --out stuck
           python3 tools/stress.py build/examples/reed/reed_render 30 --out stuck
       - name: Upload renders
         if: matrix.renders && always()
@@ -97,11 +100,13 @@ jobs:
           python3 web/test/compare.py web-test/web-render.f32 web-test/native.wav
       - name: Multis in the page (parts, zones, saved multis), compared with native
         run: |
-          node web/test/multi-test.cjs build-web/web/basic.html web-test/multi examples/basic/tests/multi-split.json examples/basic/tests/multi-hall.json
+          node web/test/multi-test.cjs build-web/web/basic.html web-test/multi examples/basic/tests/multi-split.json examples/basic/tests/multi-hall.json examples/basic/tests/multi-echo.json
           ./build/examples/basic/basic_render examples/basic/tests/multi-split.json --block 128 --out web-test/multi/native.wav
           python3 web/test/compare.py web-test/multi/web-render.f32 web-test/multi/native.wav
           ./build/examples/basic/basic_render examples/basic/tests/multi-hall.json --block 128 --out web-test/multi/native-hall.wav
           python3 web/test/compare.py web-test/multi/web-render-multi-hall.f32 web-test/multi/native-hall.wav
+          ./build/examples/basic/basic_render examples/basic/tests/multi-echo.json --block 128 --out web-test/multi/native-echo.wav
+          python3 web/test/compare.py web-test/multi/web-render-multi-echo.f32 web-test/multi/native-echo.wav
       - name: A synth's own page (examples/reed), compared with native
         run: |
           node web/test/page-test.cjs build-web/web/reed.html web-test/reed
