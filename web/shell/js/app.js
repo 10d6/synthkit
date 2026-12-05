@@ -234,6 +234,7 @@ class App {
       this.model.sink = this.audio.sink(() => this.model.part);
       this.banner.hidden = true;
       this.sendTransport();
+      if (this.fxBypass) this.audio.send({ t: "fxBypass", on: true });
     } catch (err) {
       console.error(err);
       this.toast(`Audio couldn't start: ${err.message}`, "error");
@@ -349,6 +350,12 @@ class App {
     this.diagBtn = h("button", { type: "button", class: "btn btn-quiet btn-icon diag-btn", title: "Diagnostics", "aria-label": "Diagnostics", "aria-haspopup": "menu",
       onclick: () => this.diag.menu(this.diagBtn) }, "▾");
     this.panicEl = h("span", { class: "panic-group" }, this.panicBtn, this.diagBtn);
+    // The A/B bypass (API.md §8): every effect off while you listen, to hear
+    // the sound dry. Not saved; lit while it's on, so a dry sound is never a surprise.
+    this.fxBypass = false;
+    this.bypassBtn = h("button", { type: "button", class: "btn btn-quiet bypass-btn", "aria-pressed": "false",
+      onclick: () => this.setFxBypass(!this.fxBypass) }, "Bypass FX");
+    this.showBypass();
     const icon = svg("svg", { viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": "true" });
     icon.append(svg("circle", { cx: 8, cy: 8, r: 6.25, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }),
                 svg("path", { d: "M8 1.75 A6.25 6.25 0 0 1 8 14.25 Z", fill: "currentColor" }));
@@ -371,6 +378,26 @@ class App {
 
   panic() { this.audio.send({ t: "panic" }); this.keyboard.clearLights(); this.diag.panicked(); }
 
+  setFxBypass(on) {
+    this.fxBypass = !!on;
+    this.audio.send({ t: "fxBypass", on: this.fxBypass });
+    this.showBypass();
+  }
+  showBypass() {
+    const b = this.bypassBtn;
+    b.setAttribute("aria-pressed", String(this.fxBypass));
+    b.classList.toggle("is-on", this.fxBypass);
+    b.title = this.fxBypass
+      ? "Effects bypassed: you're hearing the sound dry. Click to hear the effects again."
+      : "Bypass every effect (the voices' and, in a multi, the Room) to compare the sound dry. Not saved.";
+  }
+  // Whether the sound has effects to bypass: a panel with a power switch, or a multi's Room.
+  hasEffects() {
+    const powered = (list) => (list || []).some((s) => s && (s.power !== undefined || powered(s.accordion) || powered(s.sections) ||
+      (Array.isArray(s.tabs) && s.tabs.some((t) => t && powered(t.sections)))));
+    return !!(this.model.multi || (this.layout && powered(this.layout.sections)) || this.model.info.synth.fxBypass);
+  }
+
   header() {
     const info = this.model.info.synth;
     // Playing controls (tempo, MIDI) live with the keyboard. In the plugin the
@@ -385,7 +412,7 @@ class App {
         h("span", { class: "synth-meta", text: [info.vendor, info.version && "v" + info.version].filter(Boolean).join(" ") })),
       h("div", { class: "sound-menu" }, (this.sound || this.presets).root, this.undoEl),
       this.outputEl,
-      h("div", { class: "top-actions" }, this.panicEl, this.prefsBtn, this.themeBtn));
+      h("div", { class: "top-actions" }, this.hasEffects() ? this.bypassBtn : null, this.panicEl, this.prefsBtn, this.themeBtn));
   }
 
   buildBeats() {
@@ -436,6 +463,7 @@ class App {
     if (!this.host) parts.push(this.banner);
     if (!this.host && o.midi !== false && !this.midi.root.parentNode) parts.push(this.midi.root);
     if (o.tempo !== false && !this.noTempo && !this.tempoShown) parts.push(this.tempoEl());
+    if (o.bypass !== false && this.hasEffects() && !this.bypassBtn.parentNode) parts.push(this.bypassBtn);
     if (o.panic !== false && !this.panicEl.parentNode) parts.push(this.panicEl);
     if (o.space === false) this.spacePlays = false;
     this.banner.classList.add("in-hostbar");
@@ -756,6 +784,7 @@ class App {
         break;
       case "output": part = this.outputEl; break;
       case "panic": part = this.panicEl; break;
+      case "bypass": part = this.bypassBtn; break;
       case "undo": part = this.undoEl; break;
       case "theme": part = this.themeBtn; break;
       case "preferences": part = this.prefsBtn; break;

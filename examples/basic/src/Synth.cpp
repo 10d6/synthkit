@@ -35,8 +35,8 @@ struct BasicVoice : Voice {
 struct Basic : Synth {
   Param wave1, pw1, wave2, semi2, fine2, level2, subLevel, noiseLevel, drift;
   Param filterType, cutoff, reso, drive, keytrack, envAmount, filterVel;
-  Param delayMix, delayTime, delayFeedback, delayTone;
-  Param reverbMix, reverbSpace, reverbDecay;
+  Param delayOn, delayMix, delayTime, delayFeedback, delayTone;
+  Param reverbOn, reverbMix, reverbSpace, reverbDecay;
 
   void defineParams(ParamBuilder& b) override {
     const std::vector<std::string> waves = {"Saw", "Square", "Triangle", "Sine"};
@@ -59,6 +59,8 @@ struct Basic : Synth {
     envAmount = b.add("filter.env").name("Env Amount").range(-1, 1).def(0.35).modulatable().group("Filter");
     filterVel = b.add("filter.velocity").name("Velocity").range(0, 1).def(0.3).group("Filter");
 
+    // Each effect's power (the ⏻ in its panel's title: layout.json "power"). Off, it costs nothing.
+    delayOn = b.add("delay.on").name("Delay On").toggle().def(1).group("Delay");
     delayMix = b.add("delay.mix").name("Delay Mix").range(0, 1).def(0.15).modulatable().group("Delay");
     delayTime = b.add("delay.time").name("Delay Time").choices({"1/4", "1/8.", "1/8", "1/8T", "1/16"}).def(1).group("Delay");
     delayFeedback = b.add("delay.feedback").name("Feedback").range(0, 0.9).def(0.35).group("Delay");
@@ -66,6 +68,7 @@ struct Basic : Synth {
 
     std::vector<std::string> spaces;
     for (const auto& sp : dsp::kReverbSpaces) spaces.push_back(sp.name);
+    reverbOn = b.add("reverb.on").name("Reverb On").toggle().def(1).group("Reverb");
     reverbMix = b.add("reverb.mix").name("Reverb Mix").range(0, 100).def(0).unit("%").group("Reverb");
     reverbSpace = b.add("reverb.space").name("Reverb Space").choices(spaces).def(2).group("Reverb");
     reverbDecay = b.add("reverb.decay").name("Reverb Decay").range(0.25, 4).log().def(1).unit("x").group("Reverb");
@@ -112,6 +115,7 @@ struct Basic : Synth {
   dsp::Delay dl, dr;
   dsp::OnePole tl, tr, dcl, dcr;
   dsp::Smoother time;
+  dsp::FxSwitch delayFx, reverbFx;   // power and the A/B bypass, faded (API.md §8)
   float sr = 48000;
 
   // ---- global: a reverb after the delay (dsp::Reverb, API.md §8b). In a multi
@@ -131,6 +135,8 @@ struct Basic : Synth {
     dcl.set(15); dcr.set(15);
     time.prepare(sr, 60);
     time.reset(0.25f * sr);
+    delayFx.prepare(sr);
+    reverbFx.prepare(sr);
   }
 
   void processGlobal(GlobalContext& ctx, Buffer& io) override {
@@ -140,24 +146,30 @@ struct Basic : Synth {
     float fb = ctx.get(delayFeedback);
     tl.set(ctx.get(delayTone));
     tr.set(ctx.get(delayTone));
-    if (clearPending) {
+    delayFx.set(ctx.on(delayOn) && !ctx.fxBypassed());
+    const bool cleared = clearPending;
+    if (clearPending || delayFx.stopped()) {
+      // Emptied on request, or once it's off and faded: turned back on, it starts clean.
       clearPending = false;
       dl.reset();
       dr.reset();
       tl.reset(); tr.reset(); dcl.reset(); dcr.reset();   // their memory would echo too
-      ctx.post(delayCleared, {static_cast<float>(ctx.transport().beat)});
+      if (cleared) ctx.post(delayCleared, {static_cast<float>(ctx.transport().beat)});
     }
     double beats = divs[ctx.choice(delayTime)].length(ctx.transport());
     time.setTarget(static_cast<float>(std::min(2.4, beats * ctx.transport().secondsPerBeat()) * sr));
-    for (int i = 0; i < io.frames; ++i) {
-      float t = time.next();
-      float l = io.left[i], r = io.right[i];
-      // Ping-pong: left echo feeds right and vice versa.
-      float el = dl.read(t), er = dr.read(t);
-      dl.write(dcl.highpass(tl.lowpass(l + er * fb)));
-      dr.write(dcr.highpass(tr.lowpass(r * 0.3f + el * fb)));
-      io.left[i] = l + el * mix;
-      io.right[i] = r + er * mix;
+    if (delayFx.active()) {
+      for (int i = 0; i < io.frames; ++i) {
+        float t = time.next();
+        float l = io.left[i], r = io.right[i];
+        // Ping-pong: left echo feeds right and vice versa.
+        float el = dl.read(t), er = dr.read(t);
+        dl.write(dcl.highpass(tl.lowpass(l + er * fb)));
+        dr.write(dcr.highpass(tr.lowpass(r * 0.3f + el * fb)));
+        const float w = mix * delayFx.next();
+        io.left[i] = l + el * w;
+        io.right[i] = r + er * w;
+      }
     }
     processReverb(ctx, io);
   }
@@ -167,18 +179,21 @@ struct Basic : Synth {
     const bool shared = ctx.bus().shared;   // the multi's Room has this part's output
     Ramp mix = ctx.ramp(reverbMix);
     const int n = std::min(io.frames, kControlBlock);
+    // Off (or bypassed), nothing new goes in; what's ringing fades out unheard and stops.
+    reverbFx.set(ctx.on(reverbOn) && !ctx.fxBypassed());
     bool on = false;
     for (int i = 0; i < n; ++i) {
       revL[i] = io.left[i];
       revR[i] = io.right[i];
-      on = on || (!shared && mix.at(i) > 0);
+      on = on || (!shared && reverbFx.on() && mix.at(i) > 0);
     }
     const float decay = ctx.get(reverbDecay);
     dsp::Reverb::Settings st{ctx.choice(reverbSpace), decay, 1.f, 50.f, 10.f, 0.f, 80.f, 16000.f, on};
     if (!reverb.process(st, revL, revR, wetL, wetR, n)) return;   // rung out: costs nothing
     for (int i = 0; i < n; ++i) {
-      io.left[i] += mix.at(i) * 0.01f * kWet * wetL[i];
-      io.right[i] += mix.at(i) * 0.01f * kWet * wetR[i];
+      const float g = mix.at(i) * 0.01f * kWet * reverbFx.next();
+      io.left[i] += g * wetL[i];
+      io.right[i] += g * wetR[i];
     }
   }
 };

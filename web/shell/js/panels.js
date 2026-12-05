@@ -108,6 +108,13 @@ const SK_CHEVRON = () => {
   return s;
 };
 
+const SK_POWER = () => {
+  const s = svg("svg", { class: "power-icon", viewBox: "0 0 16 16", "aria-hidden": "true" });
+  s.append(svg("path", { d: "M5 4.2A5 5 0 1 0 11 4.2", fill: "none", stroke: "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }),
+    svg("path", { d: "M8 2v6", stroke: "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }));
+  return s;
+};
+
 class Panels {
   constructor(app) {
     this.app = app;
@@ -213,11 +220,36 @@ class Panels {
       sec.skOpen(typeof this.ui[key] === "boolean" ? this.ui[key] : spec.collapsed !== true, false);
     }
     if (spec.info) title.append(skInfoButton(spec.info, text));
+    if (spec.power !== undefined) this.power(sec, title, spec.power, text);
     // A button that puts the panel's controls back (reset.js); "reset": false leaves it out.
     if (spec.reset !== false && this.app.resets) {
       const g = this.groupOf(sec);
       if (g.params.length || g.shapes || g.routes || g.custom) title.append(this.app.resets.button(text, g));
     }
+  }
+
+  // "power": a toggle parameter that turns the panel's effect on and off
+  // (API.md §9): a ⏻ before its title; off, the panel's controls are greyed
+  // and the panel dims. The panel's ↺ covers it too.
+  power(sec, title, id, text) {
+    const p = this.model.param(id);
+    if (!p) { this.problems.push(`layout.json: the "${text}" panel's power "${id}" isn't a parameter.`); return; }
+    this.placed.add(p.id);
+    const name = text || p.name;
+    const btn = h("button", { type: "button", class: "power-btn", "data-param": p.id, "aria-label": `${name} on`, role: "switch",
+      onclick: (e) => { e.stopPropagation(); this.model.set(p.id, this.model.get(p.id) >= 0.5 ? 0 : 1, "ui"); } }, SK_POWER());
+    btn.addEventListener("keydown", (e) => e.stopPropagation());
+    title.prepend(btn);
+    const ids = [...sec.querySelectorAll(".controls [data-param]")].map((el) => el.dataset.param).filter((x) => x !== p.id);
+    if (this.app.enable) for (const c of ids) this.app.enable.setPower(c, p.id, `Turn on ${name} to use this.`);
+    const show = () => {
+      const on = this.model.get(p.id) >= 0.5;
+      btn.setAttribute("aria-checked", String(on));
+      btn.title = `${name} is ${on ? "on" : "off"}: click to turn it ${on ? "off" : "on"}`;
+      sec.classList.toggle("is-off", !on);
+    };
+    this.model.on(p.id, show);
+    show();
   }
 
   // What a panel's reset button covers: the parameters of its controls, and

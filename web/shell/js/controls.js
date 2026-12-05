@@ -454,6 +454,7 @@ class SkEnable {
     this.ctls = new Set();      // controls showing a parameter (or with their own rule)
     this.subs = new Map();      // param id -> Set of fns(enabled)
     this.state = new Map();     // param id -> last enabled state reported to subs
+    this.powers = new Map();    // param id -> { id, why }: its panel's power ("power" in layout.json)
     this.kitRules();
     this.model.onAny(() => this.queue());
   }
@@ -501,12 +502,24 @@ class SkEnable {
     else this.rules.set(id, { test: typeof fn === "function" ? fn : () => !!fn, why: why || "" });
     this.queue();
   }
+  // A parameter in a panel with a power switch does nothing while it's off,
+  // whatever its own rule says.
+  setPower(id, powerId, why) {
+    this.powers.set(id, { id: powerId, why });
+    this.queue();
+  }
+  powered(id) { const pw = this.powers.get(id); return !pw || this.model.get(pw.id) >= 0.5; }
   enabled(id) {
+    if (!this.powered(id)) return false;
     const r = this.rules.get(id);
     if (!r) return true;
     try { return !!r.test((x) => this.model.get(x)); } catch (err) { console.error(err); return true; }
   }
-  why(id) { const r = this.rules.get(id); return r ? r.why : ""; }
+  why(id) {
+    if (!this.powered(id)) return this.powers.get(id).why;
+    const r = this.rules.get(id);
+    return r ? r.why : "";
+  }
   attach(ctl) {
     // A control's own "enabledWhen" (in its layout entry) wins over its parameter's.
     if (ctl.opts && ctl.opts.enabledWhen !== undefined) {
@@ -520,7 +533,8 @@ class SkEnable {
   apply(ctl) {
     const r = ctl.enableRule;
     let on = true, why = "";
-    if (r) { try { on = !!r.test((x) => this.model.get(x)); } catch (err) { console.error(err); } why = r.why; }
+    if (!this.powered(ctl.p.id)) { on = false; why = this.powers.get(ctl.p.id).why; }
+    else if (r) { try { on = !!r.test((x) => this.model.get(x)); } catch (err) { console.error(err); } why = r.why; }
     else { on = this.enabled(ctl.p.id); why = this.why(ctl.p.id); }
     ctl.setEnabled(on, why);
   }

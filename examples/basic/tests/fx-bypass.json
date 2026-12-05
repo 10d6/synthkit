@@ -1,0 +1,21 @@
+{
+  "patch": "Plucks/pluck",
+  "params": { "delay.mix": 0.5, "delay.feedback": 0.6, "reverb.mix": 40 },
+  "length": 4,
+  "events": [
+    { "t": 0.0, "on": 60 }, { "t": 0.0, "on": 64 }, { "t": 0.2, "off": 60 }, { "t": 0.2, "off": 64 },
+    { "t": 1.0, "fxBypass": true },
+    { "t": 2.0, "fxBypass": false },
+    { "t": 2.1, "on": 67 }, { "t": 2.3, "off": 67 }
+  ],
+  "expect": {
+    "soundBy": 0.05,
+    "limiterBelow": 1,
+    "levelAt": [
+      { "t": 0.95, "above": -60 },
+      { "t": 1.05, "below": -100 },
+      { "t": 1.9, "below": -100 },
+      { "t": 3.0, "above": -60 }
+    ]
+  }
+}

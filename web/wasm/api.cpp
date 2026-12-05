@@ -119,6 +119,7 @@ SK_EXPORT(sk_info) const char* sk_info() {
   s["multi"] = info.features.multi;
   s["maxParts"] = gMulti ? gMulti->maxParts() : 1;
   s["tempoInPatch"] = info.features.tempoInPatch;
+  s["fxBypass"] = info.features.fxBypass;
   s["categories"] = sk::Json(info.categories);
   // Keyswitches (API.md §4) and the zone a voice gets in a multi (§5b), for the
   // keyboard, the zone editor and Add voice.
@@ -385,6 +386,8 @@ SK_EXPORT(sk_set_patch_tempo) void sk_set_patch_tempo(double bpm, int num, int d
 
 SK_EXPORT(sk_all_notes_off) void sk_all_notes_off() { if (gMulti) gMulti->allNotesOff(); else gEngine->allNotesOff(); }
 SK_EXPORT(sk_panic) void sk_panic() { if (gMulti) gMulti->panic(); else gEngine->panic(); }
+// The A/B bypass (API.md §8): every effect off while listening; not saved.
+SK_EXPORT(sk_set_fx_bypass) void sk_set_fx_bypass(int on) { if (gMulti) gMulti->setFxBypass(on != 0); else gEngine->setFxBypass(on != 0); }
 
 // Diagnostics (API.md §10a): the engine's recent events and counts, as JSON.
 // A Multi's is {"parts": [...]}; a plain engine's is put in the same form.

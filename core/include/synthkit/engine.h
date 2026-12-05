@@ -36,6 +36,7 @@ struct SynthInfo {
     int shapes = 0;
     int eventQueue = 256;
     bool tempoInPatch = false;   // the browser's tempo and time signature are saved in patches
+    bool fxBypass = false;       // its effects follow the A/B bypass (API.md §8): the page shows Bypass FX
     bool arp = false;            // the kit's arpeggiator (API.md §4b)
     bool multi = false;          // the synth can be played as a Multi: parts and zones (API.md §5b)
   } features;
@@ -94,6 +95,10 @@ class Engine {
   // For a Multi's key (API.md §5b), audio thread, before process: the key a
   // part without its own scale counts sk.interval in. Chromatic (0) by default.
   void setMultiKey(int scale, int scaleKey);
+  // The A/B bypass (API.md §8): every effect off while listening. Any thread;
+  // in effect from the next block. Not a parameter: not saved, not undone.
+  void setFxBypass(bool on);
+  bool fxBypass() const;
   void process(float* const* outs, int numOutputs, int frames,
                const MidiEvent* events, int numEvents, const HostTransport& transport,
                float* const* sends);

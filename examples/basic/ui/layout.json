@@ -92,6 +92,7 @@
     },
     {
       "title": "Delay",
+      "power": "delay.on",
       "controls": [
         {
           "param": "delay.time",
@@ -119,6 +120,7 @@
     },
     {
       "title": "Reverb",
+      "power": "reverb.on",
       "controls": [
         {
           "param": "reverb.space",

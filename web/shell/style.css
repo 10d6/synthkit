@@ -795,3 +795,14 @@ button, input, select { font: inherit; color: inherit; }
 .sk-field { padding: 6px 8px; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; font-size: 14px; min-width: 0; }
 .sk-field:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .zf[hidden] { display: none; }
+
+/* An effect panel's power switch ("power" in layout.json) and the A/B bypass. */
+.power-btn { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: 0 6px 0 -2px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--accent); cursor: pointer; vertical-align: -4px; }
+.power-btn .power-icon { width: 14px; height: 14px; }
+.power-btn[aria-checked="false"] { color: var(--ink-soft); opacity: 0.7; }
+.power-btn:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.power-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.panel.is-off > .panel-title, .panel.is-off > .panel-title .panel-toggle { color: var(--ink-soft); }
+.bypass-btn.is-on { background: var(--warn); border-color: var(--warn); color: var(--bg); }
+.bypass-btn.is-on:hover { filter: brightness(1.08); }

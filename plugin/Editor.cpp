@@ -92,12 +92,21 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
 
     web_.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
     startTimerHz(30);
+    setFxBypass(false);   // the page starts with its effects on
   }
 
   ~WebEditor() override {
+    // The A/B bypass is for listening with the window open: closing it never
+    // leaves the sound dry (in a mixdown, say).
+    setFxBypass(false);
     settings_->removeListener(settingsToken_);
     for (int part = 0; part < proc_.partCount(); ++part)
       for (int i = 0; i < proc_.paramsPerPart(); ++i) proc_.gesture(part, i, false);
+  }
+
+  void setFxBypass(bool on) {
+    if (proc_.isMulti()) proc_.multi()->setFxBypass(on);
+    else proc_.engine().setFxBypass(on);
   }
 
   void resized() override {
@@ -231,6 +240,8 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
       else if (static_cast<int>(m["to"]) >= 0) proc_.engine(juce::jlimit(0, proc_.partCount() - 1, static_cast<int>(m["to"]))).sendMessage(i, v, n);
       else
         for (int p = 0; p < (proc_.isMulti() ? proc_.multi()->layout().parts : 1); ++p) proc_.engine(p).sendMessage(i, v, n);
+    } else if (t == "fxBypass") {
+      setFxBypass(static_cast<bool>(m["on"]));
     } else if (t == "panic") {
       if (proc_.isMulti()) proc_.multi()->panic();
       else engine.panic();
