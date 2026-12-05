@@ -239,6 +239,11 @@ element.
 | `sk.transpose` | always | −48…+48 st, integer: moves every key (below) | 0 |
 | `sk.scale` | always | choices: Chromatic, then the sequencer's scales (§4b); out-of-scale keys play the nearest scale note | 0 (Chromatic) |
 | `sk.scaleKey` | always | choices: C … B, the scale's root | 0 (C) |
+| `sk.echo` | always | choices: Off, 1/32, 1/16T, 1/16, 1/8T, 1/16., 1/8, 1/4T, 1/8., 1/4, 1/2T, 1/4., 1/2, 1/2., 1 bar, 2 bars: the keys again this long after (below) | 0 (Off) |
+| `sk.echoRepeats` | always | 1…8, integer: how many echoes | 1 |
+| `sk.echoDecay` | always | −24…0 dB: each one this much quieter than the one before | −6 |
+| `sk.echoDry` | always | toggle: the key plays at once too | off |
+| `sk.echoClimb` | always | toggle: each echo `sk.interval` steps further than the one before | off |
 | `sk.interval` | always | −14…+14 steps, integer: moves every key that many steps along `sk.scale`, else a Multi's key (§5b), else semitones (below) | 0 |
 | `envN.attack` | per standard envelope | 0.0005…10 s | 0.005 (amp env), 0.01 |
 | `envN.decay` | | 0.001…20 s | 0.3 (amp env), 0.5 |
@@ -451,6 +456,29 @@ size (the kit checks this, §10).
   `sk::multiScaleNotes(scale)` gives a scale's notes, for a page to name the
   interval. Like transpose, it acts on keys as they arrive, and a key's
   note-off finds the note it started. At 0 nothing changes.
+- **Echo.** With `sk.echo` set to a time, the patch plays each key again that
+  long after, `sk.echoRepeats` times, as if the key had been pressed again
+  then: each echo is a note of its own, as long as the key was held, and
+  reaches `processEvents`, the arpeggiator and the voices like a key (it's
+  `input`, at the key's velocity). The times are note lengths at the tempo
+  (the host's, or the page's clock: §7), and a bar follows the time
+  signature. Without `sk.echoDry` only the echoes play, so in a multi a voice
+  layered over another (§5b) with an echo and an `sk.interval` echoes it at
+  that interval. With it the key plays at once too. Each echo is
+  `sk.echoDecay` dB quieter than the note before it, on `MidiEvent::gain`
+  (§5b: the level, not the timbre); the first note that sounds is at the
+  key's level. `sk.echoClimb` moves each echo `sk.interval` steps further than
+  the one before, along the same scale (with an interval of 2 in C major, C
+  echoes E, G, B: §4 *Interval*). Echo comes after the transpose, scale and
+  interval: an echo plays the note its key did, worked out when the key went
+  down, and the key's note-off ends each one as long after as it started, so
+  changing the settings or turning echo off while a key is held still ends its
+  echoes. A note that starts where one is still sounding (the same note
+  echoed while the key is still held, say) lets that one go first, so every
+  note ends. *All notes off* (CC123), CC120, *Stop all sound* and a part
+  leaving a multi drop the echoes still to come. Echo of the arpeggiator's
+  notes isn't this: the arpeggiator plays the echoes as keys. Off, nothing
+  changes.
 - **Keyswitches.** Keys in `synth.json`'s `keyswitches` range (§2) arrive
   marked `MidiEvent::keyswitch`, with their note-offs and poly pressure. They
   skip `sk.transpose` and `sk.scale` (they're the keys as played), the
@@ -1156,7 +1184,10 @@ A part is a `patch` (what `save()` writes) or a `preset` named as the factory
 presets are (`"Bass/mono-bass"`, the path under `presets/` without `.json`)
 for a hand-written multi. A part may also give `level` (dB, added to the
 patch's `master`), `pan` (added to `sk.pan`), `transpose` (semitones, added
-to `sk.transpose`), `interval` (steps, added to `sk.interval`), and `scale` (a scale's name) with
+to `sk.transpose`), `interval` (steps, added to `sk.interval`), `params` (any
+of the patch's parameters by ID: a number in real units, or text as the
+parameter shows it, so a choice by its name, `{"sk.echo": "1/8.",
+"sk.echoRepeats": 3}`; an unknown ID or value warns), and `scale` (a scale's name) with
 `scaleKey` (0 = C … 11 = B): they're applied to the part's patch as the multi
 loads, which is how a hand-written multi adjusts a preset, and how multis
 saved before these moved into the patch load. `save()` writes them into the
@@ -1216,7 +1247,9 @@ is lit (the others are darker) and joins its page on the right, both tinted
 in the voice's colour; the tab's controls stay where they are. The page has
 the voice's **strip** (a
 picker, ‹ the presets ›, *Save as new voice…*, *Own FX* and ×, and under
-them *Transpose*, *Scale* and key, and *Interval*) above the synth's panels.
+them *Transpose*, *Scale* and key, *Interval* and *Echo*) above the synth's panels.
+*Echo* is the time (*Off* first), and once it's on, the repeats (×1…×8),
+the decay (dB), and *Dry* and *Climb* (§4).
 *Interval* is `sk.interval`, with − and +, named after the interval it plays
 in the voice's key ("3rd above", "octave below"; "2 steps above" in a scale
 without seven notes, "maj 3rd above" in semitones with no key). A Chromatic
@@ -1760,9 +1793,9 @@ without multis, or a multi synth in single mode, §5b) the tab has the voice's
 name (its patch's), with a pencil that turns it into a field with ✓ and ✗
 (Enter and Escape too); a **meter**; M (mute, multi synths only); *Volume*,
 *Pan* and *Tune* (cents from A4 = 440 Hz); *Transpose* (semitones, with − and
-+), *Scale* (with its key once it isn't Chromatic) and *Interval* (steps
-along the scale, §4). These are the patch's
-`master`, `sk.pan`, `sk.a4`, `sk.transpose`, `sk.scale`, `sk.scaleKey` and `sk.interval`
++), *Scale* (with its key once it isn't Chromatic), *Interval* (steps
+along the scale, §4) and *Echo* (§4). These are the patch's
+`master`, `sk.pan`, `sk.a4`, `sk.transpose`, `sk.scale`, `sk.scaleKey`, `sk.interval` and `sk.echo…`
 (§3), so they're saved with the patch. The page is the panels below. The tab
 takes the place of the Output panel (`{ "kit": "master" }` is left out of
 the page). A **multi** (§5b) has the multi's tab, a tab per voice down the
@@ -1770,7 +1803,7 @@ left and the selected voice's page on the right. **Meters** are kept simple:
 a bar that shows the sound is there, and a light that turns red, for a moment,
 when it clips. `"voiceStrip": false` (top level) turns the rack off for a synth
 without multis: the panels are the page, with the Output panel (level, pan,
-transpose, scale, key, interval, A4).
+transpose, scale, key, interval, A4, echo).
 
 **Unsaved changes.** Before something replaces a sound that has changes not
 yet saved (picking another sound or preset, *Start from

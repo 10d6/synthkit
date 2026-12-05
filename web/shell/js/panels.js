@@ -9,7 +9,10 @@ const KIT_PANELS = {
   master: { title: "Output", controls: [["master", "Level"], ["sk.pan", "Pan"], ["sk.transpose", "Transpose"],
     ["sk.scale", "Scale", "Keeps the keys you play in a scale: a key outside it plays the nearest note of the scale (ties go down). The sequencer's own notes follow its own scale."],
     ["sk.scaleKey", "Key"], ["sk.interval", "Interval", "Moves every note this many steps along the Scale (2 is a 3rd above, major or minor as the scale has it there). With Chromatic, a step is a semitone. In a multi, a Chromatic voice counts in the multi's key."],
-    ["sk.a4", "A4"]] },
+    ["sk.a4", "A4"],
+    ["sk.echo", "Echo", "Plays your keys again this long after, in time with the tempo. Without Dry only the echoes play."],
+    ["sk.echoRepeats", "Repeats"], ["sk.echoDecay", "Decay", "Each repeat this much quieter than the one before."],
+    ["sk.echoDry", "Dry", "Also plays the key at once."], ["sk.echoClimb", "Climb", "Each repeat another Interval further."]] },
   // The arpeggiator (features.arp, API.md §4b).
   arp: { title: "Arp / Sequencer", feature: "arp.on",
     info: "Arp plays the keys you hold one after another, locked to the tempo. Sequencer lets each key play as usual and adds its own copy of the pattern below: notes at intervals from that key. Latch keeps it going after you let go; the next key you press starts afresh.",
