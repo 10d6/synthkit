@@ -1,0 +1,15 @@
+{
+  "format": "sk.multi",
+  "version": 1,
+  "synth": "sk-basic",
+  "name": "Pluck in thirds",
+  "master": { "scale": "Dorian", "key": 2 },
+  "parts": [
+    { "preset": "Plucks/pluck", "pan": -0.3 },
+    { "preset": "Plucks/pluck", "pan": 0.3, "level": -4, "interval": 2 }
+  ],
+  "zones": [
+    { "part": 0 },
+    { "part": 1 }
+  ]
+}

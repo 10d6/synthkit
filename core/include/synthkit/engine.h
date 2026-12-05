@@ -91,6 +91,9 @@ class Engine {
   // For a Multi's master tuning (API.md §5b), audio thread, before process:
   // cents added to every voice's pitch (VoiceContext::pitch, pitchHz). 0 by default.
   void setTuneOffset(float cents);
+  // For a Multi's key (API.md §5b), audio thread, before process: the key a
+  // part without its own scale counts sk.interval in. Chromatic (0) by default.
+  void setMultiKey(int scale, int scaleKey);
   void process(float* const* outs, int numOutputs, int frames,
                const MidiEvent* events, int numEvents, const HostTransport& transport,
                float* const* sends);

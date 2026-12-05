@@ -2861,6 +2861,75 @@ TEST(multi_scale_snaps_to_nearest) {
   CHECK(r.active(0) == 0);
 }
 
+// sk.interval: steps along a scale, so a third is major or minor as the key
+// has it there; a key outside the scale moves as far as the note it snaps to.
+TEST(multi_scale_steps) {
+  const int major = multiScaleIndex("Major"), minor = multiScaleIndex("Minor"), penta = multiScaleIndex("Major Pentatonic");
+  CHECK(multiScaleStep(60, 2, major, 0) == 64);                // C: a major third, E
+  CHECK(multiScaleStep(62, 2, major, 0) == 65);                // D: a minor third, F
+  CHECK(multiScaleStep(71, 4, major, 0) == 77);                // B: a diminished fifth, F
+  CHECK(multiScaleStep(64, -2, major, 0) == 60);               // a third below E: C
+  CHECK(multiScaleStep(60, 7, major, 0) == 72);                // seven steps: an octave
+  CHECK(multiScaleStep(67, 2, minor, 7) == 70);                // G minor: G to Bb
+  CHECK(multiScaleStep(61, 2, major, 0) == 65);                // C# (snaps to C): as far as C's third, +4
+  CHECK(multiScaleStep(71, 1, major, 0) == 72);                // B to C, across the octave
+  CHECK(multiScaleStep(60, 1, penta, 0) == 62 && multiScaleStep(64, 1, penta, 0) == 67);
+  CHECK(multiScaleStep(60, 5, 0, 0) == 65);                    // Chromatic: semitones
+  CHECK(multiScaleStep(60, 0, major, 0) == 60);
+
+  // In a multi: the part's interval counts in the multi's key unless its
+  // own sk.scale is set, and never moves the part's keys otherwise.
+  auto play = [&](int key, std::function<void(MultiRig&, MultiLayout&)> setup) {
+    MultiRig r(2);
+    MultiLayout l;
+    l.parts = 2;
+    l.zones = {zone(0, 0, 127), zone(1, 0, 127)};
+    setup(r, l);
+    r.m->setLayout(l);
+    gLog.starts.clear();
+    r.run(2000, {{0, on(key)}});
+    std::vector<int> notes;
+    for (auto& st : gLog.starts) notes.push_back(st.note);
+    std::sort(notes.begin(), notes.end());
+    r.run(96000, {{0, off(key)}});
+    CHECK(r.active(0) == 0 && r.active(1) == 0);
+    return notes;
+  };
+  auto third = [&](MultiRig& r, MultiLayout&) { auto& p = r.m->part(1).params(); p.set(p.find("sk.interval"), 2); };
+  auto dMajor = [](MultiLayout& l) { l.master.scale = multiScaleIndex("Major"); l.master.scaleKey = 2; };
+  CHECK((play(62, [&](MultiRig& r, MultiLayout& l) { third(r, l); }) == std::vector<int>{62, 64}));                  // no key: 2 semitones
+  CHECK((play(62, [&](MultiRig& r, MultiLayout& l) { third(r, l); dMajor(l); }) == std::vector<int>{62, 66}));       // D major: D, F#
+  CHECK((play(64, [&](MultiRig& r, MultiLayout& l) { third(r, l); dMajor(l); }) == std::vector<int>{64, 67}));       // E, G
+  CHECK((play(63, [&](MultiRig& r, MultiLayout& l) { third(r, l); dMajor(l); }) == std::vector<int>{63, 67}));       // Eb: the key isn't snapped, its third moves with D's
+  // The part's own scale wins (and keeps its keys in it, as sk.scale does).
+  CHECK((play(62, [&](MultiRig& r, MultiLayout& l) {
+    third(r, l); dMajor(l);
+    auto& p = r.m->part(1).params(); p.set(p.find("sk.scale"), minor); p.set(p.find("sk.scaleKey"), 2);
+  }) == std::vector<int>{62, 65}));                                                                                     // D minor: D, F
+
+  // The key changing while a note is held: its note-off still finds it.
+  MultiRig r(2);
+  MultiLayout l;
+  l.parts = 2;
+  l.zones = {zone(0, 0, 127), zone(1, 0, 127)};
+  dMajor(l);
+  r.m->setLayout(l);
+  r.m->part(1).params().set(r.m->part(1).params().find("sk.interval"), 2);
+  r.run(2000, {{0, on(62)}});
+  l.master.scale = minor;
+  r.m->setLayout(l);
+  r.run(96000, {{0, off(62)}});
+  CHECK(r.active(1) == 0);
+  // Saved and loaded with the layout.
+  const Json j = r.m->layoutJson();
+  CHECK(j["master"]["scale"].string() == "Minor" && j["master"]["key"].number() == 2);
+  MultiRig back(2);
+  back.m->setLayoutJson(j);
+  CHECK(back.m->layout().master.scale == minor && back.m->layout().master.scaleKey == 2);
+  CHECK(!back.m->setLayoutJson(Json::parse(R"({"master": {"scale": "Nope"}})")).empty());
+  CHECK(back.m->layout().master.scale == 0);
+}
+
 // The patch's transpose, scale and pan (sk.transpose, sk.scale, sk.scaleKey,
 // sk.pan): every engine has them, so a voice keeps them wherever it plays.
 TEST(engine_transpose_scale_pan) {

@@ -291,7 +291,8 @@ struct Core {
   std::vector<std::unique_ptr<CustomSlotBase>> customs;
 
   int pMaster = -1, pVoiceMode = -1, pGlide = -1, pBend = -1, pUnison = -1, pUniDetune = -1, pUniSpread = -1, pA4 = -1;
-  int pPan = -1, pTranspose = -1, pScale = -1, pScaleKey = -1;
+  int pPan = -1, pTranspose = -1, pScale = -1, pScaleKey = -1, pInterval = -1;
+  int multiScale = 0, multiScaleKey = 0;   // a Multi's key (setMultiKey): for sk.interval when sk.scale is Chromatic
   // The patch's transpose and scale (sk.transpose, sk.scale, sk.scaleKey),
   // applied to keys as they arrive. Each key remembers the note it started,
   // so its note-off finds it whatever the settings are by then, and a note
@@ -518,6 +519,7 @@ struct Core {
       for (int i = 0; i < detail::arpScaleCount(); ++i) scales.emplace_back(detail::arpScale(i).name);
       pScale = b.count(); b.addKit("sk.scale").name("Scale").choices(scales).group("Tuning");
       pScaleKey = b.count(); b.addKit("sk.scaleKey").name("Scale Key").choices({"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}).group("Tuning");
+      pInterval = b.count(); b.addKit("sk.interval").name("Interval").range(-14, 14).integer().def(0).unit("steps").group("Tuning");
     }
     for (int e = 1; e <= f.standardEnvelopes; ++e) {
       std::string p = "env" + std::to_string(e) + ".";
@@ -1119,9 +1121,12 @@ struct Core {
     // Stepped parameters: values[] already holds this block's setting.
     int note = std::clamp(key + static_cast<int>(std::lround(values[static_cast<std::size_t>(pTranspose)])), 0, 127);
     const int sc = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScale)]));
-    if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, static_cast<int>(std::lround(values[static_cast<std::size_t>(pScaleKey)]))), 0, 127);
-    {
-    }
+    const int sk = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScaleKey)]));
+    if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, sk), 0, 127);
+    // The interval, in steps of the patch's own scale, else of a Multi's key.
+    const int steps = static_cast<int>(std::lround(values[static_cast<std::size_t>(pInterval)]));
+    if (steps != 0)
+      note = std::clamp(sc > 0 ? multiScaleStep(note, steps, sc, sk) : multiScaleStep(note, steps, multiScale, multiScaleKey), 0, 127);
     return note;
   }
   void clearKeyMap() {
@@ -1787,6 +1792,7 @@ void Engine::process(float* const* outs, int nOut, int frames, const MidiEvent* 
 }
 void Engine::setBus(const BusInfo& bus) { core_->bus = bus; }
 void Engine::setTuneOffset(float cents) { core_->tuneOffset = static_cast<double>(cents) / 100.0; }
+void Engine::setMultiKey(int scale, int scaleKey) { core_->multiScale = scale; core_->multiScaleKey = scaleKey; }
 void Engine::allNotesOff() { core_->reqAllOff.store(1); }
 void Engine::setLimiterEnabled(bool on) { core_->limiterOn.store(on, std::memory_order_relaxed); }
 void Engine::setKeyswitchMarking(bool on) { core_->ksMark.store(on, std::memory_order_relaxed); }
