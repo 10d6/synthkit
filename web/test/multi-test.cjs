@@ -38,6 +38,31 @@ async function main() {
   await ev(() => localStorage.clear());
   await boot();
 
+  // ---- effects: a panel's power (layout "power") and the A/B bypass (API.md §8, §9) ---------
+  {
+    check(await ev(() => !!document.querySelector('.panel .power-btn[data-param="delay.on"]') && !!document.querySelector('.panel .power-btn[data-param="reverb.on"]')),
+      "the Delay and Reverb panels have a power switch in their titles");
+    check(await ev(() => ![...document.querySelectorAll(".panel-title")].some((t) => t.textContent.trim() === "More")), "the power parameters don't fall into More");
+    const depth = await ev(() => window.synthkit.model.history.undoStack.length);
+    await page.click('.power-btn[data-param="delay.on"]');
+    check(await ev(() => window.synthkit.model.get("delay.on") === 0 && document.querySelector('.power-btn[data-param="delay.on"]').getAttribute("aria-checked") === "false" &&
+      document.querySelector('.power-btn[data-param="delay.on"]').closest(".panel").classList.contains("is-off")),
+      "the power switch turns the effect off (and the panel dims)");
+    await page.waitForTimeout(50);
+    check(await ev(() => document.querySelector('.panel [data-param="delay.mix"]').classList.contains("is-disabled") &&
+      window.synthkit.app.enable.why("delay.mix") === "Turn on Delay to use this."),
+      "its controls are greyed out while it's off");
+    await ev(() => window.synthkit.model.history.undo());
+    check(await ev(() => window.synthkit.model.get("delay.on") === 1) && await ev(() => window.synthkit.model.history.undoStack.length) === depth, "undo turns it back on (it's part of the patch)");
+    // The A/B bypass: no parameter, no undo step, lit while on.
+    check(await ev(() => !!document.querySelector("header.top .bypass-btn")), "the header has Bypass FX");
+    await page.click(".bypass-btn");
+    check(await ev(() => window.synthkit.app.fxBypass === true && document.querySelector(".bypass-btn").getAttribute("aria-pressed") === "true" &&
+      window.synthkit.model.get("delay.on") === 1 && window.synthkit.model.history.undoStack.length) === depth, "Bypass FX is a listening switch: lit, nothing saved, no undo step");
+    await page.click(".bypass-btn");
+    check(await ev(() => window.synthkit.app.fxBypass === false && document.querySelector(".bypass-btn").getAttribute("aria-pressed") === "false"), "and clicks back off");
+  }
+
   // ---- the rack: a single voice ------------------------------------------------------------
   const rackState = () => ev(() => ({
     multi: document.querySelector(".rack").classList.contains("is-multi"),

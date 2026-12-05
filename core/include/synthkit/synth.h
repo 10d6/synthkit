@@ -135,6 +135,10 @@ class GlobalContext {
   // sends the part's output. Always valid; used only when bus().shared.
   const BusInfo& bus() const;
   Buffer send();
+  // The page's A/B bypass (API.md §8): true while the listener has every
+  // effect off. A synth's effects follow it (with dsp::FxSwitch); what's the
+  // sound itself (a body, a bellows) doesn't. Not saved; off by default.
+  bool fxBypassed() const;
   // Logs a finding of the synth's own into its diagnostics report (API.md §10a).
   void diag(DiagId id, int note = 0, float value = 0, int channel = 0);
   const Transport& transport() const;

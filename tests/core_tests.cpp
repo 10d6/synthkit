@@ -100,8 +100,10 @@ struct TestSynth : Synth {
   // writes its own send (here, an empty one).
   BusInfo seenBus;
   bool ownSend = false;
+  bool seenBypass = false;   // the A/B bypass (API.md §8)
   void processGlobal(GlobalContext& ctx, Buffer&) override {
     seenBus = ctx.bus();
+    seenBypass = ctx.fxBypassed();
     if (ownSend) ctx.send();
   }
   std::vector<int> lastHeld;
@@ -3360,6 +3362,91 @@ TEST(multi_bus_synth_writes_its_own_send) {
   h.synth->ownSend = true;
   h.run(1000, {{0, on(60)}});
   CHECK(!h.synth->seenBus.shared);
+}
+
+// The A/B bypass (API.md §8): the synth is told; in a multi every part is,
+// and the Room's return fades out and nothing feeds it.
+TEST(fx_bypass_is_dry) {
+  Harness h;
+  h.run(256);
+  CHECK(!h.synth->seenBypass && !h.eng->fxBypass());
+  h.eng->setFxBypass(true);
+  h.run(256);
+  CHECK(h.synth->seenBypass);
+  h.eng->setFxBypass(false);
+  h.run(256);
+  CHECK(!h.synth->seenBypass);
+
+  auto room = [](MultiLayout& l) { l.bus.on = true; l.bus.space = 2; l.bus.levelDb = 0; };
+  auto dry = busRun([](MultiLayout&) {}, 256, 48000 * 3);
+  // Bypassed from the start: exactly dry (the parts stay on the bus, so their own rooms stay off too).
+  bool told = false;
+  auto bypassed = busRun(room, 256, 48000 * 3, [&](MultiRig& r) { r.m->setFxBypass(true); });
+  CHECK(worstDiff(dry, bypassed) == 0);
+  {
+    MultiRig r(2);
+    MultiLayout l;
+    l.parts = 2;
+    l.zones = {zone(0, 0, 127)};
+    room(l);
+    r.m->setLayout(l);
+    r.m->setFxBypass(true);
+    r.run(256);
+    told = static_cast<TestSynth&>(r.m->part(0).synth()).seenBypass && static_cast<TestSynth&>(r.m->part(1).synth()).seenBypass;
+    CHECK(r.m->fxBypass());
+  }
+  CHECK(told);
+  // Bypassed while the room rings: the room fades out over one chunk (256
+  // samples here), a straight ramp from where it was, and is gone after.
+  auto rig = [&](std::unique_ptr<MultiRig>& r, bool withRoom) {
+    r = std::make_unique<MultiRig>(2, kMulti, 256);
+    MultiLayout l;
+    l.parts = 2;
+    l.zones = {zone(0, 0, 63), zone(1, 64, 127)};
+    if (withRoom) room(l);
+    r->m->setLayout(l);
+    return r->run(24000, {{0, on(60)}, {100, on(72)}, {12000, off(60)}, {12000, off(72)}});
+  };
+  std::unique_ptr<MultiRig> r1, r2, r3;
+  auto a = rig(r1, true);
+  rig(r2, true);
+  rig(r3, false);
+  CHECK(rmsDb(a, 20000, 24000) > -70);                          // the room, after the notes
+  r1->m->setFxBypass(true);
+  auto bypassedNow = r1->run(24000), roomOn = r2->run(24000), noRoom = r3->run(24000);
+  double worst = 0;
+  for (std::size_t i = 0; i < 256; ++i) {
+    const float roomPart = roomOn[i] - noRoom[i];
+    const float expect = noRoom[i] + roomPart * (1.f - static_cast<float>(i + 1) / 256.f);
+    worst = std::max(worst, static_cast<double>(std::fabs(bypassedNow[i] - expect)));
+  }
+  CHECK(worst < 1e-4);                                          // a fade, not a cut
+  CHECK(worstDiff(std::vector<float>(bypassedNow.begin() + 256, bypassedNow.end()), std::vector<float>(noRoom.begin() + 256, noRoom.end())) == 0);
+  // Back on: the room returns (fed again by new notes).
+  r1->m->setFxBypass(false);
+  auto c = r1->run(48000, {{0, on(60)}, {12000, off(60)}});
+  CHECK(rmsDb(c, 20000, 24000) > -70);
+}
+
+// dsp::FxSwitch: on is exactly 1; off fades out, says so once, and costs nothing after.
+TEST(fx_switch_fades) {
+  dsp::FxSwitch fx;
+  fx.prepare(48000, 10);                                        // 480 samples
+  CHECK(fx.active() && fx.next() == 1.f && fx.next() == 1.f);
+  fx.set(false);
+  float last = 1;
+  int n = 0;
+  bool down = true;
+  while (fx.active() && n < 2000) { const float g = fx.next(); down = down && g <= last; last = g; ++n; }
+  CHECK(down && n >= 479 && n <= 481 && fx.gain() == 0.f);
+  CHECK(fx.stopped() && !fx.stopped());
+  CHECK(!fx.active());
+  fx.set(true);
+  CHECK(fx.active() && fx.next() > 0.f && fx.next() < 0.01f);
+  for (int i = 0; i < 600; ++i) fx.next();
+  CHECK(fx.next() == 1.f && !fx.stopped());
+  fx.reset(false);
+  CHECK(!fx.active() && fx.gain() == 0.f);
 }
 
 TEST(multi_bus_saves_and_loads) {

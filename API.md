@@ -145,6 +145,7 @@ check the synth against it.
 | `modSlots` | 0 | matrix routes; also adds `sk.pitch`, `sk.level` (§6) |
 | `shapes` | 0 | drawn, tempo-locked curves (§6a) |
 | `arp` | false | the kit's arpeggiator and step sequencer, with their note and phrase envelopes (§4b) |
+| `fxBypass` | false | the synth's effects follow the A/B bypass (§8, *Effects*) though its layout has no `power` panels (a synth with its own page, say): the page shows *Bypass FX*. A layout with a `power` panel, or a multi, shows it anyway |
 | `multi` | false (`true` in the template) | the synth can be played as a Multi: parts, each one patch of the synth, with zones that split, layer and velocity-layer them (§5b). On the page, each part is a voice in the rack (§9) |
 
 ## 3. Parameters
@@ -1335,7 +1336,10 @@ room, about 10 dB under the dry sound for held notes), `decay` (×, 0.25…4),
 `size` (×, 0.5…2), `damping` (0…100), `predelayMs`, `lowCutHz` and
 `highCutHz`. Each part's `PartSettings` has `sendDb` (−120…+6, default 0:
 everything) and `ownFx`. Level, send, mute and solo changes ramp over a block.
-After the last note the room rings out and stops, costing nothing.
+After the last note the room rings out and stops, costing nothing. The A/B
+bypass (§8, *Effects*) takes the Room out too: its return fades out over a
+chunk and nothing feeds it, while the parts stay on the bus (so their own
+reverbs stay off) and the whole multi is dry.
 
 - **A part's send is post-fader.** The kit sends the part's output (after
   `processGlobal`) through the part's `master` and `sk.pan`, then its mute or
@@ -1651,6 +1655,7 @@ from the voice's or synth's `prepare`) and processes one sample per call.
 | `Adsr` | `set(attack s, decay s, sustain 0…1, release s)`, `gate(true/false)`, `next()` per sample, `level()`, `idle()`, `stage()`, `reset()`. Linear attack from the current level (no clicks on retrigger); decay and release exponential (straight lines in dB). The kit's `envN` already cover the usual case. |
 | `Lfo` | `setShape(Lfo::Shape::Sine / Triangle / Saw / Square / SampleHold)`, `setRate(hz)` + `advance(samples)`, or `syncTo(beat, periodBeats, offset)`; `value()` (or `value(rng)` for S&H), `phase()`, `reset(phase)` |
 | `Smoother` | `prepare(sampleRate, ms)`, `setTarget(v)`, `next()` per sample or `advance(n)` per block, `reset(v)`, `value()` |
+| `FxSwitch` | an effect's on/off without a click (below): `prepare(sampleRate, fadeMs = 10)` (starts on), `set(on)` once per block, `active()` (run the effect: on, or still fading), `next()` per sample (the gain for what the effect adds: exactly 1 when on), `stopped()` (true once, after it has faded out: clear the effect's memory), `on()`, `gain()`, `reset(on)` |
 | `Delay` | `prepare(sampleRate, maxSeconds)`, `write(x)` once per sample, `read(samplesAgo)` or `readSeconds(s)` (fractional, cubic interpolation), `reset()` |
 | `Rng` | `Rng(seed)` / `seed(n)`; `uniform()` [0, 1), `uniform(a, b)`, `bipolar()` [−1, 1), `integer(lo, hi)` inclusive, `chance(p)`, `normal()`, `pick({w0, w1, …})` → index by weight |
 | `Limiter` | the kit already applies one before output |
@@ -1662,6 +1667,48 @@ a seed for `Rng`), `flushDenormal(x)`, `kPi`, `kTwoPi`.
 
 A reverb (`dsp::Reverb`) is in §8b. New blocks are added to the kit when a
 second synth needs them; until then they live in the synth repo.
+
+**Effects: power and the A/B bypass.** Two kinds of switch take a synth's
+effects (delay, reverb, chorus: what's added to the sound, as opposed to the
+sound itself) out:
+
+- **Power, per effect, saved.** A toggle parameter of the synth's own
+  (Basic's `delay.on`, `reverb.on`, default on), named as a panel's `power`
+  in `layout.json` (§9): the panel gets a ⏻ before its title and its controls
+  grey out while it's off. It's in the patch, undoable and automatable like
+  any parameter.
+- **The A/B bypass, everything, not saved.** *Bypass FX* in the page's header
+  (and the plugin's window) turns every effect off while you listen, to
+  compare the sound dry: `ctx.fxBypassed()` in `GlobalContext` is true while
+  it's on. It isn't a parameter: not in patches, not an undo step, not
+  automatable, and it starts off (the plugin also turns it off when its
+  window closes, so a sound is never left dry by accident). In a multi it
+  covers every part and the shared Room (§5b). Adapters set it with
+  `Engine::setFxBypass(on)` / `Multi::setFxBypass(on)`; a render scenario
+  with an `fxBypass` event (§10).
+
+The kit can't tell which of a synth's processing is an effect (a reed
+organ's bellows and lid are in `processGlobal` too, and they're its sound),
+so the synth follows both: `dsp::FxSwitch` per effect, set from the two.
+Off and faded out, skip the effect's processing; that's where the saving
+is (Basic renders about six times faster with its delay and reverb off).
+
+```cpp
+dsp::FxSwitch delayFx;                       // prepare: delayFx.prepare(sr);
+void processGlobal(GlobalContext& ctx, Buffer& io) override {
+  delayFx.set(ctx.on(delayOn) && !ctx.fxBypassed());
+  if (delayFx.stopped()) { dl.reset(); dr.reset(); }   // faded out: turned on again, it starts clean
+  if (delayFx.active())
+    for (int i = 0; i < io.frames; ++i) {
+      const float w = mix * delayFx.next();  // a send effect: fade what it adds
+      …                                      // an insert: out = dry + (wet - dry) * next()
+    }
+}
+```
+
+At full on, `next()` is exactly 1, so adding a switch changes nothing in how
+the effect sounds. A reverb (`dsp::Reverb`) that's switched off should stop
+being fed and fade out (it then rings out unheard and goes idle by itself).
 
 ## 8a. Web Audio blocks
 
@@ -1867,6 +1914,7 @@ For now: *Warn before leaving unsaved changes* (on by default). *Cancel* or
 | `info` | text for an ⓘ icon beside the panel's title (kit panels too) |
 | `collapsed` | makes the panel fold at its title: `true` starts folded, `false` starts open |
 | `reset` | `false` leaves out the panel's reset button (below) |
+| `power` | a toggle parameter that turns the panel's effect on and off (§8, *Effects*): a ⏻ before the title; while it's off the panel's controls are greyed out (*Turn on Delay to use this.*) and the title dims. The parameter counts as placed (not in *More*), and the panel's ↺ covers it |
 
 **Grouping panels.** Besides panels, `sections` (and the lists inside these)
 can hold:
@@ -2063,7 +2111,7 @@ export function mount(sk, root) {
   |---|---|
   | `presets` | the preset menu (filter, pick, save, rename, delete, import, export); for a synth with `features.multi`, the sound menu (§5b) |
   | `keyboard` | the on-screen keyboard, wheels, pedals and knobs; computer keys play while it's on the page (`typing: false` to stop that). Its bar also takes the tempo and MIDI controls unless the page placed them (`tempo: false`, `midi: false`). `controllers: false` leaves out the pedals and knobs, for a page with controls of its own (the reed example has treadles). |
-  | `midi`, `tempo`, `output`, `panic`, `theme`, `preferences` | the Connect MIDI control, tempo controls (a readout in the plugin; `space: false` if the page uses Space itself), scope and level, Stop all sound, light/dark switch, the Preferences button (§9) |
+  | `midi`, `tempo`, `output`, `panic`, `bypass`, `theme`, `preferences` | the Connect MIDI control, tempo controls (a readout in the plugin; `space: false` if the page uses Space itself), scope and level, Stop all sound, *Bypass FX* (§8, *Effects*), light/dark switch, the Preferences button (§9) |
   | `undo` | the undo and redo buttons (§9). Ctrl/⌘+Z works on every page, mounted or not |
   | `rack` | the rack (§9): the sound's tab, and in a multi the voice tabs, *Add voice*, the selected voice's strip and the Layers and FX popovers (§5b), without the sound menu (mount `presets` for that). The page's own controls follow `sk.part`, so a voice's page shows only its strip. `multi` is the same part, by its old name |
   | `hostbar` | the host bar (below), here instead of at the top of the page |
@@ -2089,7 +2137,7 @@ export function mount(sk, root) {
   | `takeMidi(fn)` | take Web MIDI messages: when `fn(bytes)` returns `true`, the synth doesn't get that one (a page's own MIDI Learn, say). Anything else goes on |
   | `connectMidi()` | start Web MIDI without the button |
   | `transport()`, `onTransport(fn)` | the tempo the page shows: `{ bpm, num, den, playing, source }`, `source` being `daw`, `browser` or `midiClock` (§7) |
-  | `hostBar(options)` | the host bar: `{ midi, tempo, panic, space }` set to `false` leave those out (`space: false`: Space doesn't start the clock); `hostBar(false)` leaves it out entirely |
+  | `hostBar(options)` | the host bar: `{ midi, tempo, panic, bypass, space }` set to `false` leave those out (`space: false`: Space doesn't start the clock); `hostBar(false)` leaves it out entirely |
   | `start()`, `running` | start the sound (browsers need a click first; the kit also starts it on any click or key) |
   | `presets.list()`, `current()`, `load(name, kind?, category?)`, `save()`, `saveAs(name)`, `rename(name)`, `remove()`, `revert()`, `init()`, `exportFile()`, `importFile()`, `importPatch(patch)`, `onChange(fn)` | the kit's presets without its bar: `list()` gives `{ name, kind, category }`, `current()` is `{ name, kind, category, dirty }`, `kind` is `factory`, `user` or `session`, `category` is `""` for none (§5 *Categories*). `importPatch` loads a patch object the page built (from an older format, say) and saves it as one of your presets under its name, made unique; it returns `{ ok, name, error, warnings }` |
   | `presets.categories()`, `filter()`, `setFilter(category)`, `setCategory(category)` | categories (§5): the names in the bar's order (`""` for *Other*), the category the bar shows (`null` for all) and picking one (`init()` follows it), and putting the sound into a category (`""` for none; moves one of your presets straight away) |
@@ -2206,7 +2254,7 @@ Scenarios in `tests/*.json` render offline and are checked in CI:
 | `transport` | `bpm` (120), `timeSig` (`[4, 4]`), `playing` (false) |
 | `sampleRate` | default 48000 |
 | `length` / `lengthBeats` | how long to render |
-| `events` | time in seconds (`t`) or beats (`beat`); `on`/`off` (+`vel` 0–127, `ch`; an `off`'s `vel` is the key-up velocity, default 64), `cc` + `value` (0–127), `bend` (−1…1), `at` (0–127), or `msg` + `values` (a message from the page, §9b; the render splits its block there, so the result doesn't depend on block size) |
+| `events` | time in seconds (`t`) or beats (`beat`); `on`/`off` (+`vel` 0–127, `ch`; an `off`'s `vel` is the key-up velocity, default 64), `cc` + `value` (0–127), `bend` (−1…1), `at` (0–127), `msg` + `values` (a message from the page, §9b; the render splits its block there, so the result doesn't depend on block size), or `fxBypass` (`true`/`false`: the A/B bypass, §8, applied there the same way) |
 
 | Expectation | Passes when |
 |---|---|

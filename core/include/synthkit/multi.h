@@ -128,6 +128,10 @@ class Multi {
 
   void allNotesOff();  // thread-safe request, handled at the next block
   void panic();
+  // The A/B bypass (API.md §8): every part's effects and the shared Room
+  // off, so the whole sound is dry. Any thread; not saved.
+  void setFxBypass(bool on);
+  bool fxBypass() const;
 
   // The layout. Safe to change while playing: the audio thread picks the new
   // one up at the next block. A note keeps going to the parts it started on

@@ -89,6 +89,7 @@ struct TimedEvent {
   sk::MidiEvent e;
   std::string msg;            // a message from the page instead of MIDI
   std::vector<float> values;
+  int fxBypass = -1;          // the page's A/B bypass instead (0 off, 1 on)
 };
 
 struct Scenario {
@@ -185,11 +186,13 @@ Scenario parseScenario(const Json& j, const std::string& name, const fs::path& s
     } else if (ev.contains("at")) {
       te.e.type = sk::MidiEvent::Type::ChannelPressure;
       te.e.value = static_cast<float>(ev["at"].number() / 127.0);
+    } else if (ev.contains("fxBypass")) {
+      te.fxBypass = ev["fxBypass"].boolean(false) ? 1 : 0;
     } else if (ev.contains("msg")) {
       te.msg = ev["msg"].string();
       for (auto& v : ev["values"].items()) te.values.push_back(static_cast<float>(v.number()));
     } else {
-      throw std::runtime_error(name + ": event needs on/off/cc/bend/at/msg");
+      throw std::runtime_error(name + ": event needs on/off/cc/bend/at/msg/fxBypass");
     }
     s.events.push_back(te);
   }
@@ -240,6 +243,7 @@ struct Proc {
   std::function<void(float* const*, int, int, const sk::MidiEvent*, int, const sk::HostTransport&)> process;
   std::function<void()> drainParamChanges;
   std::function<sk::EngineStats()> takeStats;
+  std::function<void(bool)> setFxBypass;
 };
 
 Proc procOf(sk::Engine& e) {
@@ -250,6 +254,7 @@ Proc procOf(sk::Engine& e) {
   p.process = [&e](float* const* o, int n, int f, const sk::MidiEvent* ev, int ne, const sk::HostTransport& t) { e.process(o, n, f, ev, ne, t); };
   p.drainParamChanges = [&e] { for (int moved; e.takeParamChange(moved);) {} };
   p.takeStats = [&e] { return e.takeStats(); };
+  p.setFxBypass = [&e](bool on) { e.setFxBypass(on); };
   return p;
 }
 
@@ -261,6 +266,7 @@ Proc procOf(sk::Multi& m) {
   p.process = [&m](float* const* o, int n, int f, const sk::MidiEvent* ev, int ne, const sk::HostTransport& t) { m.process(o, n, f, ev, ne, t); };
   p.drainParamChanges = [&m] { for (int i = 0; i < m.maxParts(); ++i) for (int moved; m.part(i).takeParamChange(moved);) {} };
   p.takeStats = [&m] { return m.takeStats(); };
+  p.setFxBypass = [&m](bool on) { m.setFxBypass(on); };
   return p;
 }
 
@@ -281,7 +287,9 @@ Render render(Proc eng, const Scenario& s, const RenderOpts& o) {
   for (auto& te : s.events) {
     double sec = te.beat >= 0 ? te.beat * 60.0 / s.bpm : te.seconds;
     long at = static_cast<long>(std::llround(sec * s.sampleRate));
-    if (!te.msg.empty()) {
+    if (te.fxBypass >= 0) {
+      msgs.push_back({at, -1, {static_cast<float>(te.fxBypass)}});   // applied between blocks, like a message
+    } else if (!te.msg.empty()) {
       int idx = eng.messageIndex(te.msg);
       if (idx < 0) throw std::runtime_error(s.name + ": unknown message '" + te.msg + "'");
       msgs.push_back({at, idx, te.values});
@@ -303,7 +311,8 @@ Render render(Proc eng, const Scenario& s, const RenderOpts& o) {
   auto t0 = std::chrono::steady_clock::now();
   while (pos < total) {
     while (mi < msgs.size() && msgs[mi].sample <= pos) {
-      eng.sendMessage(msgs[mi].index, msgs[mi].values.data(), static_cast<int>(msgs[mi].values.size()));
+      if (msgs[mi].index < 0) eng.setFxBypass(msgs[mi].values[0] > 0.5f);
+      else eng.sendMessage(msgs[mi].index, msgs[mi].values.data(), static_cast<int>(msgs[mi].values.size()));
       ++mi;
     }
     long upTo = std::min<long>(block, total - pos);

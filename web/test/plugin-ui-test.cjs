@@ -110,6 +110,14 @@ async function main() {
   const label5 = await page.evaluate(() => document.querySelector(".sound-select").selectedOptions[0].textContent);
   check(Math.abs((await get("filter.cutoff")) - 260) < 1 && label5 === "Pluck" && (await sent("multi")).length === 0,
     "a project load from the DAW shows its sound (factory name recognised)", `after state: cutoff ${await get("filter.cutoff")}, "${label5}", sent ${JSON.stringify((await sent()).map((m) => m.t))}`);
+
+  // The A/B bypass (API.md §8): a message to the plugin, not a parameter.
+  await clear();
+  await page.click(".bypass-btn");
+  await page.click(".bypass-btn");
+  const byp = await sent("fxBypass");
+  check(byp.length === 2 && byp[0].on === true && byp[1].on === false && (await sent("param")).length === 0,
+    "Bypass FX tells the plugin (on, then off) and moves no parameter", JSON.stringify(await sent()));
   check(!(await page.evaluate(() => window.synthkit.app.history.canUndo)), "a project load from the DAW starts a fresh undo history", "undo steps survived a project load");
 
   // 6. Picking a preset sends the sound (one part playing it) and notes the preset for the project.

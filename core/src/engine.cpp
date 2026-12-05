@@ -232,6 +232,7 @@ SynthInfo SynthInfo::fromJson(const Json& j) {
   o.shapes = std::clamp(static_cast<int>(f["shapes"].number(0)), 0, 32);
   o.eventQueue = std::clamp(static_cast<int>(f["eventQueue"].number(o.eventQueue)), 16, 8192);
   o.tempoInPatch = f["tempoInPatch"].boolean(false);
+  o.fxBypass = f["fxBypass"].boolean(false);
   o.arp = f["arp"].boolean(false);
   o.multi = f["multi"].boolean(false);
   return s;
@@ -300,6 +301,7 @@ struct Core {
 
   int pMaster = -1, pVoiceMode = -1, pGlide = -1, pBend = -1, pUnison = -1, pUniDetune = -1, pUniSpread = -1, pA4 = -1;
   int pPan = -1, pTranspose = -1, pScale = -1, pScaleKey = -1, pInterval = -1;
+  std::atomic<bool> fxBypass{false};       // the A/B bypass (setFxBypass)
   int multiScale = 0, multiScaleKey = 0;   // a Multi's key (setMultiKey): for sk.interval when sk.scale is Chromatic
   // Echo (sk.echo…, API.md §4): the patch's keys again, later, after the
   // transpose, scale and interval and before the synth and the arpeggiator.
@@ -1878,6 +1880,7 @@ EventContext::Messages EventContext::messages() const {
 }
 double GlobalContext::sampleRate() const { return core_->sr; }
 const BusInfo& GlobalContext::bus() const { return core_->bus; }
+bool GlobalContext::fxBypassed() const { return core_->fxBypass.load(std::memory_order_relaxed); }
 Buffer GlobalContext::send() {
   const int n = std::clamp(frames_, 0, kControlBlock);
   if (!core_->sendTouched) {
@@ -1998,6 +2001,8 @@ void Engine::process(float* const* outs, int nOut, int frames, const MidiEvent* 
   core_->process(outs, nOut, frames, ev, nEv, t, sends);
 }
 void Engine::setBus(const BusInfo& bus) { core_->bus = bus; }
+void Engine::setFxBypass(bool on) { core_->fxBypass.store(on, std::memory_order_relaxed); }
+bool Engine::fxBypass() const { return core_->fxBypass.load(std::memory_order_relaxed); }
 void Engine::setTuneOffset(float cents) { core_->tuneOffset = static_cast<double>(cents) / 100.0; }
 void Engine::setMultiKey(int scale, int scaleKey) { core_->multiScale = scale; core_->multiScaleKey = scaleKey; }
 void Engine::allNotesOff() { core_->reqAllOff.store(1); }

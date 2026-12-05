@@ -198,6 +198,7 @@ struct Multi::Impl {
   bool busRinging = false;    // the reverb is still sounding (it returned true last time)
   dsp::Limiter limiter;
   std::atomic<int> reqAllOff{0}, reqPanic{0};
+  std::atomic<bool> fxBypass{false};   // the A/B bypass: every part's effects and the Room
   std::atomic<float> statPeak{0}, statLimDb{0};
   std::atomic<int> statDropped{0};
   // A key pressed again while its routes are held (API.md §4, §10a).
@@ -372,11 +373,14 @@ struct Multi::Impl {
   // reverb, added to the mix at the bus level. The reverb is fed while there's
   // something to feed it, so after the last note it rings out, stops and
   // costs nothing; with the bus off, nothing reaches it.
-  void runBus(int n, bool fed) {
-    if (!fed && !busRinging) { prevBusGain = rt->busGain; return; }
+  // Bypassed (the A/B), the Room's return fades out over the chunk and
+  // nothing feeds it: it rings out unheard and stops.
+  void runBus(int n, bool fed, bool bypassed) {
+    const float target = bypassed ? 0.f : rt->busGain;
+    if (!fed && !busRinging) { prevBusGain = target; return; }
     const BusSettings& b = rt->busSet;
     float wetL[kControlBlock], wetR[kControlBlock];
-    const float g0 = prevBusGain, g1 = rt->busGain, inv = 1.f / static_cast<float>(n);
+    const float g0 = prevBusGain, g1 = target, inv = 1.f / static_cast<float>(n);
     bool ringing = false;
     for (int at = 0; at < n; at += kControlBlock) {
       const int len = std::min(kControlBlock, n - at);
@@ -477,6 +481,8 @@ void Multi::panic() {
   impl_->reqPanic.store(1);
   for (auto& e : impl_->engines) e->panic();
 }
+void Multi::setFxBypass(bool on) { impl_->fxBypass.store(on, std::memory_order_relaxed); }
+bool Multi::fxBypass() const { return impl_->fxBypass.load(std::memory_order_relaxed); }
 
 void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* ev, int nEv, const HostTransport& host) {
   Impl& m = *impl_;
@@ -509,12 +515,14 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
     std::fill(m.busL.begin(), m.busL.begin() + n, 0.f);
     std::fill(m.busR.begin(), m.busR.begin() + n, 0.f);
     bool busFed = false;
+    const bool bypassed = m.fxBypass.load(std::memory_order_relaxed);
     for (int p = 0; p < nParts; ++p) {
       Engine& e = *m.engines[static_cast<std::size_t>(p)];
       const auto sp = static_cast<std::size_t>(p);
       e.setBus(p < m.rt->parts ? m.rt->bus[sp] : BusInfo{});
       e.setTuneOffset(m.rt->tuneCents);
       e.setMultiKey(m.rt->scale, m.rt->scaleKey);
+      e.setFxBypass(bypassed);
       if (p >= m.rt->parts) {
         if (m.drain[sp] > 0) {
           float* o[2] = {m.partL.data(), m.partR.data()};
@@ -534,7 +542,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
       const float gl0 = m.prevL[sp], gr0 = m.prevR[sp], gl1 = m.rt->gainL[sp], gr1 = m.rt->gainR[sp];
       // Its send, after its mute and solo and at its send level, ramped like them.
       const float s0 = m.prevSend[sp] * gl0, s1 = m.rt->send[sp] * gl1;
-      if (sends && (s0 > 0 || s1 > 0)) {
+      if (sends && !bypassed && (s0 > 0 || s1 > 0)) {
         busFed = true;
         const float inv = 1.f / static_cast<float>(n);
         for (int i = 0; i < n; ++i) {
@@ -572,7 +580,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
       m.prevR[static_cast<std::size_t>(p)] = m.rt->gainR[static_cast<std::size_t>(p)];
       m.prevSend[static_cast<std::size_t>(p)] = m.rt->send[static_cast<std::size_t>(p)];
     }
-    m.runBus(n, busFed);
+    m.runBus(n, busFed, bypassed);
 
     // The master level and balance, ramped over the chunk when they change.
     const float ml0 = m.prevMasterL, mr0 = m.prevMasterR, ml1 = m.rt->masterL, mr1 = m.rt->masterR;
