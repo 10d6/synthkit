@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <random>
 
 namespace {
 
@@ -295,6 +296,64 @@ int main(int argc, char** argv) {
       sk::Json::tryParse(getPluginState(*plugin), after);
       check(level >= 0 && std::fabs(after["multi"]["bus"]["level"].number(0) + 17) < 0.01,
             "the room's level automated from the host reaches the saved multi", "host room level didn't reach the multi: " + juce::String(after["multi"]["bus"].dump(0)));
+    }
+
+    // Every mix value survives a save and a load (pluginval's state test, and
+    // a DAW that saves right after automation), with the plugin's timer
+    // syncing the host's values and the layout on the message thread meanwhile.
+    {
+      const int mix0 = find("P1 Mute");   // the mix parameters: after every part's, before the VST3 wrapper's own
+      int mixN = 0;
+      auto isMix = [&](int i) {
+        const auto n = params[i]->getName(256);
+        return n.startsWith("Room ") || n.startsWith("Master ") || (n.startsWith("P") && (n.endsWith(" Mute") || n.endsWith(" Solo") || n.endsWith(" Send")));
+      };
+      while (mix0 >= 0 && mix0 + mixN < params.size() && isMix(mix0 + mixN)) ++mixN;
+      juce::MidiBuffer none;
+      auto block = [&] { buf.clear(); plugin->processBlock(buf, none); };   // a host's moves arrive with a block
+      const std::string plain = getPluginState(*plugin);
+
+      // A send on a part the multi doesn't have yet, saved before the timer has seen it.
+      const int p6 = find("P6 Send");
+      if (p6 >= 0) params[p6]->setValueNotifyingHost(0.3f);
+      block();
+      const std::string saved = getPluginState(*plugin);
+      setPluginState(*plugin, plain);
+      juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+      setPluginState(*plugin, saved);
+      juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+      check(p6 >= 0 && std::fabs(params[p6]->getValue() - 0.3f) < 1e-3f,
+            "a send on a part not in use, moved by the host and saved at once, comes back with the project",
+            "P6 Send came back as " + juce::String(p6 >= 0 ? params[p6]->getValue() : -1.f) + ", not 0.3");
+
+      // pluginval: save, set every mix value at random, load the saved state:
+      // back as saved, with the plugin's timer running in between. (A VST3
+      // host makes its state calls on the message thread, so the timer can't
+      // run during one; an AU's come on the host's thread. Processor keeps the
+      // load and the mix values together under one lock for that.)
+      setPluginState(*plugin, plain);
+      juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+      std::vector<float> before;
+      for (int k = 0; k < mixN; ++k) before.push_back(params[mix0 + k]->getValue());
+      int bad = 0, rounds = 0;
+      juce::String first;
+      std::mt19937 rng(7);
+      std::uniform_real_distribution<float> u(0.f, 1.f);
+      const std::string start = getPluginState(*plugin);
+      for (rounds = 0; rounds < 100; ++rounds) {
+        for (int k = 0; k < mixN; ++k) params[mix0 + k]->setValue(u(rng));
+        block();
+        if (rounds % 2) juce::MessageManager::getInstance()->runDispatchLoopUntil(40);   // half the time the timer sees them first
+        setPluginState(*plugin, start);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+        for (int k = 0; k < mixN; ++k)
+          if (std::fabs(params[mix0 + k]->getValue() - before[static_cast<std::size_t>(k)]) > 1e-3f) {
+            if (bad++ == 0) first = params[mix0 + k]->getName(64) + ": " + juce::String(params[mix0 + k]->getValue()) + " for " + juce::String(before[static_cast<std::size_t>(k)]);
+            break;
+          }
+      }
+      check(mixN > 0 && bad == 0, juce::String(rounds) + " rounds of random mix values put back by loading the saved state (" + juce::String(mixN) + " mix parameters)",
+            juce::String(bad) + " of " + juce::String(rounds) + " loads left a mix value wrong (first: " + first + ")");
     }
   }
 

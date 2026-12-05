@@ -196,6 +196,8 @@ jobs:
         run: tools/ci/deps.sh plugin
       - name: Build, check (plugin check, pluginval, auval) and package
         shell: bash
+        env:
+          PLUGINVAL_AU_REPEAT: 3   # about 40 s a run
         run: tools/ci/plugin.sh . basic examples/basic page/build-web/web plugin.zip
       - name: Upload
         uses: actions/upload-artifact@v6

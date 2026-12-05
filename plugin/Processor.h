@@ -172,6 +172,14 @@ class Processor : public juce::AudioProcessor, private juce::Timer {
 
   void syncMix();
   void seedMix();   // the mix parameters from the layout, after a load
+  // With engineMutex_ held: the layout takes the host's mix values that moved
+  // since they last agreed (true if any did), and the reverse after a load.
+  bool pullHostMixLocked();
+  void seedMixLocked();
+  // Mute, solo and send of the parts past the layout's (host parameters all
+  // the same, which a multi doesn't save): kept in the plugin's state.
+  sk::Json unusedMixLocked() const;
+  void applyUnusedMixLocked(const sk::Json& slots);
 
   std::unique_ptr<sk::Engine> owned_;    // a synth without features.multi
   std::unique_ptr<sk::Multi> multi_;
