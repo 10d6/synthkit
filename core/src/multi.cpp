@@ -48,6 +48,7 @@ struct Rt {
   float busGain = 0;
   float masterL = 1, masterR = 1;   // master level and balance
   float tuneCents = 0;
+  int scale = 0, scaleKey = 0;      // the multi's key
 };
 
 float sendGain(float db) { return db <= -120.f ? 0.f : dsp::dbToGain(db); }
@@ -83,6 +84,8 @@ Rt makeRt(const MultiLayout& l) {
   rt.masterL = lvl * (l.master.pan > 0 ? 1.f - l.master.pan : 1.f);
   rt.masterR = lvl * (l.master.pan < 0 ? 1.f + l.master.pan : 1.f);
   rt.tuneCents = l.master.tuneCents;
+  rt.scale = l.master.scale;
+  rt.scaleKey = l.master.scaleKey;
   return rt;
 }
 
@@ -106,6 +109,11 @@ int multiScaleIndex(const std::string& name) {
     if (name == arpScale(i).name) return i;
   return -1;
 }
+std::vector<int> multiScaleNotes(int index) {
+  if (index < 0 || index >= arpScaleCount()) return {};
+  const ArpScale& sc = arpScale(index);
+  return std::vector<int>(sc.steps, sc.steps + sc.n);
+}
 int multiScaleSnap(int note, int scale, int scaleKey) {
   if (scale <= 0 || scale >= arpScaleCount()) return note;
   const ArpScale& sc = arpScale(scale);
@@ -119,6 +127,23 @@ int multiScaleSnap(int note, int scale, int scaleKey) {
     if (dist < bestDist) { best = s; bestDist = dist; }   // ascending, so a tie keeps the lower
   }
   return std::clamp(note - d + best, 0, 127);
+}
+
+int multiScaleStep(int note, int steps, int scale, int scaleKey) {
+  if (steps == 0) return note;
+  if (scale <= 0 || scale >= arpScaleCount()) return note + steps;
+  const int key = ((scaleKey % 12) + 12) % 12;
+  // The scale note it snaps to (not clamped, so the shift is exact at the ends).
+  const int d = (((note - key) % 12) + 12) % 12;
+  const ArpScale& sc = arpScale(scale);
+  int best = 0, bestDist = 99;
+  for (int i = 0; i <= sc.n; ++i) {
+    const int s = i < sc.n ? sc.steps[i] : 12;
+    const int dist = std::abs(s - d);
+    if (dist < bestDist) { best = s; bestDist = dist; }
+  }
+  const int on = note - d + best;
+  return note + (detail::arpScalePitch(on, steps, scale, key) - on);
 }
 
 float zoneFade(int pos, int lo, int hi, int in, int out, bool linear) {
@@ -489,6 +514,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
       const auto sp = static_cast<std::size_t>(p);
       e.setBus(p < m.rt->parts ? m.rt->bus[sp] : BusInfo{});
       e.setTuneOffset(m.rt->tuneCents);
+      e.setMultiKey(m.rt->scale, m.rt->scaleKey);
       if (p >= m.rt->parts) {
         if (m.drain[sp] > 0) {
           float* o[2] = {m.partL.data(), m.partR.data()};
@@ -613,6 +639,8 @@ std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
   l.master.levelDb = std::clamp(finite(in.master.levelDb, 0.f), -120.f, 12.f);
   l.master.pan = std::clamp(finite(in.master.pan, 0.f), -1.f, 1.f);
   l.master.tuneCents = std::clamp(finite(in.master.tuneCents, 0.f), -100.f, 100.f);
+  l.master.scale = in.master.scale >= 0 && in.master.scale < arpScaleCount() ? in.master.scale : 0;
+  l.master.scaleKey = ((in.master.scaleKey % 12) + 12) % 12;
   int index = 0;
   for (Zone z : in.zones) {
     ++index;
@@ -713,7 +741,7 @@ Zone zoneFromJson(const Json& jz) {
 
 // Multis saved before a part's level, pan and scale moved into its patch
 // (master, sk.pan, sk.scale, sk.scaleKey) had them on the part, and a
-// hand-written one can give them (and transpose) to adjust a preset: fold them in.
+// hand-written one can give them (and transpose, interval) to adjust a preset: fold them in.
 void migratePart(Engine& e, const Json& jp, int p, std::vector<std::string>& warnings) {
   ParamStore& ps = e.params();
   const std::string part = "part " + std::to_string(p + 1) + ": ";
@@ -730,6 +758,9 @@ void migratePart(Engine& e, const Json& jp, int p, std::vector<std::string>& war
   const double transpose = jp["transpose"].number(0);
   const int iTr = ps.find("sk.transpose");
   if (transpose != 0 && iTr >= 0) ps.set(iTr, std::clamp(ps.get(iTr) + std::round(transpose), -48.0, 48.0));
+  const double interval = jp["interval"].number(0);
+  const int iIv = ps.find("sk.interval");
+  if (interval != 0 && iIv >= 0) ps.set(iIv, std::clamp(ps.get(iIv) + std::round(interval), -14.0, 14.0));
   const int iScale = ps.find("sk.scale"), iKey = ps.find("sk.scaleKey");
   if (jp["scale"].isString() && iScale >= 0) {
     const int i = multiScaleIndex(jp["scale"].string());
@@ -773,11 +804,15 @@ Json Multi::layoutJson() const {
     j["bus"] = jb;
   }
   const MasterSettings& ms = l.master;
-  if (ms.levelDb != 0.f || ms.pan != 0.f || ms.tuneCents != 0.f) {
+  if (ms.levelDb != 0.f || ms.pan != 0.f || ms.tuneCents != 0.f || ms.scale != 0) {
     Json jm = Json::object();
     if (ms.levelDb != 0.f) jm["level"] = ms.levelDb;
     if (ms.pan != 0.f) jm["pan"] = ms.pan;
     if (ms.tuneCents != 0.f) jm["tune"] = ms.tuneCents;
+    if (ms.scale != 0) {
+      jm["scale"] = arpScale(ms.scale).name;
+      jm["key"] = ms.scaleKey;
+    }
     j["master"] = jm;
   }
   Json zones = Json::array();
@@ -824,6 +859,12 @@ std::vector<std::string> Multi::setLayoutJson(const Json& in) {
     l.master.levelDb = static_cast<float>(jm["level"].number(0));
     l.master.pan = static_cast<float>(jm["pan"].number(0));
     l.master.tuneCents = static_cast<float>(jm["tune"].number(0));
+    if (jm["scale"].isString()) {
+      const int i = multiScaleIndex(jm["scale"].string());
+      if (i < 0) bad.push_back("master: no scale \"" + jm["scale"].string() + "\"; no key");
+      l.master.scale = std::max(i, 0);
+      l.master.scaleKey = static_cast<int>(jm["key"].number(0));
+    }
   }
   if (in["ui"].isObject()) impl_->ui = in["ui"];
   if (in["zones"].isArray()) {

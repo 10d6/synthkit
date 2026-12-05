@@ -69,14 +69,26 @@ struct MasterSettings {
   float levelDb = 0;     // -120 (silent) … +12
   float pan = 0;         // balance, -1 (left only) … +1 (right only)
   float tuneCents = 0;   // -100 … +100, added to every part's pitch
+  // The multi's key: the scale (sk.scale's list; 0 is Chromatic, no key) and
+  // its root (0 = C … 11 = B). A part whose own sk.scale is Chromatic counts
+  // its sk.interval in this key's steps; it never moves the keys played.
+  int scale = 0;
+  int scaleKey = 0;
 };
 
 // The scales a patch can be kept in (sk.scale: the sequencer's list; 0 is Chromatic).
 int multiScaleCount();
 const char* multiScaleName(int index);
 int multiScaleIndex(const std::string& name);   // -1 if there's no such scale
+// Its notes, as semitones above its key (Major: 0 2 4 5 7 9 11).
+std::vector<int> multiScaleNotes(int index);
 // Where `note` goes in that scale and key (the nearest scale note, ties down).
 int multiScaleSnap(int note, int scale, int scaleKey);
+// `note` moved `steps` steps along that scale (sk.interval): 2 is a third
+// above in a seven-note scale, major or minor as the scale has it there. A
+// note outside the scale moves as far as the scale note it snaps to, so it
+// stays outside. In Chromatic (scale 0) a step is a semitone. Not clamped.
+int multiScaleStep(int note, int steps, int scale, int scaleKey);
 
 // Everything about a multi except the patches themselves.
 struct MultiLayout {

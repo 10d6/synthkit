@@ -166,6 +166,14 @@ SK_EXPORT(sk_info) const char* sk_info() {
   sk::Json scales = sk::Json::array();
   for (int i = 0; i < sk::multiScaleCount(); ++i) scales.push(sk::multiScaleName(i));
   j["scales"] = scales;
+  // And their notes, semitones above the key, in the same order.
+  sk::Json notes = sk::Json::array();
+  for (int i = 0; i < sk::multiScaleCount(); ++i) {
+    sk::Json n = sk::Json::array();
+    for (int s : sk::multiScaleNotes(i)) n.push(s);
+    notes.push(n);
+  }
+  j["scaleNotes"] = notes;
   // The shared bus's spaces (API.md §5b, §8b), in kReverbSpaces order.
   sk::Json spaces = sk::Json::array();
   for (int i = 0; i < sk::dsp::kReverbSpaceCount; ++i) spaces.push(sk::dsp::kReverbSpaces[i].name);

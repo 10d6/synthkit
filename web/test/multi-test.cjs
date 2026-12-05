@@ -53,7 +53,7 @@ async function main() {
   check(!rs.multi && rs.mode === "single" && rs.tabs === 0 && await ev(() => !document.querySelector(".add-voice") || document.querySelector(".add-voice").offsetParent === null) &&
     await ev(() => !!document.querySelector(".rack .sound-body .panels")),
     "a single voice: its tab and the synth's panels, no voice tabs or Add voice", rs);
-  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 4, "factory multis are embedded in the page");
+  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 5, "factory multis are embedded in the page");
   check(await ev(() => !!document.querySelector("header.top .sound-menu .sound") && !!document.querySelector("header.top .sound-menu .undo") &&
     !document.querySelector(".rack .sound") && !document.querySelector(".rack .undo")),
     "the sound menu and undo are in the page's header, beside the synth's name");
@@ -61,9 +61,9 @@ async function main() {
   const order = await ev(() => {
     const t = document.querySelector(".single-tab");
     const at = (sel) => { const el = t.querySelector(sel); return el ? [...t.querySelectorAll("*")].indexOf(el) : -1; };
-    return [".name-text", ".name-edit", ".meter", ".voice-mute", '[data-param="master"]', '[data-param="sk.pan"]', '[data-param="sk.a4"]', ".voice-num", ".voice-key", ".voice-scale"].map(at);
+    return [".name-text", ".name-edit", ".meter", ".voice-mute", '[data-param="master"]', '[data-param="sk.pan"]', '[data-param="sk.a4"]', ".voice-num", ".voice-key", ".voice-scale", '[aria-label="Interval, in steps"]', ".interval-name"].map(at);
   });
-  check(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), "the single tab: name, rename, meter, M, Volume, Pan, Tune, Transpose, Scale", order);
+  check(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), "the single tab: name, rename, meter, M, Volume, Pan, Tune, Transpose, Scale, Interval", order);
   check(await ev(() => !document.querySelector(".single-tab .voice-solo") && document.querySelector(".single-tab .name-text").textContent === "Init"),
     "no Solo on a single voice; the tab shows the voice's name");
   check(await ev(() => document.querySelector('.single-tab [data-param="sk.a4"] .ctl-value').textContent === "0 ct"), "Tune reads in cents");
@@ -287,6 +287,34 @@ async function main() {
   check(await ev(() => window.synthkit.model.getIn(1, "sk.transpose")) === -12 && await ev(() => window.synthkit.model.getIn(0, "sk.transpose")) === 0,
     "the strip's Transpose sets the selected voice's patch");
   await ev(() => window.synthkit.model.history.undo());
+  // The multi's key and the voice's Interval (steps along it).
+  const ivName = () => ev(() => document.querySelector(".voice-strip .interval-name").textContent);
+  const depth = await ev(() => window.synthkit.model.history.undoStack.length);
+  await page.fill('.voice-strip [aria-label="Interval, in steps"]', "2");
+  await page.keyboard.press("Tab");
+  check(await ev(() => window.synthkit.model.getIn(1, "sk.interval")) === 2 && await ivName() === "maj 2nd above",
+    "the strip's Interval sets the voice's sk.interval; with no key, steps are semitones", await ivName());
+  check(await ev(() => document.querySelector(".multi-tab .multi-key-root").disabled), "with no key, the key note waits for a scale");
+  await page.selectOption(".multi-tab .multi-key-scale", { label: "Dorian" });
+  await page.selectOption(".multi-tab .multi-key-root", { label: "D" });
+  check(await ev(() => { const m = window.synthkit.model.layout().master || {}; return m.scale === "Dorian" && m.key === 2; }),
+    "the multi tab's Key sets the layout's master scale and key");
+  check(await ivName() === "3rd above" && await ev(() => document.querySelector(".voice-strip .voice-scale").options[0].textContent) === "Multi · D Dorian",
+    "a Chromatic voice follows the multi's key: its Interval reads as a 3rd", await ivName());
+  await page.click('.voice-strip [aria-label="Interval up a step"]');
+  await page.click('.voice-strip [aria-label="Interval up a step"]');
+  check(await ivName() === "5th above", "+ steps along the key");
+  await page.fill('.voice-strip [aria-label="Interval, in steps"]', "-7");
+  await page.keyboard.press("Tab");
+  check(await ivName() === "octave below", "seven steps down is an octave below");
+  // The voice's own scale wins.
+  await ev(() => window.synthkit.model.setIn(1, "sk.scale", window.synthkit.model.info.scales.indexOf("Major Pentatonic"), "ui"));
+  await page.fill('.voice-strip [aria-label="Interval, in steps"]', "2");
+  await page.keyboard.press("Tab");
+  check(await ivName() === "2 steps above", "a voice's own scale counts the steps instead (a pentatonic has no 3rd)", await ivName());
+  await ev((d) => { const hi = window.synthkit.model.history; while (hi.undoStack.length > d) hi.undo(); }, depth);
+  check(await ev(() => !window.synthkit.model.layout().master && window.synthkit.model.getIn(1, "sk.interval") === 0 && window.synthkit.model.getIn(1, "sk.scale") === 0),
+    "undo takes back the key and the interval", await ev(() => [window.synthkit.model.layout().master, window.synthkit.model.getIn(1, "sk.interval")]));
 
   // Renaming: the pencil, then ✓ (or Enter), ✗ (or Escape).
   await page.click(`${tab(0)} .name-edit`);

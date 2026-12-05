@@ -239,6 +239,7 @@ element.
 | `sk.transpose` | always | −48…+48 st, integer: moves every key (below) | 0 |
 | `sk.scale` | always | choices: Chromatic, then the sequencer's scales (§4b); out-of-scale keys play the nearest scale note | 0 (Chromatic) |
 | `sk.scaleKey` | always | choices: C … B, the scale's root | 0 (C) |
+| `sk.interval` | always | −14…+14 steps, integer: moves every key that many steps along `sk.scale`, else a Multi's key (§5b), else semitones (below) | 0 |
 | `envN.attack` | per standard envelope | 0.0005…10 s | 0.005 (amp env), 0.01 |
 | `envN.decay` | | 0.001…20 s | 0.3 (amp env), 0.5 |
 | `envN.sustain` | | 0…1 | 0.8 (amp env), 0.3 |
@@ -439,6 +440,17 @@ size (the kit checks this, §10).
   nothing changes. The notes the sequencer adds follow its own scale, not this
   one. A synth that wants the keys as played can read `sk.transpose` and undo
   it, or leave these off its page.
+- **Interval.** `sk.interval` then moves the note that many **steps along a
+  scale**: `sk.scale` in `sk.scaleKey` if it isn't Chromatic, else the key of
+  the Multi the engine plays in (§5b, *The key*), else Chromatic, where a step
+  is a semitone. So in C major 2 steps is a third, major from C (E) and minor
+  from D (F); 7 is an octave, −2 a third below. A note outside the scale
+  (one the multi's key doesn't move) goes as far as the scale note nearest it
+  (ties down), so it stays as far outside: C♯ in C major goes up 4, like C, to F.
+  `sk::multiScaleStep(note, steps, scale, scaleKey)` computes it and
+  `sk::multiScaleNotes(scale)` gives a scale's notes, for a page to name the
+  interval. Like transpose, it acts on keys as they arrive, and a key's
+  note-off finds the note it started. At 0 nothing changes.
 - **Keyswitches.** Keys in `synth.json`'s `keyswitches` range (§2) arrive
   marked `MidiEvent::keyswitch`, with their note-offs and poly pressure. They
   skip `sk.transpose` and `sk.scale` (they're the keys as played), the
@@ -1144,7 +1156,7 @@ A part is a `patch` (what `save()` writes) or a `preset` named as the factory
 presets are (`"Bass/mono-bass"`, the path under `presets/` without `.json`)
 for a hand-written multi. A part may also give `level` (dB, added to the
 patch's `master`), `pan` (added to `sk.pan`), `transpose` (semitones, added
-to `sk.transpose`), and `scale` (a scale's name) with
+to `sk.transpose`), `interval` (steps, added to `sk.interval`), and `scale` (a scale's name) with
 `scaleKey` (0 = C … 11 = B): they're applied to the part's patch as the multi
 loads, which is how a hand-written multi adjusts a preset, and how multis
 saved before these moved into the patch load. `save()` writes them into the
@@ -1186,7 +1198,8 @@ preset or a multi file) and Start from Init.
 
 **A multi's page.** The multi's tab (§9) has its name (the pencil renames it:
 a multi of yours where it's kept, any other until it's saved), a meter, the
-master's *Volume*, *Pan* and *Tune* (above), and two buttons: **Layers** opens
+master's *Volume*, *Pan* and *Tune* and its **Key** (*The master*, *The key*,
+below), and two buttons: **Layers** opens
 *Layers and splits* and **FX** opens the **Room**, each as a popover under the
 tab (FX is lit while the Room is on). One floats at a time and closes on a
 click elsewhere or Escape; its **pin** docks it at the top of the page, where
@@ -1202,8 +1215,13 @@ whether or not it's selected. Clicking a tab **selects** the voice: its tab
 is lit (the others are darker) and joins its page on the right, both tinted
 in the voice's colour; the tab's controls stay where they are. The page has
 the voice's **strip** (a
-picker, ‹ the presets ›, *Save as new voice…*, *Transpose*, *Scale* and key,
-*Own FX* and ×) above the synth's panels. Everything on the page (panels,
+picker, ‹ the presets ›, *Save as new voice…*, *Own FX* and ×, and under
+them *Transpose*, *Scale* and key, and *Interval*) above the synth's panels.
+*Interval* is `sk.interval`, with − and +, named after the interval it plays
+in the voice's key ("3rd above", "octave below"; "2 steps above" in a scale
+without seven notes, "maj 3rd above" in semitones with no key). A Chromatic
+voice in a multi with a key shows its *Scale* as *Multi · D Dorian*: it
+follows the multi's key (*The key*, below), and picking a scale gives it its own. Everything on the page (panels,
 modulation, the arp, undo) edits **the selected part**, so a synth's panels
 need no change for multis. **Add voice**, under the tabs, adds a preset as
 another voice layered over its keys (its **default zone**: the preset's
@@ -1251,7 +1269,8 @@ synth's own page (§9a) mounts the sound menu with
 `sk.mount(el, "presets")` and the rack with `sk.mount(el, "rack")`;
 `sk.presets` works on the selected part's patch, and `sk.part` /
 `sk.onPart(fn)` / `sk.selectPart(i)` say which part its own controls are
-editing. The scales' names are in the page's info (`scales`).
+editing. The scales' names are in the page's info (`scales`), and their
+notes, semitones above the key, in `scaleNotes`.
 
 **In the plugin** the window shows the same bar, and a synth with
 `"multi": true` becomes a multi there with nothing to change in it. The host
@@ -1340,7 +1359,25 @@ does that for its parts.) Level and balance changes ramp over a block. At the
 defaults the master changes nothing, so a multi of one part still sounds
 exactly like the engine. In a saved multi it's `"master"`, left out at its
 defaults: `"master": { "level": -3, "pan": 0.2, "tune": -5 }` (dB, −1…+1,
-cents). In the plugin it's `mix.master.level` (−60…+12 dB, off at the
+cents).
+
+**The key.** `MasterSettings::scale` and `scaleKey` are the multi's key: a
+scale from `sk.scale`'s list (0, Chromatic, is no key; the default) and its
+root, 0 = C … 11 = B. A part whose own `sk.scale` is Chromatic counts its
+`sk.interval` (§4) in the multi's key, so two parts layered over the same
+keys, one with an interval of 2, play in diatonic thirds, and changing the key
+changes them all. A part with a scale of its own counts in that instead (and,
+as `sk.scale` always does, keeps its keys in it). The multi's key itself never
+moves a key: a part at interval 0 plays what you play. (An adapter sets it on
+a plain `Engine` with `setMultiKey(scale, scaleKey)`; a Multi does that for
+its parts.) Saved in `"master"` as `"scale": "Dorian", "key": 2` (left out
+with no key); an unknown scale's name warns and leaves no key. A hand-written
+multi's part can give `"interval": 2`, added to the patch's `sk.interval` as
+`transpose` is. On the page, the multi's tab has **Key** (a note and a scale,
+*No key* first), and a voice's strip has *Interval* (below). The key isn't a
+host parameter in the plugin; it's saved with the project.
+
+In the plugin the master's level, pan and tune are `mix.master.level` (−60…+12 dB, off at the
 bottom), `mix.master.pan` and `mix.master.tune` ("Master Level"…), listed
 after the bus's.
 
@@ -1723,8 +1760,9 @@ without multis, or a multi synth in single mode, §5b) the tab has the voice's
 name (its patch's), with a pencil that turns it into a field with ✓ and ✗
 (Enter and Escape too); a **meter**; M (mute, multi synths only); *Volume*,
 *Pan* and *Tune* (cents from A4 = 440 Hz); *Transpose* (semitones, with − and
-+) and *Scale* (with its key once it isn't Chromatic). These are the patch's
-`master`, `sk.pan`, `sk.a4`, `sk.transpose`, `sk.scale` and `sk.scaleKey`
++), *Scale* (with its key once it isn't Chromatic) and *Interval* (steps
+along the scale, §4). These are the patch's
+`master`, `sk.pan`, `sk.a4`, `sk.transpose`, `sk.scale`, `sk.scaleKey` and `sk.interval`
 (§3), so they're saved with the patch. The page is the panels below. The tab
 takes the place of the Output panel (`{ "kit": "master" }` is left out of
 the page). A **multi** (§5b) has the multi's tab, a tab per voice down the
@@ -1732,7 +1770,7 @@ left and the selected voice's page on the right. **Meters** are kept simple:
 a bar that shows the sound is there, and a light that turns red, for a moment,
 when it clips. `"voiceStrip": false` (top level) turns the rack off for a synth
 without multis: the panels are the page, with the Output panel (level, pan,
-transpose, scale, key, A4).
+transpose, scale, key, interval, A4).
 
 **Unsaved changes.** Before something replaces a sound that has changes not
 yet saved (picking another sound or preset, *Start from
