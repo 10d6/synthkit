@@ -758,6 +758,20 @@ void migratePart(Engine& e, const Json& jp, int p, std::vector<std::string>& war
   const double transpose = jp["transpose"].number(0);
   const int iTr = ps.find("sk.transpose");
   if (transpose != 0 && iTr >= 0) ps.set(iTr, std::clamp(ps.get(iTr) + std::round(transpose), -48.0, 48.0));
+  // Any of the patch's parameters, by ID: a number in real units (a choice's index), or text as
+  // the parameter shows it (a choice's name: "1/8.").
+  if (jp["params"].isObject()) {
+    for (const auto& kv : jp["params"].members()) {
+      const int i = ps.find(kv.first);
+      if (i < 0) warnings.push_back(part + "no parameter \"" + kv.first + "\"");
+      else if (kv.second.isNumber()) ps.set(i, kv.second.number(0));
+      else {
+        double v = 0;
+        if (kv.second.isString() && ps.spec(i).parse(kv.second.string(), v)) ps.set(i, v);
+        else warnings.push_back(part + "\"" + kv.first + "\": not a value it can take");
+      }
+    }
+  }
   const double interval = jp["interval"].number(0);
   const int iIv = ps.find("sk.interval");
   if (interval != 0 && iIv >= 0) ps.set(iIv, std::clamp(ps.get(iIv) + std::round(interval), -14.0, 14.0));

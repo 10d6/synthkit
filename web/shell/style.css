@@ -617,6 +617,11 @@ button, input, select { font: inherit; color: inherit; }
 .play-fields { display: flex; flex-direction: column; gap: 5px; }
 .voice-strip .play-fields { flex-direction: row; flex-wrap: wrap; gap: 6px 18px; flex-basis: 100%; }
 .play-field { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-soft); }
+.echo-more { display: inline-flex; align-items: center; gap: 6px; }
+.echo-more[hidden] { display: none; }
+.voice-echo-decay { width: 3.6em; text-align: right; }
+.play-unit { font-size: 11px; color: var(--ink-soft); margin-left: -3px; }
+.voice-echo-flag { height: 24px; }
 .interval-name { min-width: 5.5em; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
 .multi-key { align-self: center; }
 @media (max-width: 720px) { .multi-tab .multi-key { order: 10; flex-basis: 100%; } }

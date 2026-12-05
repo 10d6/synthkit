@@ -283,6 +283,14 @@ struct Slot {
 
 enum Mode { Poly = 0, Mono = 1, Legato = 2 };
 
+// sk.echo's times, after Off: beats, or bars (of the time signature).
+struct EchoTime { const char* name; double beats; bool bars; };
+constexpr EchoTime kEchoTimes[] = {
+    {"1/32", 0.125, false}, {"1/16T", 1.0 / 6.0, false}, {"1/16", 0.25, false}, {"1/8T", 1.0 / 3.0, false}, {"1/16.", 0.375, false},
+    {"1/8", 0.5, false},    {"1/4T", 2.0 / 3.0, false},  {"1/8.", 0.75, false}, {"1/4", 1.0, false},        {"1/2T", 4.0 / 3.0, false},
+    {"1/4.", 1.5, false},   {"1/2", 2.0, false},         {"1/2.", 3.0, false},  {"1 bar", 1.0, true},       {"2 bars", 2.0, true}};
+constexpr int kEchoTimeCount = static_cast<int>(sizeof(kEchoTimes) / sizeof(kEchoTimes[0]));
+
 struct Core {
   std::unique_ptr<Synth> synth;
   SynthInfo info;
@@ -293,6 +301,23 @@ struct Core {
   int pMaster = -1, pVoiceMode = -1, pGlide = -1, pBend = -1, pUnison = -1, pUniDetune = -1, pUniSpread = -1, pA4 = -1;
   int pPan = -1, pTranspose = -1, pScale = -1, pScaleKey = -1, pInterval = -1;
   int multiScale = 0, multiScaleKey = 0;   // a Multi's key (setMultiKey): for sk.interval when sk.scale is Chromatic
+  // Echo (sk.echo…, API.md §4): the patch's keys again, later, after the
+  // transpose, scale and interval and before the synth and the arpeggiator.
+  int pEcho = -1, pEchoRepeats = -1, pEchoDecay = -1, pEchoDry = -1, pEchoClimb = -1;
+  static constexpr int kEchoMax = 8;            // repeats
+  static constexpr int kEchoQueue = 1024;       // scheduled notes
+  struct EchoEv { uint64_t at; MidiEvent e; uint32_t id; };
+  // A key held while its echoes are under way: the notes it started and
+  // when, so its note-off ends each one as long after as it began.
+  struct EchoKey { bool on = false; uint8_t count = 0; std::array<int8_t, kEchoMax + 1> notes{}; std::array<uint32_t, kEchoMax + 1> ids{}; std::array<uint64_t, kEchoMax + 1> delay{}; };
+  std::vector<EchoEv> echoQ = std::vector<EchoEv>(kEchoQueue);
+  int echoCount = 0, echoReserved = 0, echoHeld = 0;   // queued; note-offs promised to held keys; held keys
+  std::vector<EchoKey> echoKeys = std::vector<EchoKey>(16 * 128);
+  std::vector<uint32_t> echoOwner = std::vector<uint32_t>(16 * 128, 0);   // which note started the sound on a note (0: none)
+  uint32_t echoGen = 0;
+  std::vector<MidiEvent> echoTmp;
+  std::vector<EchoEv> echoDue = std::vector<EchoEv>(kEchoQueue);
+  uint32_t echoId() { if (++echoGen == 0) ++echoGen; return echoGen; }
   // The patch's transpose and scale (sk.transpose, sk.scale, sk.scaleKey),
   // applied to keys as they arrive. Each key remembers the note it started,
   // so its note-off finds it whatever the settings are by then, and a note
@@ -521,6 +546,15 @@ struct Core {
       pScaleKey = b.count(); b.addKit("sk.scaleKey").name("Scale Key").choices({"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}).group("Tuning");
       pInterval = b.count(); b.addKit("sk.interval").name("Interval").range(-14, 14).integer().def(0).unit("steps").group("Tuning");
     }
+    {
+      std::vector<std::string> times{"Off"};
+      for (const auto& t : kEchoTimes) times.emplace_back(t.name);
+      pEcho = b.count(); b.addKit("sk.echo").name("Echo").choices(times).group("Echo");
+      pEchoRepeats = b.count(); b.addKit("sk.echoRepeats").name("Echo Repeats").range(1, kEchoMax).integer().def(1).group("Echo");
+      pEchoDecay = b.count(); b.addKit("sk.echoDecay").name("Echo Decay").range(-24, 0).def(-6).unit("dB").smoothing(0).group("Echo");   // read as each key starts
+      pEchoDry = b.count(); b.addKit("sk.echoDry").name("Echo Dry").toggle().def(0).group("Echo");
+      pEchoClimb = b.count(); b.addKit("sk.echoClimb").name("Echo Climb").toggle().def(0).group("Echo");
+    }
     for (int e = 1; e <= f.standardEnvelopes; ++e) {
       std::string p = "env" + std::to_string(e) + ".";
       std::string n = "Env " + std::to_string(e) + " ";
@@ -596,6 +630,7 @@ struct Core {
     sendL.assign(static_cast<std::size_t>(maxBlock), 0);
     sendR.assign(static_cast<std::size_t>(maxBlock), 0);
     inEv.assign(1024, {});
+    echoTmp.assign(inEv.size(), {});
     ccMoves.assign(inEv.size(), {});
     outEv.assign(static_cast<std::size_t>(1024 + info.features.eventQueue), {});
     for (auto& sl : slots) {
@@ -763,10 +798,12 @@ struct Core {
       arp.reset();
       sequencer.reset();
       clearKeyMap();
+      clearEcho();
     }
     if (reqAllOff.exchange(0)) {
       allNotesOff();
       clearKeyMap();
+      clearEcho();
       arp.requestAllOff();
       sequencer.requestAllOff();
     }
@@ -801,6 +838,12 @@ struct Core {
         for (auto& r : ccRoutes)
           if (r.cc == e.cc && ccMoveCount < static_cast<int>(ccMoves.size()))
             ccMoves[static_cast<std::size_t>(ccMoveCount++)] = {e.sample, r.param, store->spec(r.param).fromNorm(r.nlo + (r.nhi - r.nlo) * e.value)};
+    }
+
+    // Echo (API.md §4): at its default (Off) with nothing under way, nothing changes.
+    {
+      const int et = static_cast<int>(std::lround(values[static_cast<std::size_t>(pEcho)]));
+      if (et > 0 || echoBusy()) runEcho(n);
     }
 
     outCount = 0;
@@ -1125,9 +1168,173 @@ struct Core {
     if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, sk), 0, 127);
     // The interval, in steps of the patch's own scale, else of a Multi's key.
     const int steps = static_cast<int>(std::lround(values[static_cast<std::size_t>(pInterval)]));
-    if (steps != 0)
-      note = std::clamp(sc > 0 ? multiScaleStep(note, steps, sc, sk) : multiScaleStep(note, steps, multiScale, multiScaleKey), 0, 127);
-    return note;
+    return stepInKey(note, steps);
+  }
+  // `steps` along the patch's scale, else the Multi's key (sk.interval).
+  int stepInKey(int note, int steps) const {
+    if (steps == 0) return note;
+    const int sc = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScale)]));
+    const int sk = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScaleKey)]));
+    return std::clamp(sc > 0 ? multiScaleStep(note, steps, sc, sk) : multiScaleStep(note, steps, multiScale, multiScaleKey), 0, 127);
+  }
+
+  // Echo: the keys (as mapKey left them) again, later, each a note of its own.
+  // Runs while echo is on, or while echoes are still due or keys holding them.
+  bool echoBusy() const { return echoHeld > 0 || echoCount > 0; }
+  void clearEcho() {
+    echoCount = echoReserved = echoHeld = 0;
+    for (auto& k : echoKeys) k.on = false;
+    std::fill(echoOwner.begin(), echoOwner.end(), 0u);
+  }
+  void runEcho(int n) {
+    const uint64_t now = samplesDone + static_cast<uint64_t>(blockOffset);
+    const int time = static_cast<int>(std::lround(values[static_cast<std::size_t>(pEcho)]));
+    const bool echoOn = time > 0 && time <= kEchoTimeCount;
+    int m = 0;
+    const int cap = static_cast<int>(echoTmp.size());
+    auto push = [&](const MidiEvent& e) {
+      if (m < cap) echoTmp[static_cast<std::size_t>(m++)] = e;
+      else statDropped.fetch_add(1);
+    };
+    // A note starting: one already sounding there (an earlier echo, or the
+    // same note again) is let go first, so each note-off ends its own note.
+    auto start = [&](MidiEvent e, uint32_t id) {
+      uint32_t& own = echoOwner[static_cast<std::size_t>((e.channel & 15) * 128 + (e.note & 127))];
+      if (own != 0) {
+        MidiEvent off = e;
+        off.type = MidiEvent::Type::NoteOff;
+        off.vel = 0;
+        push(off);
+      }
+      own = id;
+      push(e);
+    };
+    auto stop = [&](const MidiEvent& e, uint32_t id) {
+      uint32_t& own = echoOwner[static_cast<std::size_t>((e.channel & 15) * 128 + (e.note & 127))];
+      if (own != id) return;   // ended already, by a later note there
+      own = 0;
+      push(e);
+    };
+    auto later = [&](uint64_t at, const MidiEvent& e, uint32_t id) {
+      if (echoCount >= kEchoQueue) { statDropped.fetch_add(1); return; }
+      echoQ[static_cast<std::size_t>(echoCount++)] = {at, e, id};
+    };
+    // A held key's notes end: now for the one that started at once, later for each echo.
+    auto release = [&](EchoKey& k, const MidiEvent& like) {
+      for (int c = 0; c < k.count; ++c) {
+        MidiEvent off = like;
+        off.type = MidiEvent::Type::NoteOff;
+        off.note = k.notes[static_cast<std::size_t>(c)];
+        const uint32_t id = k.ids[static_cast<std::size_t>(c)];
+        const uint64_t d = k.delay[static_cast<std::size_t>(c)];
+        if (d == 0) stop(off, id);
+        else { later(now + static_cast<uint64_t>(like.sample) + d, off, id); --echoReserved; }
+      }
+      k.on = false;
+      --echoHeld;
+    };
+    // What's due in this block, taken out of the queue in time order (stable).
+    int nDue = 0;
+    auto takeDue = [&] {
+      nDue = 0;
+      int w = 0;
+      for (int q = 0; q < echoCount; ++q) {
+        const EchoEv& ev = echoQ[static_cast<std::size_t>(q)];
+        if (ev.at < now + static_cast<uint64_t>(n)) {
+          int j = nDue++;
+          while (j > 0 && echoDue[static_cast<std::size_t>(j - 1)].at > ev.at) { echoDue[static_cast<std::size_t>(j)] = echoDue[static_cast<std::size_t>(j - 1)]; --j; }
+          echoDue[static_cast<std::size_t>(j)] = ev;
+        } else {
+          echoQ[static_cast<std::size_t>(w++)] = ev;
+        }
+      }
+      echoCount = w;
+    };
+    takeDue();
+    auto fire = [&](const EchoEv& ev) {
+      MidiEvent e = ev.e;
+      e.sample = static_cast<int>(ev.at > now ? ev.at - now : 0);
+      e.beat = blockStart + e.sample / spb;
+      if (e.isNoteOn()) start(e, ev.id);
+      else stop(e, ev.id);
+    };
+    // The block's input and the due echoes, merged by sample (input first on a tie).
+    int di = 0;
+    for (int i = 0; i < inCount; ++i) {
+      MidiEvent e = inEv[static_cast<std::size_t>(i)];
+      while (di < nDue && echoDue[static_cast<std::size_t>(di)].at < now + static_cast<uint64_t>(e.sample)) fire(echoDue[static_cast<std::size_t>(di++)]);
+      if (e.type == MidiEvent::Type::CC && (e.cc == 120 || e.cc == 123)) {
+        // All notes off, or all sound off: the engine lets every note go, so echoes still to come go too.
+        push(e);
+        clearEcho();
+        nDue = di = 0;
+        continue;
+      }
+      const bool on = e.isNoteOn(), off = e.isNoteOff();
+      if ((!on && !off) || e.keyswitch) { push(e); continue; }
+      EchoKey& k = echoKeys[static_cast<std::size_t>((e.channel & 15) * 128 + (e.note & 127))];
+      if (off) {
+        if (k.on) release(k, e);
+        else push(e);   // from before echo was on
+        continue;
+      }
+      if (k.on) release(k, e);   // pressed again before its note-off
+      int reps = echoOn ? static_cast<int>(std::lround(values[static_cast<std::size_t>(pEchoRepeats)])) : 0;
+      reps = std::clamp(reps, 0, kEchoMax);
+      // Room for every echo and, later, its note-off; else just the key.
+      if (echoCount + echoReserved + 2 * reps > kEchoQueue) { reps = 0; statDropped.fetch_add(1); }
+      const bool dry = reps == 0 || values[static_cast<std::size_t>(pEchoDry)] >= 0.5f;
+      const bool climb = values[static_cast<std::size_t>(pEchoClimb)] >= 0.5f;
+      const int interval = static_cast<int>(std::lround(values[static_cast<std::size_t>(pInterval)]));
+      const float decay = dsp::dbToGain(values[static_cast<std::size_t>(pEchoDecay)]);
+      double beats = echoOn ? kEchoTimes[time - 1].beats : 0;
+      if (echoOn && kEchoTimes[time - 1].bars) beats *= transport.beatsPerBar();
+      const uint64_t delay = static_cast<uint64_t>(std::max(1.0, std::round(beats * spb)));
+      k.on = true;
+      k.count = 0;
+      ++echoHeld;
+      float level = 1.f;
+      if (dry) {
+        const uint32_t id = echoId();
+        start(e, id);
+        k.notes[k.count] = static_cast<int8_t>(e.note);
+        k.ids[k.count] = id;
+        k.delay[k.count] = 0;
+        ++k.count;
+        level *= decay;
+      }
+      for (int rep = 1; rep <= reps; ++rep) {
+        MidiEvent x = e;
+        // Climb: each repeat another interval further than the one before.
+        if (climb) x.note = stepInKey(e.note, interval * (rep - 1));
+        x.gain = e.gain * level;
+        level *= decay;
+        const uint32_t id = echoId();
+        const uint64_t d = delay * static_cast<uint64_t>(rep);
+        later(now + static_cast<uint64_t>(e.sample) + d, x, id);
+        ++echoReserved;
+        k.notes[k.count] = static_cast<int8_t>(x.note);
+        k.ids[k.count] = id;
+        k.delay[k.count] = d;
+        ++k.count;
+      }
+    }
+    while (di < nDue) fire(echoDue[static_cast<std::size_t>(di++)]);
+    // Echoes shorter than the block, queued just now, fall due in it too.
+    takeDue();
+    for (di = 0; di < nDue; ++di) fire(echoDue[static_cast<std::size_t>(di)]);
+    // Back into the input, by sample (stable: a note-off ahead of its retrigger stays ahead).
+    for (int i = 1; i < m; ++i) {
+      MidiEvent e = echoTmp[static_cast<std::size_t>(i)];
+      int j = i - 1;
+      while (j >= 0 && echoTmp[static_cast<std::size_t>(j)].sample > e.sample) {
+        echoTmp[static_cast<std::size_t>(j + 1)] = echoTmp[static_cast<std::size_t>(j)];
+        --j;
+      }
+      echoTmp[static_cast<std::size_t>(j + 1)] = e;
+    }
+    std::copy(echoTmp.begin(), echoTmp.begin() + m, inEv.begin());
+    inCount = m;
   }
   void clearKeyMap() {
     std::fill(keyNote.begin(), keyNote.end(), int8_t{-1});

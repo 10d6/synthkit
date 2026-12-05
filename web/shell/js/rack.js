@@ -701,7 +701,42 @@ function skPlayFields(rack, part, unsubs, inMulti = false) {
     out.interval = input;
     out.root.append(field);
   }
+  const echo = skEchoField(rack, part, pm, unsubs);
+  if (echo) { out.echo = echo; out.root.append(echo); }
   return out;
+}
+
+// Echo (sk.echo…, API.md §4): the voice plays your keys again, later, synced
+// to the tempo. The rest shows once it's on: how many times, each how much
+// quieter, whether the key also plays at once (Dry), and Climb.
+function skEchoField(rack, part, pm, unsubs) {
+  const m = rack.model, P = (id) => m.param(id);
+  const tp = P("sk.echo"), rp = P("sk.echoRepeats"), dp = P("sk.echoDecay"), dry = P("sk.echoDry"), cl = P("sk.echoClimb");
+  if (!tp) return null;
+  const stop = (el) => { el.addEventListener("keydown", (e) => e.stopPropagation()); return el; };
+  const time = stop(h("select", { class: "voice-sel voice-echo", "aria-label": "Echo time", title: "Echo: this voice plays your keys again this long after, in time with the tempo. Without Dry, only the echoes play: layer it over another voice to echo it.",
+    onchange: () => pm.set(tp.index, Number(time.value), "ui") }, ...(tp.choices || []).map((c, i) => h("option", { value: tp.min + i, text: c }))));
+  const reps = rp ? stop(h("select", { class: "voice-sel voice-echo-reps", "aria-label": "Echo repeats", title: "How many times it echoes",
+    onchange: () => pm.set(rp.index, Number(reps.value), "ui") }, ...Array.from({ length: rp.max - rp.min + 1 }, (_, i) => h("option", { value: rp.min + i, text: `×${rp.min + i}` })))) : null;
+  const decay = dp ? stop(h("input", { type: "number", class: "voice-num voice-echo-decay", min: dp.min, max: dp.max, step: 1, "aria-label": "Echo decay, dB per repeat",
+    title: "Each repeat this much quieter than the one before (dB)" })) : null;
+  if (decay) decay.addEventListener("change", () => pm.set(dp.index, Math.max(dp.min, Math.min(dp.max, Number(decay.value) || 0)), "ui"));
+  const flag = (prm, text, title) => (prm ? skFlagBtn(text, title, () => pm.set(prm.index, pm.get(prm.id) >= 0.5 ? 0 : 1, "ui"), "voice-echo-flag") : null);
+  const dryBtn = flag(dry, "Dry", "Dry: also play the key at once, then the echoes");
+  const climbBtn = flag(cl, "Climb", "Climb: each repeat another Interval further (with Interval 2: up in thirds)");
+  const more = h("span", { class: "echo-more" }, reps, decay, decay ? h("span", { class: "play-unit", text: "dB" }) : null, dryBtn, climbBtn);
+  const show = () => {
+    const t = Math.round(pm.get(tp.id));
+    time.value = String(t);
+    more.hidden = t === 0;
+    if (reps) reps.value = String(Math.round(pm.get(rp.id)));
+    if (decay && document.activeElement !== decay) decay.value = Math.round(pm.get(dp.id));
+    if (dryBtn) skShowFlag(dryBtn, pm.get(dry.id) >= 0.5);
+    if (climbBtn) skShowFlag(climbBtn, pm.get(cl.id) >= 0.5);
+  };
+  for (const prm of [tp, rp, dp, dry, cl]) if (prm) unsubs.push(m.onIn(part, prm.index, show));
+  show();
+  return h("div", { class: "play-field play-echo", role: "group", "aria-label": "Echo" }, h("span", { class: "play-label", text: "Echo" }), time, more);
 }
 
 // A knob on one part's parameter (volume, pan, tune).

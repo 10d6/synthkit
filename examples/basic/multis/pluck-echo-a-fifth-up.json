@@ -1,0 +1,16 @@
+{
+  "format": "sk.multi",
+  "version": 1,
+  "synth": "sk-basic",
+  "name": "Pluck echo a fifth up",
+  "master": { "scale": "Major", "key": 0 },
+  "parts": [
+    { "preset": "Plucks/pluck", "pan": -0.4, "params": { "delay.mix": 0 } },
+    { "preset": "Plucks/pluck", "pan": 0.4, "level": -3, "interval": 4,
+      "params": { "delay.mix": 0, "sk.echo": "1/8.", "sk.echoRepeats": 3, "sk.echoDecay": -5, "sk.echoClimb": 0 } }
+  ],
+  "zones": [
+    { "part": 0 },
+    { "part": 1 }
+  ]
+}
