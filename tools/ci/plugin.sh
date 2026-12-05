@@ -25,6 +25,10 @@ os="${RUNNER_OS:-$(uname -s)}"; [ "$os" = Darwin ] && os=macOS
 page="$(cd "$page" && pwd)"
 build="${BUILD_DIR:-build-plugin}"
 PLUGINVAL_VERSION="${PLUGINVAL_VERSION:-v1.0.4}"
+# How many times pluginval runs on the AU (macOS). An AU's state calls come on
+# the caller's thread, beside the plugin's own timer, so timing problems show
+# there first: more runs, more chances to see one.
+PLUGINVAL_AU_REPEAT="${PLUGINVAL_AU_REPEAT:-1}"
 
 PY="$(command -v python3 || command -v python)"
 json() { "$PY" -c "import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$synth/synth.json" "$1"; }
@@ -79,7 +83,7 @@ if [ "$os" = macOS ]; then
   killall -9 AudioComponentRegistrar 2>/dev/null || true
   auval -a > /dev/null
   auval -strict -v aumu "$plugin_code" "$vendor_code"
-  "$bin" --strictness-level 10 --validate-in-process --timeout-ms 300000 ~/Library/Audio/Plug-Ins/Components/"$product.component"
+  "$bin" --strictness-level 10 --validate-in-process --timeout-ms 300000 --repeat "$PLUGINVAL_AU_REPEAT" ~/Library/Audio/Plug-Ins/Components/"$product.component"
 fi
 echo "::endgroup::"
 
