@@ -314,40 +314,83 @@ void Processor::timerCallback() {
 void Processor::syncMix() {
   if (!multi_) return;
   std::lock_guard<std::mutex> g(engineMutex_);
+  // The host's moves first (they win), then the window's.
+  pullHostMixLocked();
+  const auto lay = multi_->layout();
+  for (std::size_t k = 0; k < mix_.size(); ++k) {
+    auto* m = mix_[k];
+    const float now = m->fromLayout(lay);
+    if (std::fabs(m->getValue() - mixAgreed_[k]) <= 1e-6f && std::fabs(now - mixAgreed_[k]) > 1e-4f) {
+      m->beginChangeGesture();
+      m->setValue(now);
+      m->sendValueChangedMessageToListeners(m->getValue());
+      m->endChangeGesture();
+      mixAgreed_[k] = m->getValue();
+    }
+  }
+}
+
+bool Processor::pullHostMixLocked() {
   auto lay = multi_->layout();
   bool fromHost = false;
   for (std::size_t k = 0; k < mix_.size(); ++k) {
-    auto* m = mix_[k];
-    const float host = m->getValue();
+    const float host = mix_[k]->getValue();
     if (std::fabs(host - mixAgreed_[k]) > 1e-6f) {
-      m->toLayout(host, lay);
+      mix_[k]->toLayout(host, lay);
       mixAgreed_[k] = host;
       fromHost = true;
-    } else {
-      const float now = m->fromLayout(lay);
-      if (std::fabs(now - mixAgreed_[k]) > 1e-4f) {
-        m->beginChangeGesture();
-        m->setValue(now);
-        m->sendValueChangedMessageToListeners(m->getValue());
-        m->endChangeGesture();
-        mixAgreed_[k] = m->getValue();
-      }
     }
   }
   if (fromHost) {
     multi_->setLayout(lay);
     layoutSerial_.fetch_add(1);
   }
+  return fromHost;
 }
 
 void Processor::seedMix() {
   if (!multi_) return;
   std::lock_guard<std::mutex> g(engineMutex_);
+  seedMixLocked();
+}
+
+void Processor::seedMixLocked() {
   const auto& lay = multi_->layout();
   for (std::size_t k = 0; k < mix_.size(); ++k) {
     mix_[k]->setValue(mix_[k]->fromLayout(lay));
     mixAgreed_[k] = mix_[k]->getValue();
   }
+}
+
+sk::Json Processor::unusedMixLocked() const {
+  const auto& lay = multi_->layout();
+  sk::Json slots = sk::Json::array();
+  for (int p = lay.parts; p < sk::kMaxParts; ++p) {
+    const sk::PartSettings& s = lay.part[static_cast<std::size_t>(p)];
+    if (!s.mute && !s.solo && s.sendDb == 0.f) continue;
+    sk::Json o = sk::Json::object();
+    o["part"] = p;
+    if (s.mute) o["mute"] = true;
+    if (s.solo) o["solo"] = true;
+    if (s.sendDb != 0.f) o["send"] = s.sendDb;
+    slots.push(o);
+  }
+  return slots;
+}
+
+void Processor::applyUnusedMixLocked(const sk::Json& slots) {
+  auto lay = multi_->layout();
+  bool any = false;
+  for (const auto& o : slots.items()) {
+    const int p = static_cast<int>(o["part"].number(-1));
+    if (p < lay.parts || p >= sk::kMaxParts) continue;   // a part in use has its own, in the multi
+    sk::PartSettings& s = lay.part[static_cast<std::size_t>(p)];
+    s.mute = o["mute"].boolean(false);
+    s.solo = o["solo"].boolean(false);
+    s.sendDb = static_cast<float>(o["send"].number(0));
+    any = true;
+  }
+  if (any) multi_->setLayout(lay);
 }
 
 const juce::String Processor::getName() const {
@@ -455,8 +498,15 @@ void Processor::getStateInformation(juce::MemoryBlock& dest) {
     std::lock_guard<std::mutex> g(engineMutex_);
     // Version 2 holds a whole multi; a synth without one still writes 1.
     state["version"] = multi_ ? 2 : 1;
-    if (multi_) state["multi"] = multi_->save();
-    else state["patch"] = owned_->savePatch();
+    if (multi_) {
+      // A host's move that the timer hasn't applied yet is saved too.
+      pullHostMixLocked();
+      state["multi"] = multi_->save();
+      sk::Json unused = unusedMixLocked();
+      if (unused.size() > 0) state["unusedMix"] = unused;
+    } else {
+      state["patch"] = owned_->savePatch();
+    }
   }
   state["ui"] = toSk(uiState());
   const std::string text = state.dump(2);
@@ -483,12 +533,15 @@ void Processor::setStateInformation(const void* data, int size) {
         if (sk::Json::tryParse(R"({"format":"sk.multi","version":1,"parts":[{"patch":)" + (wrapped ? state["patch"] : state).dump(0) + "}]}", one))
           multi_->load(one);
       }
+      if (wrapped && state["unusedMix"].isArray()) applyUnusedMixLocked(state["unusedMix"]);
+      // In the same lock as the load: the timer's syncMix can't come between
+      // and push the host's old values into the new layout.
+      seedMixLocked();
     } else if (!bareMulti && !(wrapped && !state.contains("patch"))) {
       owned_->loadPatch(wrapped ? state["patch"] : state);
     }
   }
   setUiState(wrapped && state.contains("ui") ? toJuce(state["ui"]) : juce::var(new juce::DynamicObject()));
-  seedMix();
   notifyAllParams();
   layoutSerial_.fetch_add(1);
   stateSerial_.fetch_add(1);

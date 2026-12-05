@@ -2487,7 +2487,14 @@ Nothing in the synth changes for the plugin:
   `{"format": "synthkit-plugin-state", "version": 2, "multi": {…}, "ui": {…}}`
   (`ui` also notes the selected part, each part's preset and which parts
   changed); version 1 states and bare patches load into part 1 alone, and a
-  bare multi file loads too.
+  bare multi file loads too. Every host parameter comes back as it was saved:
+  a mix value the host moved just before saving is in the state (the save
+  takes the host's mix values first), and the mute, solo and send of parts
+  the multi doesn't have yet (host parameters all the same) are kept beside
+  it as `"unusedMix": [{"part": 5, "send": -11}]` (0-based parts), not in the
+  multi. Loading a state sets the layout and the mix parameters together, so
+  a host's state call from any thread (an AU's come on the host's) can't
+  mix old values into the new state.
 - **Tempo, play position and time signature** come from the host (§7). When
   the host has no position (some hosts while stopped), the kit's own clock runs
   at the host's tempo.
