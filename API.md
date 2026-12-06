@@ -2458,6 +2458,55 @@ better).
 mistakes with `sk::fail("message")`, which throws in native builds and stops
 with the message in the browser.
 
+### WebAssembly SIMD (opt-in)
+
+`SYNTHKIT_WASM_SIMD` (default off) builds the browser module with
+`-msimd128`, so clang may use WebAssembly's 128-bit SIMD instructions (four
+floats or two doubles at once), as native builds already do with SSE, AVX or
+NEON. It applies to the kit, the synth's own sources and the module, and
+nothing else: native builds and plugins never see it. Turn it on in the
+synth's `CMakeLists.txt`, before `add_subdirectory(synthkit)`:
+
+```cmake
+set(SYNTHKIT_WASM_SIMD ON)
+add_subdirectory(synthkit)
+```
+
+or for one build: `cmake … -DCMAKE_TOOLCHAIN_FILE=synthkit/cmake/wasm32-wasi.cmake -DSYNTHKIT_WASM_SIMD=ON`.
+
+Before turning it on, know its limits:
+
+- **It rarely makes a synth faster on its own.** Clang only vectorises loops
+  over arrays whose iterations don't depend on each other: buffer copies,
+  mixes, gains, FFTs and convolution. Per-sample recursive DSP (oscillator
+  phase, filters, waveguides, resonator banks summed into one value) runs one
+  sample at a time with or without it. Measured with `bench-web.cjs`: the
+  examples' scenarios gain 0–10% (most on reverb), piano-model a few
+  percent, string-model nothing. The gain comes when a synth's own hot loop is
+  written for it (below).
+- **The page won't load where simd128 is missing.** There is one module and
+  no fallback; without SIMD support the page shows "This synth couldn't
+  start". Current Chrome, Edge and Firefox have it, and Safari from 16.4.
+  The plugin window is the same page and loads the same module (for its
+  parameter model) even though the plugin's audio is native, so the plugin's
+  web view needs it too: WebView2 on Windows has it; on macOS the window
+  uses the system's WebKit, so older or un-updated Macs may not.
+- **Sound is unchanged, as long as nothing adds fast-math.** Without
+  `-ffast-math` clang doesn't reorder floating-point sums, so a SIMD build
+  renders bit-for-bit what the plain build does (CI checks this on the basic
+  example). Don't
+  add `-ffast-math` or `-fassociative-math` to make more loops vectorise:
+  the browser would then stop matching the native engine and the plugin.
+
+**Writing a loop for SIMD.** Code inside `#ifdef __wasm_simd128__` (which
+clang defines with the option) can use `<wasm_simd128.h>` (`wasm_f32x4_add`
+and friends); keep a plain path for native builds. A loop that sums many
+independent things into one value, such as a bank of resonators, vectorises
+when it keeps four partial sums (one per lane) and adds them at the end. Use
+the same four partial sums in the plain path, so native and browser add in
+the same order and still match. Measure with `bench-web.cjs` (§10) before
+and after on your heaviest scenario, and keep the option only if it helps.
+
 ## 12. Plugins
 
 ```

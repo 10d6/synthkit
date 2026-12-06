@@ -8,8 +8,11 @@ endif()
 option(SYNTHKIT_BUILD_EXAMPLES "Build the example synths" ${SYNTHKIT_TOP_LEVEL})
 option(SYNTHKIT_BUILD_TESTS "Build synthkit's own tests" ${SYNTHKIT_TOP_LEVEL})
 option(SYNTHKIT_PLUGIN "Build plugins (VST3/AU/Standalone) with JUCE" OFF)
+option(SYNTHKIT_WASM_SIMD "Browser build: let clang use WebAssembly SIMD (simd128); see API.md §11" OFF)
 if(SYNTHKIT_WASM)
   set(SYNTHKIT_BUILD_TESTS OFF)  # the tests run natively; the browser build is checked in Chromium
+elseif(SYNTHKIT_WASM_SIMD)
+  message(STATUS "SYNTHKIT_WASM_SIMD only affects the browser build (cmake/wasm32-wasi.cmake); ignored here")
 endif()
 
 if(SYNTHKIT_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -32,6 +35,11 @@ if(MSVC)
   target_compile_options(synthkit_core PRIVATE /W4 /permissive-)
 else()
   target_compile_options(synthkit_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
+endif()
+if(SYNTHKIT_WASM AND SYNTHKIT_WASM_SIMD)
+  # PUBLIC, so it reaches everything linked with the kit: the synth's own
+  # sources and its <name>_wasm module too.
+  target_compile_options(synthkit_core PUBLIC -msimd128)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/synthkit.cmake")
