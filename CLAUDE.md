@@ -145,6 +145,10 @@ python3 web/test/compare.py build-web/test/web-render.f32 build-web/test/native.
 node web/test/bench-web.cjs build-web/web/basic.html examples/basic/tests/demo-pump.json   # browser speed
 ```
 
+The opt-in SIMD browser build (`-DSYNTHKIT_WASM_SIMD=ON`, API.md §11) goes in
+its own build directory, say `build-web-simd`; CI checks it renders exactly
+what the plain build does.
+
 Web Audio blocks (`sk::wa`, API.md §8a) against Chromium's own nodes:
 
 ```
@@ -236,7 +240,8 @@ publishes `main` at https://10d6.github.io/synthkit/ and each PR at
 `/pr/<number>/` (with examples/reed at `…/reed.html`), and comments the link
 on the PR. On every PR: Linux build + tests (release and sanitizers, both
 examples' `--check` and `tools/stress.py`), the browser build, the kit's page and plugin-mode tests,
-the reed's own-page test, browser-vs-native comparisons for both examples, and
+the reed's own-page test, browser-vs-native comparisons for both examples, the
+opt-in SIMD browser build (matches native and the plain build bit for bit), and
 the `sk::wa` parity check against Chromium. Plugin
 builds run on every PR too: Windows, macOS (universal + AU) and Linux, each
 with `<name>_plugin_check` and pluginval (auval on macOS), uploading a zip per

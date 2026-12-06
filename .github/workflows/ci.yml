@@ -113,6 +113,16 @@ jobs:
           node web/test/browser-test.cjs build-web/web/reed.html web-test/reed examples/reed/tests/pump.json
           ./build/examples/reed/reed_render examples/reed/tests/pump.json --block 128 --out web-test/reed/native.wav
           python3 web/test/compare.py web-test/reed/web-render.f32 web-test/reed/native.wav
+      - name: Opt-in SIMD build (SYNTHKIT_WASM_SIMD) renders what the plain build does
+        run: |
+          cmake -S . -B build-web-simd -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/wasm32-wasi.cmake -DCMAKE_BUILD_TYPE=Release -DSYNTHKIT_WASM_SIMD=ON
+          cmake --build build-web-simd --target basic_web
+          if cmp -s build-web/examples/basic/basic_wasm.wasm build-web-simd/examples/basic/basic_wasm.wasm; then
+            echo "SYNTHKIT_WASM_SIMD=ON built the same module as the plain build: the option didn't take effect"; exit 1
+          fi
+          node web/test/browser-test.cjs build-web-simd/web/basic.html web-test/simd examples/basic/tests/demo-pump.json
+          python3 web/test/compare.py web-test/simd/web-render.f32 web-test/native.wav
+          cmp web-test/web-render.f32 web-test/simd/web-render.f32 && echo "SIMD render is bit-identical to the plain build"
       - name: sk::wa blocks match Chromium's Web Audio nodes
         run: |
           cmake --build build --target synthkit_wa_parity
