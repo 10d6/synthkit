@@ -968,13 +968,38 @@ async function main() {
 
   if (scenarioPath) {
     const sc = JSON.parse(fs.readFileSync(scenarioPath, "utf8"));
+    // The synth's folder: the nearest one up from the scenario with a
+    // synth.json, as the native render tool finds it.
+    let synthDir = path.dirname(path.resolve(scenarioPath));
+    while (!fs.existsSync(path.join(synthDir, "synth.json")) && path.dirname(synthDir) !== synthDir) synthDir = path.dirname(synthDir);
+    // A path that isn't an embedded preset may still be a file in the synth
+    // repo (API.md §10); read it here, since the page can't.
+    let patchFile = null;
+    if (typeof sc.patch === "string" && fs.existsSync(path.join(synthDir, sc.patch)))
+      patchFile = JSON.parse(fs.readFileSync(path.join(synthDir, sc.patch), "utf8"));
     const page = await browser.newPage();
     await page.goto(url);
     await page.waitForFunction(() => window.synthkit && window.synthkit.model);
-    const out = await page.evaluate(async (sc) => {
+    const out = await page.evaluate(async ({ sc, patchFile }) => {
       const sk = window.synthkit;
-      const preset = sk.model.info.presets.find((p) => p.path.endsWith("/" + sc.patch + ".json"));
-      if (!sk.model.loadPatch(preset.patch).ok) throw new Error("patch load failed");
+      // `patch` is a preset name ("init"), a path ("Plucks/pluck",
+      // "presets/Plucks/pluck.json"), or an inline patch object (API.md §10).
+      // The same rules as the native render tool's findPreset: exact paths
+      // first, then a bare file name, then a file in the synth repo.
+      const key = (p) => p.replace(/^presets\//, "").replace(/\.json$/, "");
+      const base = (p) => p.slice(p.lastIndexOf("/") + 1);
+      const findPreset = (name) => {
+        const all = sk.model.info.presets;
+        const exact = all.find((p) => p.path === name || key(p.path) === name || key(p.path) === key(name));
+        if (exact) return exact.patch;
+        const byName = all.find((p) => base(p.path) === name || base(p.path).replace(/\.json$/, "") === name);
+        if (byName) return byName.patch;
+        if (patchFile) return patchFile;
+        throw new Error(`patch '${name}' not found among presets`);
+      };
+      const patch = typeof sc.patch === "string" ? findPreset(sc.patch)
+        : sc.patch && typeof sc.patch === "object" ? sc.patch : {};   // none: the defaults
+      if (!sk.model.loadPatch(patch).ok) throw new Error("patch load failed");
       for (const [k, v] of Object.entries(sc.params || {})) sk.model.set(k, v);
       // The scenario's tempo, else the patch's (features.tempoInPatch), else
       // 120, as the native render tool does.
@@ -993,7 +1018,7 @@ async function main() {
       const r = await sk.renderOffline({ events, seconds, sampleRate: 48000,
         transport: { bpm, playing: !!tr.playing, num: (tr.timeSig || [pt ? pt.num : 4])[0], den: (tr.timeSig || [4, pt ? pt.den : 4])[1] } });
       return { left: Array.from(r.left), right: Array.from(r.right) };
-    }, sc);
+    }, { sc, patchFile });
     const n = out.left.length;
     const buf = Buffer.alloc(n * 8);
     for (let i = 0; i < n; i++) { buf.writeFloatLE(out.left[i], i * 8); buf.writeFloatLE(out.right[i], i * 8 + 4); }
