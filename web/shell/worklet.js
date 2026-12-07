@@ -34,7 +34,7 @@ class SynthkitProcessor extends AudioWorkletProcessor {
     this.source = tr.source === "midi" ? 1 : 0;   // the page's tempo controls, or MIDI clock
 
     this.queue = [];                   // live MIDI: [status, d1, d2]
-    this.schedule = o.schedule || [];  // offline renders: {sample, d}
+    this.schedule = o.schedule || [];  // offline renders: {sample, d | m | b}
     this.si = 0;
     this.pos = 0;
     this.scope = new Float32Array(SCOPE);
@@ -99,21 +99,24 @@ class SynthkitProcessor extends AudioWorkletProcessor {
     const sched = this.schedule;
     for (const d of this.queue) x.sk_midi(0, d[0], d[1] | 0, d[2] | 0);
     this.queue.length = 0;
-    // Offline renders may schedule messages ({sample, m: [index, values]});
-    // the block is split at each, as the native render tool does, so the two
-    // agree sample for sample.
+    // Offline renders may schedule messages ({sample, m: [index, values]})
+    // and the FX bypass ({sample, b}); the block is split at each, as the
+    // native render tool does, so the two agree sample for sample.
+    const between = (e) => e.m !== undefined || e.b !== undefined;
     let done = 0;
     while (done < n) {
       const at = this.pos + done;
-      while (this.si < sched.length && sched[this.si].m && sched[this.si].sample <= at) {
-        const [i, v = []] = sched[this.si++].m;
+      while (this.si < sched.length && between(sched[this.si]) && sched[this.si].sample <= at) {
+        const ev = sched[this.si++];
+        if (ev.b !== undefined) { x.sk_set_fx_bypass(ev.b ? 1 : 0); continue; }
+        const [i, v = []] = ev.m;
         x.sk_message(i, Math.min(4, v.length), v[0] || 0, v[1] || 0, v[2] || 0, v[3] || 0);
       }
       let end = n;
       for (let k = this.si; k < sched.length && sched[k].sample < this.pos + n; k++)
-        if (sched[k].m) { end = Math.min(end, sched[k].sample - this.pos); break; }
+        if (between(sched[k])) { end = Math.min(end, sched[k].sample - this.pos); break; }
       if (end <= done) end = n;   // never stall
-      while (this.si < sched.length && !sched[this.si].m && sched[this.si].sample < this.pos + end) {
+      while (this.si < sched.length && !between(sched[this.si]) && sched[this.si].sample < this.pos + end) {
         const ev = sched[this.si++];
         x.sk_midi(Math.max(0, ev.sample - at), ev.d[0], ev.d[1] | 0, ev.d[2] | 0);
       }
