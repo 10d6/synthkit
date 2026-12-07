@@ -123,10 +123,14 @@ class Audio {
     const len = Math.ceil(seconds * sampleRate);
     const ctx = new OfflineAudioContext(2, len, sampleRate);
     await ctx.audioWorklet.addModule(skWorkletUrl());
-    // events: {t, d: [MIDI bytes]} or {t, m: [message index, values]}; at the
-    // same time, messages go first (as in the native render tool).
-    const schedule = events.map((e) => (e.m ? { sample: Math.round(e.t * sampleRate), m: e.m } : { sample: Math.round(e.t * sampleRate), d: e.d }))
-      .sort((a, b) => a.sample - b.sample || (b.m ? 1 : 0) - (a.m ? 1 : 0));
+    // events: {t, d: [MIDI bytes]}, {t, m: [message index, values]} or
+    // {t, b: true/false} (the FX bypass, API.md §8); at the same time,
+    // messages and the bypass go first (as in the native render tool).
+    const between = (e) => e.m !== undefined || e.b !== undefined;
+    const schedule = events.map((e) => {
+      const sample = Math.round(e.t * sampleRate);
+      return e.m ? { sample, m: e.m } : e.b !== undefined ? { sample, b: !!e.b } : { sample, d: e.d };
+    }).sort((a, b) => a.sample - b.sample || (between(b) ? 1 : 0) - (between(a) ? 1 : 0));
     const node = new AudioWorkletNode(ctx, "synthkit", {
       numberOfInputs: 0,
       numberOfOutputs: 1,

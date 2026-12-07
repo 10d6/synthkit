@@ -977,10 +977,20 @@ async function main() {
     let patchFile = null;
     if (typeof sc.patch === "string" && fs.existsSync(path.join(synthDir, sc.patch)))
       patchFile = JSON.parse(fs.readFileSync(path.join(synthDir, sc.patch), "utf8"));
+    // A multi (API.md §5b) by name: a file in the synth's folder or its
+    // multis/, as the native render tool's findMulti looks for it.
+    let multi = sc.multi && typeof sc.multi === "object" ? sc.multi : null;
+    if (typeof sc.multi === "string") {
+      const tries = [sc.multi, sc.multi + ".json", path.join("multis", sc.multi), path.join("multis", sc.multi + ".json")]
+        .map((f) => path.join(synthDir, f));
+      const f = tries.find((t) => fs.existsSync(t) && fs.statSync(t).isFile());
+      if (!f) throw new Error(`multi '${sc.multi}' not found`);
+      multi = JSON.parse(fs.readFileSync(f, "utf8"));
+    }
     const page = await browser.newPage();
     await page.goto(url);
     await page.waitForFunction(() => window.synthkit && window.synthkit.model);
-    const out = await page.evaluate(async ({ sc, patchFile }) => {
+    const out = await page.evaluate(async ({ sc, patchFile, multi }) => {
       const sk = window.synthkit;
       // `patch` is a preset name ("init"), a path ("Plucks/pluck",
       // "presets/Plucks/pluck.json"), or an inline patch object (API.md §10).
@@ -997,33 +1007,72 @@ async function main() {
         if (patchFile) return patchFile;
         throw new Error(`patch '${name}' not found among presets`);
       };
-      const patch = typeof sc.patch === "string" ? findPreset(sc.patch)
-        : sc.patch && typeof sc.patch === "object" ? sc.patch : {};   // none: the defaults
-      if (!sk.model.loadPatch(patch).ok) throw new Error("patch load failed");
-      for (const [k, v] of Object.entries(sc.params || {})) sk.model.set(k, v);
-      // The scenario's tempo, else the patch's (features.tempoInPatch), else
-      // 120, as the native render tool does.
-      const pt = sk.model.info.synth.tempoInPatch ? sk.model.patchTempo() : null;
-      const bpm = (sc.transport || {}).bpm || (pt && pt.bpm) || 120;
-      const toSec = (e) => (e.beat !== undefined ? (e.beat * 60) / bpm : e.t);
-      const events = sc.events.map((e) => (e.msg !== undefined
-        ? { t: toSec(e), m: [sk.model.info.messages.indexOf(e.msg), e.values || []] }
-        : {
-          t: toSec(e),
-          d: e.on !== undefined ? [0x90, e.on, e.vel ?? 100] : e.off !== undefined ? [0x80, e.off, 64]
-            : e.cc !== undefined ? [0xb0, e.cc, e.value] : [0xe0, 0, 64],
-        }));
-      const seconds = sc.lengthBeats ? (sc.lengthBeats * 60) / bpm : sc.length;
+      const m = sk.model;
+      // Every part's parameter, as the native tool sets a multi scenario's
+      // "params" (one part when it's a single patch).
+      const setParams = (parts) => {
+        for (const [k, v] of Object.entries(sc.params || {})) {
+          if (!m.param(k)) throw new Error(`unknown parameter '${k}'`);
+          for (let i = 0; i < parts; i++) m.setIn(i, k, v);
+        }
+      };
+      let pt = null;
+      if (multi) {
+        const res = m.loadMulti(multi);
+        if (!res.ok) throw new Error("multi load failed: " + (res.error || ""));
+        setParams(m.maxParts);
+      } else {
+        const patch = typeof sc.patch === "string" ? findPreset(sc.patch)
+          : sc.patch && typeof sc.patch === "object" ? sc.patch : {};   // none: the defaults
+        if (!m.loadPatch(patch).ok) throw new Error("patch load failed");
+        setParams(1);
+        for (const [id, v] of Object.entries(sc.custom || {}))
+          if (!m.setCustom(id, v)) throw new Error(`unknown custom state '${id}'`);
+        // The scenario's tempo, else the patch's (features.tempoInPatch),
+        // else 120, as the native render tool does.
+        pt = m.info.synth.tempoInPatch ? m.patchTempo() : null;
+      }
       const tr = sc.transport || {};
-      const r = await sk.renderOffline({ events, seconds, sampleRate: 48000,
+      const bpm = tr.bpm || (pt && pt.bpm) || 120;
+      const sampleRate = sc.sampleRate || 48000;
+      const toSec = (e) => (e.beat !== undefined ? (e.beat * 60) / bpm : e.t || 0);
+      // Each event as the native render tool reads it (API.md §10).
+      const midi = (e) => {
+        const ch = (e.ch || 0) & 15;
+        if (e.on !== undefined) return [0x90 | ch, e.on, e.vel ?? 100];
+        if (e.off !== undefined) return [0x80 | ch, e.off, e.vel ?? 64];   // key-up velocity
+        if (e.cc !== undefined) return [0xb0 | ch, e.cc, e.value ?? 0];
+        if (e.bend !== undefined) {
+          // −1…1 to 14 bits, the inverse of MidiEvent::fromBytes.
+          const b = Math.max(-1, Math.min(1, e.bend));
+          const v = Math.round(b >= 0 ? 8192 + b * 8191 : 8192 + b * 8192);
+          return [0xe0, v & 127, v >> 7];
+        }
+        if (e.at !== undefined) return [0xd0, e.at, 0];
+        return null;
+      };
+      const events = (sc.events || []).map((e) => {
+        const t = toSec(e);
+        if (e.fxBypass !== undefined) return { t, b: !!e.fxBypass };
+        if (e.msg !== undefined) {
+          const i = m.info.messages.indexOf(e.msg);
+          if (i < 0) throw new Error(`unknown message '${e.msg}'`);
+          return { t, m: [i, e.values || []] };
+        }
+        const d = midi(e);
+        if (!d) throw new Error("event needs on/off/cc/bend/at/msg/fxBypass: " + JSON.stringify(e));
+        return { t, d };
+      });
+      const seconds = sc.lengthBeats ? (sc.lengthBeats * 60) / bpm : sc.length ?? 2;
+      const r = await sk.renderOffline({ events, seconds, sampleRate,
         transport: { bpm, playing: !!tr.playing, num: (tr.timeSig || [pt ? pt.num : 4])[0], den: (tr.timeSig || [4, pt ? pt.den : 4])[1] } });
       return { left: Array.from(r.left), right: Array.from(r.right) };
-    }, { sc, patchFile });
+    }, { sc, patchFile, multi });
     const n = out.left.length;
     const buf = Buffer.alloc(n * 8);
     for (let i = 0; i < n; i++) { buf.writeFloatLE(out.left[i], i * 8); buf.writeFloatLE(out.right[i], i * 8 + 4); }
     fs.writeFileSync(path.join(outDir, "web-render.f32"), buf);
-    pass(`offline render through the worklet: ${(n / 48000).toFixed(2)} s`);
+    pass(`offline render through the worklet: ${(n / (sc.sampleRate || 48000)).toFixed(2)} s`);
     await page.close();
   }
 
