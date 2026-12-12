@@ -75,7 +75,12 @@ case "$os" in
   *)       zip=pluginval_Linux.zip;   bin="$pv/pluginval" ;;
 esac
 curl -sSL -o "$pv/pv.zip" "https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL_VERSION/$zip"
-(cd "$pv" && unzip -q pv.zip)
+# Windows runners' Git Bash no longer has unzip: use PowerShell's there.
+if command -v unzip > /dev/null; then
+  (cd "$pv" && unzip -q pv.zip)
+else
+  (cd "$pv" && powershell -NoProfile -Command "Expand-Archive -Path pv.zip -DestinationPath . -Force")
+fi
 run "$bin" --strictness-level 10 --validate-in-process --timeout-ms 300000 "$vst3"
 if [ "$os" = macOS ]; then
   mkdir -p ~/Library/Audio/Plug-Ins/Components
