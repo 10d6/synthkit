@@ -873,6 +873,30 @@ async function main() {
         await page.keyboard.press("Escape");
         if (await page.evaluate(() => !!document.querySelector(".diag-pop"))) fail("Escape doesn't close the diagnostics report");
       }
+      // The EQ panel (API.md §8c): its power turns it on; dragging a point
+      // moves its band (one undo step for the drag); the cuts read Off at
+      // their ends.
+      {
+        const g = (id) => page.evaluate((id) => window.synthkit.model.get(id), id);
+        const panel = page.locator("section.panel", { has: page.locator(".eq-view") });
+        await panel.locator(".eq-graph").evaluate((e) => e.scrollIntoView({ block: "center" }));
+        await panel.locator(".power-btn").click();
+        const node = panel.locator(".eq-node.is-mid"), bb = await node.boundingBox();
+        await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(bb.x + bb.width / 2 + 80, bb.y + bb.height / 2 - 40, { steps: 6 });
+        await page.mouse.up();
+        const after = { on: await g("eq.on"), f: await g("eq.mid.freq"), gain: await g("eq.mid.gain") };
+        const offText = await panel.locator('.ctl[data-param="eq.lp"] .ctl-value').textContent();
+        await page.screenshot({ path: path.join(outDir, "ui-eq.png") });
+        await page.evaluate(() => window.synthkit.app.history.undo());
+        const undone = { f: await g("eq.mid.freq"), gain: await g("eq.mid.gain") };
+        if (after.on !== 1 || !(after.f > 1100) || !(after.gain > 3) || undone.f !== 1000 || undone.gain !== 0 || offText !== "Off")
+          fail(`EQ panel: after the drag ${JSON.stringify(after)}, after one undo ${JSON.stringify(undone)}, low-pass reads "${offText}"`);
+        else pass(`EQ panel: dragging the Mid point sets ${after.f.toFixed(0)} Hz, +${after.gain.toFixed(1)} dB (one undo puts it back); the low-pass reads Off`);
+        await page.evaluate(() => { const h = window.synthkit.app.history; h.undo(); });   // and the power
+        if ((await g("eq.on")) !== 0) fail("undo doesn't turn the EQ back off");
+      }
       // The spectrum analyser: the header's button opens it floating; a held
       // A4 peaks near 440 Hz; a click elsewhere closes it; pinned, it stays
       // open, and still is after a reload.

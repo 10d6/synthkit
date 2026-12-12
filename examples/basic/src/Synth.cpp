@@ -2,6 +2,7 @@
 // kit. Everything here goes through the public API only (API.md).
 #include <synthkit/synth.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace sk;
@@ -37,6 +38,8 @@ struct Basic : Synth {
   Param filterType, cutoff, reso, drive, keytrack, envAmount, filterVel;
   Param delayOn, delayMix, delayTime, delayFeedback, delayTone;
   Param reverbOn, reverbMix, reverbSpace, reverbDecay;
+  Param eqOn, eqHp, eqHpSlope, eqLp, eqLpSlope;
+  Param eqFreq[dsp::kEqBands], eqGain[dsp::kEqBands], eqQ[dsp::kEqBands];
 
   void defineParams(ParamBuilder& b) override {
     const std::vector<std::string> waves = {"Saw", "Square", "Triangle", "Sine"};
@@ -72,6 +75,24 @@ struct Basic : Synth {
     reverbMix = b.add("reverb.mix").name("Reverb Mix").range(0, 100).def(0).unit("%").group("Reverb");
     reverbSpace = b.add("reverb.space").name("Reverb Space").choices(spaces).def(2).group("Reverb");
     reverbDecay = b.add("reverb.decay").name("Reverb Decay").range(0.25, 4).log().def(1).unit("x").group("Reverb");
+
+    // The EQ (dsp::Eq, API.md §8c), before the delay and reverb. Off by
+    // default, so a patch from before it sounds the same.
+    const std::vector<std::string> slopes(dsp::kEqSlopeNames, dsp::kEqSlopeNames + dsp::kEqSlopes);
+    eqOn = b.add("eq.on").name("EQ On").toggle().def(0).group("EQ");
+    eqHp = b.add("eq.hp").name("EQ High-pass").range(20, 5000).log().def(20).unit("Hz").group("EQ");
+    eqHpSlope = b.add("eq.hp.slope").name("EQ High-pass Slope").choices(slopes).def(1).group("EQ");
+    eqLp = b.add("eq.lp").name("EQ Low-pass").range(100, 20000).log().def(20000).unit("Hz").group("EQ");
+    eqLpSlope = b.add("eq.lp.slope").name("EQ Low-pass Slope").choices(slopes).def(1).group("EQ");
+    const char* bands[dsp::kEqBands] = {"low", "mid", "high"};
+    const char* names[dsp::kEqBands] = {"Low", "Mid", "High"};
+    const dsp::Eq::Settings defs;
+    for (int k = 0; k < dsp::kEqBands; ++k) {
+      const std::string id = std::string("eq.") + bands[k], name = std::string("EQ ") + names[k];
+      eqFreq[k] = b.add(id + ".freq").name(name + " Freq").range(20, 20000).log().def(defs.band[k].freqHz).unit("Hz").group("EQ");
+      eqGain[k] = b.add(id + ".gain").name(name + " Gain").range(-dsp::kEqMaxGainDb, dsp::kEqMaxGainDb).def(0).unit("dB").group("EQ");
+      eqQ[k] = b.add(id + ".q").name(name + " Q").range(0.3, 12).log().def(defs.band[k].q).group("EQ");
+    }
   }
 
   std::unique_ptr<Voice> makeVoice() override { return std::make_unique<BasicVoice>(*this); }
@@ -115,7 +136,11 @@ struct Basic : Synth {
   dsp::Delay dl, dr;
   dsp::OnePole tl, tr, dcl, dcr;
   dsp::Smoother time;
-  dsp::FxSwitch delayFx, reverbFx;   // power and the A/B bypass, faded (API.md §8)
+  dsp::FxSwitch delayFx, reverbFx, eqFx;   // power and the A/B bypass, faded (API.md §8)
+
+  // ---- global: the EQ, first (dsp::Eq, API.md §8c)
+  dsp::Eq eq;
+  float dryL[kControlBlock], dryR[kControlBlock];
   float sr = 48000;
 
   // ---- global: a reverb after the delay (dsp::Reverb, API.md §8b). In a multi
@@ -137,11 +162,14 @@ struct Basic : Synth {
     time.reset(0.25f * sr);
     delayFx.prepare(sr);
     reverbFx.prepare(sr);
+    eqFx.prepare(sr);
+    eq.prepare(sr);
   }
 
   void processGlobal(GlobalContext& ctx, Buffer& io) override {
     static const Division divs[] = {Division::Quarter, Division::Eighth.dotted(), Division::Eighth,
                                     Division::Eighth.triplet(), Division::Sixteenth};
+    processEq(ctx, io);
     float mix = ctx.get(delayMix);
     float fb = ctx.get(delayFeedback);
     tl.set(ctx.get(delayTone));
@@ -172,6 +200,34 @@ struct Basic : Synth {
       }
     }
     processReverb(ctx, io);
+  }
+
+  // An insert: off (or bypassed) it crossfades back to the dry sound, then
+  // costs nothing; turned on again, it starts clean.
+  void processEq(GlobalContext& ctx, Buffer& io) {
+    eqFx.set(ctx.on(eqOn) && !ctx.fxBypassed());
+    if (eqFx.stopped()) eq.reset();
+    if (!eqFx.active()) return;
+    dsp::Eq::Settings st;
+    st.lowCutHz = ctx.get(eqHp);
+    st.lowCutSlope = ctx.choice(eqHpSlope);
+    st.highCutHz = ctx.get(eqLp);
+    st.highCutSlope = ctx.choice(eqLpSlope);
+    for (int k = 0; k < dsp::kEqBands; ++k) st.band[k] = {ctx.get(eqFreq[k]), ctx.get(eqGain[k]), ctx.get(eqQ[k])};
+    for (int at = 0; at < io.frames; at += kControlBlock) {
+      const int n = std::min(kControlBlock, io.frames - at);
+      float* l = io.left + at;
+      float* r = io.right + at;
+      std::copy(l, l + n, dryL);
+      std::copy(r, r + n, dryR);
+      eq.process(st, l, r, n);
+      for (int i = 0; i < n; ++i) {
+        const float g = eqFx.next();
+        if (g == 1.f) continue;
+        l[i] = dryL[i] + (l[i] - dryL[i]) * g;
+        r[i] = dryR[i] + (r[i] - dryR[i]) * g;
+      }
+    }
   }
 
   void processReverb(GlobalContext& ctx, Buffer& io) {
