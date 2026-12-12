@@ -46,10 +46,69 @@ struct Rt {
   std::array<float, kMaxParts> send{};
   BusSettings busSet;
   float busGain = 0;
+  MasterEqSettings eq;              // the multi's EQ (sanitized)
   float masterL = 1, masterR = 1;   // master level and balance
   float tuneCents = 0;
   int scale = 0, scaleKey = 0;      // the multi's key
 };
+
+// The multi's EQ in a saved multi (API.md §5b): slopes as dB per octave.
+const int kEqSlopeDb[dsp::kEqSlopes] = {12, 24, 48};
+
+bool eqIsDefault(const dsp::Eq::Settings& e) {
+  const dsp::Eq::Settings d;
+  if (e.lowCutHz != d.lowCutHz || e.lowCutSlope != d.lowCutSlope || e.highCutHz != d.highCutHz || e.highCutSlope != d.highCutSlope) return false;
+  for (int b = 0; b < dsp::kEqBands; ++b)
+    if (e.band[b].freqHz != d.band[b].freqHz || e.band[b].gainDb != d.band[b].gainDb || e.band[b].q != d.band[b].q) return false;
+  return true;
+}
+
+Json eqToJson(const MasterEqSettings& m) {
+  const dsp::Eq::Settings& e = m.eq;
+  Json j = Json::object();
+  j["on"] = m.on;
+  j["hp"] = e.lowCutHz;
+  j["hpSlope"] = kEqSlopeDb[e.lowCutSlope];
+  j["lp"] = e.highCutHz;
+  j["lpSlope"] = kEqSlopeDb[e.highCutSlope];
+  Json bands = Json::array();
+  for (const auto& b : e.band) {
+    Json o = Json::object();
+    o["freq"] = b.freqHz;
+    o["gain"] = b.gainDb;
+    o["q"] = b.q;
+    bands.push(o);
+  }
+  j["bands"] = bands;
+  return j;
+}
+
+MasterEqSettings eqFromJson(const Json& j, std::vector<std::string>& bad) {
+  MasterEqSettings m;
+  dsp::Eq::Settings& e = m.eq;
+  m.on = j["on"].boolean(false);
+  e.lowCutHz = static_cast<float>(j["hp"].number(e.lowCutHz));
+  e.highCutHz = static_cast<float>(j["lp"].number(e.highCutHz));
+  auto slope = [&](const char* key, int def) {
+    if (!j[key].isNumber()) return def;
+    const int db = static_cast<int>(j[key].number(0));
+    for (int i = 0; i < dsp::kEqSlopes; ++i) if (kEqSlopeDb[i] == db) return i;
+    bad.push_back(std::string("eq: ") + key + " " + std::to_string(db) + " isn't 12, 24 or 48 dB/oct; using 24");
+    return 1;
+  };
+  e.lowCutSlope = slope("hpSlope", e.lowCutSlope);
+  e.highCutSlope = slope("lpSlope", e.highCutSlope);
+  if (j["bands"].isArray()) {
+    if (static_cast<int>(j["bands"].size()) > dsp::kEqBands) bad.push_back("eq: only the first 3 bands are used");
+    for (int b = 0; b < std::min(static_cast<int>(j["bands"].size()), dsp::kEqBands); ++b) {
+      const Json& jb = j["bands"][b];
+      e.band[b].freqHz = static_cast<float>(jb["freq"].number(e.band[b].freqHz));
+      e.band[b].gainDb = static_cast<float>(jb["gain"].number(0));
+      e.band[b].q = static_cast<float>(jb["q"].number(e.band[b].q));
+    }
+  }
+  return m;
+}
 
 float sendGain(float db) { return db <= -120.f ? 0.f : dsp::dbToGain(db); }
 
@@ -78,6 +137,7 @@ Rt makeRt(const MultiLayout& l) {
     rt.send[static_cast<std::size_t>(p)] = bi.shared && p < l.parts ? sendGain(s.sendDb) : 0.f;
   }
   rt.busSet = l.bus;
+  rt.eq = l.eq;
   rt.busGain = busInfo(l.bus, PartSettings{}).wetGain;
   // Balance: the far side goes down, the near one stays at the master level.
   const float lvl = l.master.levelDb <= -120.f ? 0.f : dsp::dbToGain(l.master.levelDb);
@@ -197,6 +257,11 @@ struct Multi::Impl {
   dsp::Reverb reverb;
   bool busRinging = false;    // the reverb is still sounding (it returned true last time)
   dsp::Limiter limiter;
+  // The multi's EQ, on the mix (parts and bus) before the master level: an
+  // insert, faded in and out (its power and the A/B bypass).
+  dsp::Eq eq;
+  dsp::FxSwitch eqFx;
+  std::vector<float> eqDryL, eqDryR;
   std::atomic<int> reqAllOff{0}, reqPanic{0};
   std::atomic<bool> fxBypass{false};   // the A/B bypass: every part's effects and the Room
   std::atomic<float> statPeak{0}, statLimDb{0};
@@ -401,6 +466,23 @@ struct Multi::Impl {
     prevBusGain = g1;
   }
 
+  // The multi's EQ on the mix (mixL/R) for one chunk.
+  void runEq(int n, bool bypassed) {
+    eqFx.set(rt->eq.on && !bypassed);
+    if (eqFx.stopped()) eq.reset();
+    if (!eqFx.active()) return;
+    std::copy(mixL.begin(), mixL.begin() + n, eqDryL.begin());
+    std::copy(mixR.begin(), mixR.begin() + n, eqDryR.begin());
+    eq.process(rt->eq.eq, mixL.data(), mixR.data(), n);
+    for (int i = 0; i < n; ++i) {
+      const float g = eqFx.next();
+      if (g == 1.f) continue;
+      const auto si = static_cast<std::size_t>(i);
+      mixL[si] = eqDryL[si] + (mixL[si] - eqDryL[si]) * g;
+      mixR[si] = eqDryR[si] + (mixR[si] - eqDryR[si]) * g;
+    }
+  }
+
   void clearRoutes() {
     for (Key& k : keys) k.count = 0;
     std::fill(held.begin(), held.end(), uint8_t{0});
@@ -455,6 +537,11 @@ void Multi::prepare(double sampleRate, int maxBlock) {
   m.busRinging = false;
   for (auto& v : m.events) { v.clear(); v.reserve(kEventsPerPart); }
   m.limiter.prepare(static_cast<float>(sampleRate));
+  m.eq.prepare(static_cast<float>(sampleRate));
+  m.eqFx.prepare(static_cast<float>(sampleRate));
+  m.eqFx.reset(m.rt->eq.on);
+  m.eqDryL.assign(n, 0.f);
+  m.eqDryR.assign(n, 0.f);
   m.clearRoutes();
   m.drain.fill(0);
   for (int p = 0; p < kMaxParts; ++p) {
@@ -581,6 +668,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
       m.prevSend[static_cast<std::size_t>(p)] = m.rt->send[static_cast<std::size_t>(p)];
     }
     m.runBus(n, busFed, bypassed);
+    m.runEq(n, bypassed);
 
     // The master level and balance, ramped over the chunk when they change.
     const float ml0 = m.prevMasterL, mr0 = m.prevMasterR, ml1 = m.rt->masterL, mr1 = m.rt->masterR;
@@ -644,6 +732,8 @@ std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
   b.lowCutHz = std::clamp(finite(b.lowCutHz, 20.f), 20.f, 2000.f);
   b.highCutHz = std::clamp(finite(b.highCutHz, 20000.f), 1000.f, 20000.f);
   l.bus = b;
+  l.eq.on = in.eq.on;
+  l.eq.eq = dsp::Eq::sanitize(in.eq.eq);
   l.master.levelDb = std::clamp(finite(in.master.levelDb, 0.f), -120.f, 12.f);
   l.master.pan = std::clamp(finite(in.master.pan, 0.f), -1.f, 1.f);
   l.master.tuneCents = std::clamp(finite(in.master.tuneCents, 0.f), -100.f, 100.f);
@@ -825,6 +915,7 @@ Json Multi::layoutJson() const {
     jb["highCut"] = b.highCutHz;
     j["bus"] = jb;
   }
+  if (l.eq.on || !eqIsDefault(l.eq.eq)) j["eq"] = eqToJson(l.eq);
   const MasterSettings& ms = l.master;
   if (ms.levelDb != 0.f || ms.pan != 0.f || ms.tuneCents != 0.f || ms.scale != 0) {
     Json jm = Json::object();
@@ -876,6 +967,7 @@ std::vector<std::string> Multi::setLayoutJson(const Json& in) {
     b.lowCutHz = static_cast<float>(jb["lowCut"].number(b.lowCutHz));
     b.highCutHz = static_cast<float>(jb["highCut"].number(b.highCutHz));
   }
+  if (in["eq"].isObject()) l.eq = eqFromJson(in["eq"], bad);
   if (in["master"].isObject()) {
     const Json& jm = in["master"];
     l.master.levelDb = static_cast<float>(jm["level"].number(0));
@@ -916,6 +1008,7 @@ Json Multi::save(const std::string& name) const {
   j["parts"] = parts;
   j["zones"] = lay["zones"];
   if (lay.contains("bus")) j["bus"] = lay["bus"];
+  if (lay.contains("eq")) j["eq"] = lay["eq"];
   if (lay.contains("master")) j["master"] = lay["master"];
   if (lay.contains("ui")) j["ui"] = lay["ui"];
   return j;

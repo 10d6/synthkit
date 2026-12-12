@@ -1232,8 +1232,8 @@ preset or a multi file) and Start from Init.
 a multi of yours where it's kept, any other until it's saved), a meter, the
 master's *Volume*, *Pan* and *Tune* and its **Key** (*The master*, *The key*,
 below), and two buttons: **Layers** opens
-*Layers and splits* and **FX** opens the **Room**, each as a popover under the
-tab (FX is lit while the Room is on). One floats at a time and closes on a
+*Layers and splits* and **FX** opens the **Room** and the multi's **EQ**, each
+as a popover under the tab (FX is lit while the Room or the EQ is on). One floats at a time and closes on a
 click elsewhere or Escape; its **pin** docks it at the top of the page, where
 it stays open and moves the page down instead of covering it, and both can be
 pinned. Pinned or not is saved with the multi (`ui.layersPinned`,
@@ -1296,6 +1296,8 @@ own *Transpose* (its strip) is the one to use; the editor shows a zone's
 `transpose` only when it has one (from an older or hand-written multi), so it
 can be seen and set back to 0. The **Room** (FX) holds the shared bus:
 on/off, Space, Level, Decay, Size, Damping, Pre-delay, Low cut and High cut.
+Under it, the **EQ** (FX) is the multi's EQ (*The EQ*, below): On, and the
+EQ's curve and knobs (§8c).
 *Own FX* on a voice's strip plays it through its own effects, not the Room.
 The page's info has the spaces' names (`spaces`). The session restores the
 sound, its mode, its name, its selected part and each part's preset. A
@@ -1318,8 +1320,8 @@ follows), and the window changing it moves the parameter. The shared bus adds
 `mix.p<n>.send` ("P<n> Send", −40…+6 dB, off at the bottom) and
 `mix.bus.on`, `.space`, `.level`, `.decay`, `.size` and `.damping` ("Room
 On", "Room Space"…), listed after every part's mute and solo so the older
-parameters keep their places, and kept in step the same way. Own effects and
-the bus's pre-delay and filters are saved with the project, not automatable. Zones, fades and channels are not host parameters; they are saved
+parameters keep their places, and kept in step the same way. Own effects,
+the bus's pre-delay and filters, and the multi's EQ are saved with the project, not automatable. Zones, fades and channels are not host parameters; they are saved
 with the project. The project stores a whole multi (see Plugins, below), and
 a project saved before the multi loads into part 1 alone. Adding a voice in
 the window (it becomes part 1) moves every part down a place, and removing
@@ -1383,6 +1385,19 @@ and a part's send and own effects are `"send"` (dB, left out at 0) and
 plays the Hall. `--check` (§10) checks that a factory multi with the bus on
 is heard: its render minus the same render with the bus off, against the dry
 sound.
+
+**The EQ.** `MultiLayout::eq` (`MasterEqSettings`: `on`, and `eq`, a
+`dsp::Eq::Settings`, §8c) is one EQ on the mix of every part and the Room,
+before the master's level and the limiter. It's **off by default**, so a multi
+without one sounds as before. Its power and the A/B bypass fade it in and out
+(an insert); off and faded, it costs nothing. In a saved multi it's `"eq"`
+(left out while it's off at its defaults), with slopes in dB/oct (12, 24 or
+48; another number warns and takes 24):
+
+```json
+"eq": { "on": true, "hp": 80, "hpSlope": 24, "lp": 20000, "lpSlope": 24,
+        "bands": [ { "freq": 250, "gain": -4, "q": 1.4 }, { "freq": 1000, "gain": 0, "q": 0.7 }, { "freq": 6000, "gain": 2, "q": 0.7 } ] }
+```
 
 **The master.** `MultiLayout::master` (`MasterSettings`) is the multi as a
 whole, applied to the mix of the parts and the bus, before the limiter:
@@ -1665,7 +1680,7 @@ Helpers: `mtof(note, a4 = 440)`, `ftom(hz)`, `dbToGain(db)`, `gainToDb(g)`,
 `panGains(p −1…1, l, r)` (equal power), `hashSeed(a, b, c)` (mix numbers into
 a seed for `Rng`), `flushDenormal(x)`, `kPi`, `kTwoPi`.
 
-A reverb (`dsp::Reverb`) is in §8b. New blocks are added to the kit when a
+A reverb (`dsp::Reverb`) is in §8b and an EQ (`dsp::Eq`) in §8c. New blocks are added to the kit when a
 second synth needs them; until then they live in the synth repo.
 
 **Effects: power and the A/B bypass.** Two kinds of switch take a synth's
@@ -1683,7 +1698,7 @@ sound itself) out:
   it's on. It isn't a parameter: not in patches, not an undo step, not
   automatable, and it starts off (the plugin also turns it off when its
   window closes, so a sound is never left dry by accident). In a multi it
-  covers every part and the shared Room (§5b). Adapters set it with
+  covers every part, the shared Room and the multi's EQ (§5b). Adapters set it with
   `Engine::setFxBypass(on)` / `Multi::setFxBypass(on)`; a render scenario
   with an `fxBypass` event (§10).
 
@@ -1825,6 +1840,71 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
   it's set, writes its room's feed into `ctx.send()` instead of running its
   own: one room for every part, never two.
 
+## 8c. EQ
+
+`sk::dsp::Eq` (in `synthkit/dsp/eq.h`, brought in by `synth.h`) is a stereo
+parametric EQ: a **high-pass** and a **low-pass** (Butterworth, 12, 24 or
+48 dB/oct) and three **bells** (frequency, gain ±18 dB, Q 0.3–12). Every
+stage is a zero-delay-feedback state-variable filter, so it stays clean while
+its settings move (turn it, automate it, modulate it); new settings glide over
+about 20 ms. It doesn't allocate and is cheap (eleven filters at most, per
+channel). The multi has one on its whole mix (§5b); Basic has one as a panel.
+
+```cpp
+dsp::Eq eq;                               // prepare: eq.prepare(sr);
+dsp::FxSwitch eqFx;                       // its power and the A/B bypass (§8, Effects)
+float dryL[kControlBlock], dryR[kControlBlock];
+void processGlobal(GlobalContext& ctx, Buffer& io) override {
+  eqFx.set(ctx.on(eqOn) && !ctx.fxBypassed());
+  if (eqFx.stopped()) eq.reset();
+  if (!eqFx.active()) return;
+  dsp::Eq::Settings st;
+  st.lowCutHz = ctx.get(eqHp);            st.lowCutSlope = ctx.choice(eqHpSlope);
+  st.highCutHz = ctx.get(eqLp);           st.highCutSlope = ctx.choice(eqLpSlope);
+  for (int k = 0; k < dsp::kEqBands; ++k) st.band[k] = {ctx.get(eqFreq[k]), ctx.get(eqGain[k]), ctx.get(eqQ[k])};
+  std::copy(io.left, io.left + io.frames, dryL);   // an insert: fade between dry and EQ'd
+  std::copy(io.right, io.right + io.frames, dryR);
+  eq.process(st, io.left, io.right, io.frames);     // in place
+  for (int i = 0; i < io.frames; ++i) {
+    const float g = eqFx.next();
+    io.left[i] = dryL[i] + (io.left[i] - dryL[i]) * g;
+    io.right[i] = dryR[i] + (io.right[i] - dryR[i]) * g;
+  }
+}
+```
+
+- **`Settings`**: `lowCutHz` (the high-pass, 20–5000; at `kEqLowCutOff`, 20,
+  it's off), `lowCutSlope`, `highCutHz` (the low-pass, 100–20000; at
+  `kEqHighCutOff`, 20000, it's off), `highCutSlope` (0 = 12, 1 = 24, 2 = 48
+  dB/oct; `kEqSlopeNames`), and `band[kEqBands]`, each `{freqHz, gainDb, q}`.
+  A bell at 0 dB passes the sound exactly, so at its defaults the EQ changes
+  nothing. Out-of-range or non-finite values are limited (`Eq::sanitize`).
+- **`process(settings, left, right, frames)`** works in place, any number of
+  frames. `reset()` clears the filters' memory; `current()` is where the
+  settings have glided to.
+- **`Eq::responseDb(settings, hz, sampleRate)`** is its response once settled:
+  what the page's curve draws, and what a render measures.
+
+**Its parameters and panel.** A synth declares its own parameters (they're
+its patch's) and shows them with the kit's `eq` control (§9), which draws the
+response curve and a point per band: drag a point (across is frequency, up
+and down a bell's gain), scroll on it for a bell's Q or a cut's slope,
+double-click it to put it back. The control finds the parameters by a prefix
+and these names: `<prefix>on` (the panel's `power`), `hp`, `hp.slope`
+(choices: the three slopes), `lp`, `lp.slope`, and per band `low`, `mid`,
+`high`: `.freq`, `.gain` (dB), `.q`. Any it leaves out aren't shown. Basic's:
+
+```cpp
+eqOn = b.add("eq.on").name("EQ On").toggle().def(0).group("EQ");   // off: old patches sound the same
+eqHp = b.add("eq.hp").name("EQ High-pass").range(20, 5000).log().def(20).unit("Hz").group("EQ");
+eqHpSlope = b.add("eq.hp.slope").name("EQ High-pass Slope").choices(slopes).def(1).group("EQ");
+// … eq.lp, eq.lp.slope, eq.low.freq / .gain / .q, eq.mid.…, eq.high.…
+```
+
+```json
+{ "title": "EQ", "power": "eq.on", "wide": true, "controls": [{ "type": "eq", "prefix": "eq." }] }
+```
+
 ## 9. UI layout
 
 `ui/layout.json` arranges the synth's panel. It's optional: without it, the
@@ -1908,7 +1988,7 @@ For now: *Warn before leaving unsaved changes* (on by default). *Cancel* or
 | Control field | |
 |---|---|
 | `param` | parameter ID |
-| `type` | `knob` (floats, default), `slider`, `segmented` (choices with up to 4 options, default), `menu` (longer choices), `toggle` (toggles, default), `xy` (with `params: [x, y]`), or a custom widget name |
+| `type` | `knob` (floats, default), `slider`, `segmented` (choices with up to 4 options, default), `menu` (longer choices), `toggle` (toggles, default), `xy` (with `params: [x, y]`), `eq` (the EQ's curve and knobs, with `prefix`, default `"eq."`: §8c; no `param`), or a custom widget name |
 | `label` | text under the control (default: the parameter's name) |
 | `size` | `small` or `large` knob |
 | `info` | text for an ⓘ icon beside the label (also on `xy`) |

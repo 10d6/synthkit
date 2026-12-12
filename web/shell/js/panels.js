@@ -390,6 +390,15 @@ class Panels {
   }
 
   control(c) {
+    // The kit's EQ (eq.js, API.md §8c): a curve and knobs over parameters
+    // named after "prefix" (eq.hp, eq.low.freq…).
+    if (c.type === "eq") {
+      const v = new EqView(this.app, typeof c.prefix === "string" ? c.prefix : "eq.");
+      const ids = v.ids();
+      if (!ids.length) { this.problems.push(`An eq control found no parameters named "${c.prefix || "eq."}hp", "…low.freq" and so on (API.md §8c).`); return null; }
+      for (const id of ids) this.placed.add(id);
+      return v.root;
+    }
     if (c.type === "xy") {
       const [a, b] = (c.params || []).map((id) => this.model.param(id));
       if (!a || !b) { this.problems.push(`An xy control needs two known params (got ${JSON.stringify(c.params)}).`); return null; }

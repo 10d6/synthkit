@@ -99,21 +99,23 @@ jobs:
           ./build/examples/basic/basic_render examples/basic/tests/demo-pump.json --block 128 --out web-test/native.wav
           python3 web/test/compare.py web-test/web-render.f32 web-test/native.wav
           # Scenarios the browser test must read as the render tool does:
-          # the FX bypass, and a multi with notes on several channels.
-          for t in fx-bypass multi-channels; do
+          # the FX bypass, a multi with notes on several channels, and the EQ.
+          for t in fx-bypass multi-channels eq; do
             node web/test/browser-test.cjs build-web/web/basic.html web-test/$t examples/basic/tests/$t.json
             ./build/examples/basic/basic_render examples/basic/tests/$t.json --block 128 --out web-test/$t/native.wav
             python3 web/test/compare.py web-test/$t/web-render.f32 web-test/$t/native.wav
           done
       - name: Multis in the page (parts, zones, saved multis), compared with native
         run: |
-          node web/test/multi-test.cjs build-web/web/basic.html web-test/multi examples/basic/tests/multi-split.json examples/basic/tests/multi-hall.json examples/basic/tests/multi-echo.json
+          node web/test/multi-test.cjs build-web/web/basic.html web-test/multi examples/basic/tests/multi-split.json examples/basic/tests/multi-hall.json examples/basic/tests/multi-echo.json examples/basic/tests/multi-eq.json
           ./build/examples/basic/basic_render examples/basic/tests/multi-split.json --block 128 --out web-test/multi/native.wav
           python3 web/test/compare.py web-test/multi/web-render.f32 web-test/multi/native.wav
           ./build/examples/basic/basic_render examples/basic/tests/multi-hall.json --block 128 --out web-test/multi/native-hall.wav
           python3 web/test/compare.py web-test/multi/web-render-multi-hall.f32 web-test/multi/native-hall.wav
           ./build/examples/basic/basic_render examples/basic/tests/multi-echo.json --block 128 --out web-test/multi/native-echo.wav
           python3 web/test/compare.py web-test/multi/web-render-multi-echo.f32 web-test/multi/native-echo.wav
+          ./build/examples/basic/basic_render examples/basic/tests/multi-eq.json --block 128 --out web-test/multi/native-eq.wav
+          python3 web/test/compare.py web-test/multi/web-render-multi-eq.f32 web-test/multi/native-eq.wav
       - name: A synth's own page (examples/reed), compared with native
         run: |
           node web/test/page-test.cjs build-web/web/reed.html web-test/reed

@@ -650,7 +650,7 @@ button, input, select { font: inherit; color: inherit; }
   background: var(--panel); border: 1px solid var(--ink-soft); border-radius: 0 12px 12px 12px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45); padding: 12px 16px 16px;
 }
-.sound-pop.pop-fx { width: min(760px, calc(100% - 20px)); }
+.sound-pop.pop-fx { width: min(980px, calc(100% - 20px)); }
 .sound-pop[hidden] { display: none; }
 .sound-pop.is-pinned { position: static; width: auto; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; box-shadow: none; background: color-mix(in srgb, var(--field) 40%, var(--panel)); }
 .sound-dock { display: flex; flex-direction: column; border-radius: 0 12px 0 0; overflow: hidden; }
@@ -830,3 +830,46 @@ button, input, select { font: inherit; color: inherit; }
   .spectrum-pop.is-pinned { padding: 10px 16px 12px; }
   .spectrum-canvas { height: 160px; }
 }
+
+/* ---- the EQ (eq.js): its curve and knobs, in a synth's panel or the FX popover ---- */
+.eq-view { --eq-low: #e0803a; --eq-mid: #3fae6a; --eq-high: #b065d6; display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.eq-graph-wrap { position: relative; }
+.eq-graph { display: block; width: 100%; height: 170px; background: var(--field); border: 1px solid var(--edge); border-radius: 8px; touch-action: none; user-select: none; overflow: hidden; }
+.eq-grid line { stroke: var(--edge); stroke-width: 1; }
+.eq-grid line.eq-zero { stroke: var(--ink-soft); stroke-opacity: 0.5; }
+.eq-grid-label { fill: var(--ink-soft); font-size: 10px; }
+.eq-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.eq-fill { fill: var(--accent); fill-opacity: 0.14; stroke: none; }
+.eq-readout { fill: var(--ink); font-size: 11.5px; font-weight: 600; pointer-events: none; }
+.eq-node { cursor: grab; outline: none; }
+.eq-node circle { fill: var(--panel); stroke: var(--ink-soft); stroke-width: 2; }
+.eq-node-label { fill: var(--ink); font-size: 9.5px; font-weight: 700; pointer-events: none; }
+.eq-node.is-low circle { stroke: var(--eq-low); }
+.eq-node.is-mid circle { stroke: var(--eq-mid); }
+.eq-node.is-high circle { stroke: var(--eq-high); }
+.eq-node.is-low:not(.is-off) circle { fill: color-mix(in srgb, var(--eq-low) 30%, var(--panel)); }
+.eq-node.is-mid:not(.is-off) circle { fill: color-mix(in srgb, var(--eq-mid) 30%, var(--panel)); }
+.eq-node.is-high:not(.is-off) circle { fill: color-mix(in srgb, var(--eq-high) 30%, var(--panel)); }
+.eq-node.is-cut:not(.is-off) circle { stroke: var(--accent); fill: color-mix(in srgb, var(--accent) 25%, var(--panel)); }
+.eq-node.is-off { opacity: 0.7; }
+.eq-node:hover circle, .eq-node:focus-visible circle, .eq-node.is-active circle { stroke-width: 3; stroke: var(--ink); }
+.eq-node.is-active { cursor: grabbing; }
+.eq-ctls { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.eq-col { display: flex; flex-direction: column; gap: 4px; }
+.eq-col-title { font-size: 11px; font-weight: 650; color: var(--ink-soft); }
+.eq-col.is-low .eq-col-title { color: var(--eq-low); }
+.eq-col.is-mid .eq-col-title { color: var(--eq-mid); }
+.eq-col.is-high .eq-col-title { color: var(--eq-high); }
+.eq-col-ctls { display: flex; align-items: flex-end; gap: 6px; }
+.eq-col-ctls .ctl { min-width: 50px; }
+.eq-col-ctls .ctl-label, .eq-col-ctls .ctl-value { font-size: 11px; }
+.eq-col-ctls .menu-select { min-width: 104px; }
+.panel.is-off .eq-graph { opacity: 0.55; }
+/* The FX popover: the Room, then the EQ */
+.fx-body { display: flex; flex-direction: column; gap: 14px; }
+.fx-sub-title { display: flex; align-items: center; gap: 4px; margin: 0 0 6px; font-size: 12.5px; font-weight: 700; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.04em; }
+.fx-eq-sub { padding-top: 12px; border-top: 1px solid var(--edge); }
+.fx-eq:not(.is-on) .eq-view { opacity: 0.55; }
+.fx-sub-title .ctl-toggle { flex-direction: row; gap: 6px; margin-left: 10px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.sound-pop.is-pinned .eq-graph { height: 140px; }
+@media (max-width: 720px) { .eq-graph { height: 140px; } .eq-ctls { gap: 8px 14px; } }

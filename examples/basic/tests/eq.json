@@ -1,0 +1,30 @@
+{
+  "patch": "init",
+  "params": {
+    "delay.mix": 0,
+    "eq.on": 1,
+    "eq.hp": 300, "eq.hp.slope": 1,
+    "eq.lp": 6000, "eq.lp.slope": 0,
+    "eq.mid.freq": 1500, "eq.mid.gain": 9, "eq.mid.q": 2,
+    "eq.low.gain": 0, "eq.high.gain": 0
+  },
+  "length": 3,
+  "events": [
+    { "t": 0, "on": 48, "vel": 100 },
+    { "t": 0, "on": 55, "vel": 100 },
+    { "t": 1.0, "fxBypass": true },
+    { "t": 2.0, "fxBypass": false },
+    { "t": 2.6, "off": 48 },
+    { "t": 2.6, "off": 55 }
+  ],
+  "expect": {
+    "soundBy": 0.05,
+    "limiterBelow": 1,
+    "silentAfter": 2.95,
+    "levelAt": [
+      { "t": 0.5, "above": -40 },
+      { "t": 1.5, "above": -40 },
+      { "t": 2.5, "above": -40 }
+    ]
+  }
+}
