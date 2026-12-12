@@ -412,6 +412,7 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
               {"num", mtr.num},
               {"den", mtr.den},
               {"scope", sc},
+              {"sampleRate", proc_.getSampleRate()},
               {"mod", mod}}));
   }
 

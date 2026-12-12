@@ -162,6 +162,30 @@ async function main() {
   check(m9.voices === "2 voices" && /97\.5 BPM/.test(m9.tempo) && /3\/4/.test(m9.tempo) && m9.beats === 3,
     "meters, tempo and time signature follow the plugin", `meter view ${JSON.stringify(m9)}`);
 
+  // 9b. The spectrum analyser reads the plugin's scope trace at the plugin's
+  // sample rate: a 1 kHz sine at half scale peaks at 1 kHz, about -6 dB.
+  // Pinning it is a setting kept in the plugin's store.
+  await clear();
+  await page.click(".spectrum-btn");
+  for (let i = 0; i < 12; i++) {
+    await page.evaluate(() => window.__deliver({ t: "meter", voices: 1, limiterDb: 0, peak: 0.5, beat: 0, playing: false, bpm: 120, num: 4, den: 4, sampleRate: 44100,
+      scope: Array.from({ length: 1024 }, (_, i) => Math.round(Math.sin((2 * Math.PI * 1000 * i) / 44100) * 0.5 * 10000) / 10000), mod: [] }));
+    await page.waitForTimeout(40);
+  }
+  const sp = await page.evaluate(() => {
+    const s = window.synthkit.app.spectrum;
+    if (!s.cols) return null;
+    let mi = 0;
+    for (let i = 0; i < s.cols.length; i++) if (s.cols[i] > s.cols[mi]) mi = i;
+    return { hz: s.xToHz(mi + 0.5, s.cols.length), db: s.cols[mi], open: !s.root.hidden };
+  });
+  check(sp && sp.open && Math.abs(sp.hz - 1000) < 60 && Math.abs(sp.db + 6) < 1.5,
+    `spectrum follows the plugin's scope (peak ${sp && sp.hz.toFixed(0)} Hz, ${sp && sp.db.toFixed(1)} dB)`, `spectrum from the plugin's scope: ${JSON.stringify(sp)}`);
+  await page.click(".spectrum-pop .pop-pin");
+  const pinStore = (await sent("store")).filter((m) => m.key === "synthkit:spectrumPinned");
+  check(pinStore.length === 1 && pinStore[0].value === true, "pinning the spectrum is kept in the plugin's settings", `store messages: ${JSON.stringify(pinStore)}`);
+  await page.click(".spectrum-pop .pop-close");
+
   // 10. Modulation and shape edits go to the plugin.
   await clear();
   await page.evaluate(() => { const m = window.synthkit.model; const r = m.routes(); r.push({ src: "lfo1", dst: "filter.cutoff", amt: 0.3 }); m.setRoutes(r); });
