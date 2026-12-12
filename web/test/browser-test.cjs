@@ -873,6 +873,39 @@ async function main() {
         await page.keyboard.press("Escape");
         if (await page.evaluate(() => !!document.querySelector(".diag-pop"))) fail("Escape doesn't close the diagnostics report");
       }
+      // The spectrum analyser: the header's button opens it floating; a held
+      // A4 peaks near 440 Hz; a click elsewhere closes it; pinned, it stays
+      // open, and still is after a reload.
+      {
+        const spec = () => page.evaluate(() => {
+          const s = window.synthkit.app.spectrum;
+          let mi = 0;
+          if (s.cols) for (let i = 0; i < s.cols.length; i++) if (s.cols[i] > s.cols[mi]) mi = i;
+          return { open: !s.root.hidden, pinned: s.root.classList.contains("is-pinned"), hz: s.cols ? s.xToHz(mi + 0.5, s.cols.length) : 0, db: s.cols ? s.cols[mi] : -200 };
+        });
+        await page.evaluate(() => window.synthkit.app.presets.init());   // Init's A4 is loudest at 440 Hz (earlier steps leave other sounds)
+        await page.click(".spectrum-btn");
+        await page.evaluate(() => window.synthkit.app.noteOn(69, 100));
+        await page.waitForTimeout(700);
+        const s1 = await spec();
+        await page.screenshot({ path: path.join(outDir, "ui-spectrum.png") });
+        await page.evaluate(() => window.synthkit.app.noteOff(69));
+        if (!s1.open || Math.abs(s1.hz - 440) > 20 || !(s1.db > -40)) fail(`spectrum of a held A4: ${JSON.stringify(s1)}`);
+        else pass(`spectrum opens from the header; a held A4 peaks at ${s1.hz.toFixed(0)} Hz (${s1.db.toFixed(1)} dB)`);
+        await page.mouse.click(5, 5);
+        const s2 = await spec();
+        await page.click(".spectrum-btn");
+        await page.click(".spectrum-pop .pop-pin");
+        await page.mouse.click(5, 5);
+        const s3 = await spec();
+        await page.reload();
+        await page.waitForFunction(() => window.synthkit && window.synthkit.model);
+        const s4 = await spec();
+        if (s2.open || !s3.open || !s3.pinned || !s4.open || !s4.pinned) fail(`spectrum floating/pinned: after a click elsewhere ${JSON.stringify(s2)}, pinned ${JSON.stringify(s3)}, after reload ${JSON.stringify(s4)}`);
+        else pass("spectrum floats until a click elsewhere; pinned, it stays open, across a reload");
+        await page.click(".spectrum-btn");   // unpinned and closed, for the rest of the tests
+        if ((await spec()).open) fail("the header's Spectrum button doesn't close a pinned spectrum");
+      }
       }  // kitUi
     }
     if (errors.length) fail(`${name}: console errors: ${errors.join(" | ")}`); else pass(`${name}: boots with no console errors`);

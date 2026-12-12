@@ -74,7 +74,8 @@ web/shell/               the page: template, style, js/ (model, audio, host
                          popovers, meters), multi (Layers and splits), sound
                          (the sound menu: single/multi mode, Make Multi),
                          controllers (the keyboard's pedals and knobs), keyboard, midi, clock,
-                         diagnostics (the report beside Stop all sound, API.md §10a), app; app.js also holds the
+                         diagnostics (the report beside Stop all sound, API.md §10a),
+                         spectrum (the header's spectrum analyser), app; app.js also holds the
                          bridge for a synth's own page), worklet.js
 web/pack.py              inlines everything into one <synth>.html (and joins a
                          synth's ui/page.js modules into one scope)

@@ -80,6 +80,8 @@ class App {
       this.rack = this.rackOn ? new Rack(this, panelEl) : null;
       rootEl.append(
         this.header(),
+        this.spectrum.slot,
+        this.spectrum.dock,
         this.banner,
         h("main", { class: "main" }, this.rack ? this.rack.root : panelEl),
         this.layout.keyboard === false ? null : this.keyboard.root,
@@ -406,12 +408,16 @@ class App {
     else this.keyboard.addToBar(this.tempoEl(), this.midi.root);
     // The sound menu (filter, list, Save, More) and undo sit beside the synth's
     // name; the sound's own controls are on its tab, in the rack (rack.js).
+    // Beside the output, the spectrum analyser's button (spectrum.js): it
+    // opens under the header, floating or pinned.
+    this.spectrum = new Spectrum(this);
     return h("header", { class: "top" },
       h("div", { class: "brand" },
         h("h1", { class: "synth-name", text: info.name }),
         h("span", { class: "synth-meta", text: [info.vendor, info.version && "v" + info.version].filter(Boolean).join(" ") })),
       h("div", { class: "sound-menu" }, (this.sound || this.presets).root, this.undoEl),
       this.outputEl,
+      this.spectrum.btn,
       h("div", { class: "top-actions" }, this.hasEffects() ? this.bypassBtn : null, this.panicEl, this.prefsBtn, this.themeBtn));
   }
 
@@ -516,6 +522,7 @@ class App {
   meter(mtr) {
     if (this.host) this.followHost(mtr);
     if (this.rack) this.rack.meter(mtr);
+    if (this.spectrum) this.spectrum.meter(mtr);
     for (const fn of this.meterTaps || []) { try { fn(mtr); } catch (err) { console.error(err); } }
     this.modMeters.update(mtr.mod, mtr.voices > 0);
     this.lastVoices = mtr.voices;

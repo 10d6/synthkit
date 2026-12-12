@@ -806,3 +806,27 @@ button, input, select { font: inherit; color: inherit; }
 .panel.is-off > .panel-title, .panel.is-off > .panel-title .panel-toggle { color: var(--ink-soft); }
 .bypass-btn.is-on { background: var(--warn); border-color: var(--warn); color: var(--bg); }
 .bypass-btn.is-on:hover { filter: brightness(1.08); }
+
+/* ---- the spectrum analyser (spectrum.js) ---------------------------------- */
+/* Its button: the multi tab's popover buttons (Layers, FX), made small enough
+   for the header. It sits with the output, as tall as the scope. */
+.pop-toggle.pop-toggle-sm { gap: 1px; width: 50px; height: 40px; border-radius: 7px; font-size: 9.5px; }
+.top > .spectrum-btn { margin-left: -12px; }
+/* Floating under the header at its right, or pinned in the page's flow there */
+.spectrum-slot { position: relative; height: 0; z-index: 8; }
+.spectrum-pop { left: auto; right: 20px; width: min(760px, calc(100% - 40px)); border-radius: 12px 0 12px 12px; }
+.spectrum-pop.is-pinned { padding: 10px 20px 12px; }
+.spectrum-dock { display: flex; flex-direction: column; }
+.spectrum-view { position: relative; }
+.spectrum-canvas {
+  display: block; width: 100%; height: 200px; color: var(--accent); touch-action: none;
+  background: var(--field); border: 1px solid var(--edge); border-radius: 7px; cursor: crosshair;
+}
+.spectrum-pop.is-pinned .spectrum-canvas { height: 150px; }
+.spectrum-freeze { padding: 4px 9px; color: var(--ink-soft); }
+.spectrum-freeze.is-on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+@media (max-width: 720px) {
+  .spectrum-pop { left: 0; right: 0; width: 100%; border-radius: 0 0 12px 12px; }
+  .spectrum-pop.is-pinned { padding: 10px 16px 12px; }
+  .spectrum-canvas { height: 160px; }
+}

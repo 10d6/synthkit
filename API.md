@@ -1833,8 +1833,16 @@ envelope and modulation panels.
 
 **The rack.** The page's header has the synth's name, the **sound menu**
 (the category filter (§5), the list of sounds, *Save*, *More*), undo and
-redo, the output (scope, level, voices), *Stop all sound*, Preferences and
-the theme. Under it, the sound has a **tab** that joins its page below it.
+redo, the output (scope, level, voices) with the **Spectrum** button,
+*Stop all sound*, Preferences and the theme. *Spectrum* opens the spectrum
+analyser under the header: the output's levels by frequency (20 Hz–20 kHz,
+0 dB is a full-scale sine), with held peaks, a readout of the frequency,
+nearest note and level under the pointer, and *Freeze*. Like a multi's
+popovers (§5b) it floats until a click elsewhere or can be pinned open;
+pinned or not is a preference (`synthkit:spectrumPinned`), not part of the
+sound. In the browser it reads 8192 samples of the output; in the plugin,
+the meter frames' 1024-sample scope trace, so low notes are less finely
+resolved there. Under it, the sound has a **tab** that joins its page below it.
 For a **single voice** (a synth
 without multis, or a multi synth in single mode, §5b) the tab has the voice's
 name (its patch's), with a pencil that turns it into a field with ✓ and ✗
@@ -2131,7 +2139,7 @@ export function mount(sk, root) {
   | `send(id, ...values)`, `sendTo(part, id, ...values)`, `onMessage(id, fn, opts?)` | messages (§9b; in a multi, `sendTo` and `{ parts: "all" }` reach other parts) |
   | `arpGenerate(settings)` | a generated arpeggiator or sequencer pattern (§4b) |
   | `onMeter(sourceId, fn)` | a mod source's value, ~30 times a second, whether or not anything is playing (a synth's own source makes a good gauge) |
-  | `onMeters(fn)` | every meter frame (`voices`, `peak`, `clip`, `parts` (each voice's peak, §5b), `beat`, `playing`, `bpm`, …) |
+  | `onMeters(fn)` | every meter frame (`voices`, `peak`, `clip`, `parts` (each voice's peak, §5b), `beat`, `playing`, `bpm`, `scope` (the last 1024 samples of the output), `sampleRate`, …) |
   | `noteOn(n, vel)`, `noteOff(n, vel?)` (key-up velocity, default 64), `midi(bytes)`, `allNotesOff()`, `panic()` | playing (`allNotesOff()` and `panic()` also let go of keys held on the on-screen keyboard) |
   | `onMidi(fn)` | listen to Web MIDI input: `fn(bytes)` sees every message, and the synth still gets it |
   | `takeMidi(fn)` | take Web MIDI messages: when `fn(bytes)` returns `true`, the synth doesn't get that one (a page's own MIDI Learn, say). Anything else goes on |
@@ -2443,7 +2451,7 @@ letting go always ends the note, even with a modifier down or the focus moved
 into a text field),
 pitch and mod wheels, soft/sostenuto/sustain pedals and two knobs for aftertouch
 or any controller, Web MIDI input with MIDI learn, a tempo clock (play, BPM,
-time signature), a scope, a level meter and a voice count; a synth's own page
+time signature), a scope, a spectrum analyser (on the kit's page), a level meter and a voice count; a synth's own page
 has whichever of these it mounts. The current sound is restored when you come
 back.
 
