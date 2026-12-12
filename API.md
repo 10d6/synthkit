@@ -1320,8 +1320,13 @@ follows), and the window changing it moves the parameter. The shared bus adds
 `mix.p<n>.send` ("P<n> Send", −40…+6 dB, off at the bottom) and
 `mix.bus.on`, `.space`, `.level`, `.decay`, `.size` and `.damping` ("Room
 On", "Room Space"…), listed after every part's mute and solo so the older
-parameters keep their places, and kept in step the same way. Own effects,
-the bus's pre-delay and filters, and the multi's EQ are saved with the project, not automatable. Zones, fades and channels are not host parameters; they are saved
+parameters keep their places, and kept in step the same way. The multi's EQ
+(*The EQ*, below) is `mix.eq.on`, `.hp`, `.hp.slope`, `.lp`, `.lp.slope` and,
+per band, `mix.eq.low.freq`, `.gain`, `.q` (then `mid`, `high`), named
+"Master EQ On", "Master EQ High-pass", "Master EQ Mid Gain"… (so they don't
+read like a part's own EQ, §8c), listed last, after the master's, with the
+same ranges as the page's knobs. Own effects and the bus's pre-delay and
+filters are saved with the project, not automatable. Zones, fades and channels are not host parameters; they are saved
 with the project. The project stores a whole multi (see Plugins, below), and
 a project saved before the multi loads into part 1 alone. Adding a voice in
 the window (it becomes part 1) moves every part down a place, and removing
@@ -1390,7 +1395,8 @@ sound.
 `dsp::Eq::Settings`, §8c) is one EQ on the mix of every part and the Room,
 before the master's level and the limiter. It's **off by default**, so a multi
 without one sounds as before. Its power and the A/B bypass fade it in and out
-(an insert); off and faded, it costs nothing. In a saved multi it's `"eq"`
+(an insert); off and faded, it costs nothing. In the plugin it's automatable
+(`mix.eq.*`, *In the plugin*, above). In a saved multi it's `"eq"`
 (left out while it's off at its defaults), with slopes in dB/oct (12, 24 or
 48; another number warns and takes 24):
 

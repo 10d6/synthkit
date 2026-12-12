@@ -77,16 +77,30 @@ juce::StringArray Parameter::getAllValueStrings() const {
 // ---- MixParameter -----------------------------------------------------------------
 
 namespace {
-const char* const kMixIds[] = {"mute", "solo", "send", "on", "space", "level", "decay", "size", "damping", "level", "pan", "tune"};
-const char* const kMixNames[] = {"Mute", "Solo", "Send", "On", "Space", "Level", "Decay", "Size", "Damping", "Level", "Pan", "Tune"};
+const char* const kMixIds[] = {"mute", "solo", "send", "on", "space", "level", "decay", "size", "damping", "level", "pan", "tune",
+                               "on", "hp", "hp.slope", "lp", "lp.slope", "freq", "gain", "q"};
+const char* const kMixNames[] = {"Mute", "Solo", "Send", "On", "Space", "Level", "Decay", "Size", "Damping", "Level", "Pan", "Tune",
+                                 "On", "High-pass", "High-pass Slope", "Low-pass", "Low-pass Slope", "Freq", "Gain", "Q"};
+// The multi's EQ bands, as named in its parameters (the same as a synth's EQ: API.md §8c).
+const char* const kEqBandIds[] = {"low", "mid", "high"};
+const char* const kEqBandNames[] = {"Low", "Mid", "High"};
+// Log ranges: x = lo * (hi / lo)^n.
+double logFrom(float n, double lo, double hi) { return lo * std::pow(hi / lo, static_cast<double>(n)); }
+float logTo(double v, double lo, double hi) { return static_cast<float>(juce::jlimit(0.0, 1.0, std::log(std::max(v, lo) / lo) / std::log(hi / lo))); }
+juce::String hzText(double v) { return v >= 1000 ? juce::String(v / 1000, v >= 10000 ? 1 : 2) + " kHz" : juce::String(juce::roundToInt(v)) + " Hz"; }
+double hzFromText(const juce::String& t) { return t.getDoubleValue() * (t.containsIgnoreCase("k") ? 1000.0 : 1.0); }
 constexpr double kSendOff = -40;   // a send or bus level at the bottom is off (-120 in the layout)
 constexpr double kMasterOff = -60;  // the master level at the bottom is off
 
 juce::String mixId(int part, MixParameter::Kind k) {
+  if (part <= MixParameter::kEqBand0) return juce::String("mix.eq.") + kEqBandIds[MixParameter::kEqBand0 - part] + "." + kMixIds[k];
+  if (part == MixParameter::kEq) return juce::String("mix.eq.") + kMixIds[k];
   if (part == MixParameter::kMaster) return juce::String("mix.master.") + kMixIds[k];
   return part < 0 ? juce::String("mix.bus.") + kMixIds[k] : "mix.p" + juce::String(part + 1) + "." + kMixIds[k];
 }
 juce::String mixName(int part, MixParameter::Kind k) {
+  if (part <= MixParameter::kEqBand0) return juce::String("Master EQ ") + kEqBandNames[MixParameter::kEqBand0 - part] + " " + kMixNames[k];
+  if (part == MixParameter::kEq) return juce::String("Master EQ ") + kMixNames[k];
   if (part == MixParameter::kMaster) return juce::String("Master ") + kMixNames[k];
   return part < 0 ? juce::String("Room ") + kMixNames[k] : "P" + juce::String(part + 1) + " " + kMixNames[k];
 }
@@ -110,6 +124,12 @@ float MixParameter::toNorm(double v) const {
     case MasterLevel: return static_cast<float>(juce::jlimit(0.0, 1.0, (std::max(v, kMasterOff) - kMasterOff) / (12 - kMasterOff)));
     case MasterPan: return static_cast<float>(juce::jlimit(0.0, 1.0, (v + 1) / 2));
     case MasterTune: return static_cast<float>(juce::jlimit(0.0, 1.0, (v + 100) / 200));
+    case EqHp: return logTo(v, sk::dsp::kEqLowCutOff, 5000);
+    case EqLp: return logTo(v, 100, sk::dsp::kEqHighCutOff);
+    case EqHpSlope: case EqLpSlope: return static_cast<float>(juce::jlimit(0.0, 1.0, v / (sk::dsp::kEqSlopes - 1)));
+    case EqBandFreq: return logTo(v, 20, 20000);
+    case EqBandGain: return static_cast<float>(juce::jlimit(0.0, 1.0, (v + sk::dsp::kEqMaxGainDb) / (2 * sk::dsp::kEqMaxGainDb)));
+    case EqBandQ: return logTo(v, 0.3, 12);
     default: return v >= 0.5 ? 1.f : 0.f;
   }
 }
@@ -124,6 +144,12 @@ double MixParameter::fromNorm(float n) const {
     case MasterLevel: { const double db = kMasterOff + n * (12 - kMasterOff); return db <= kMasterOff + 1e-6 ? -120.0 : db; }
     case MasterPan: return n * 2.0 - 1.0;
     case MasterTune: return n * 200.0 - 100.0;
+    case EqHp: return logFrom(n, sk::dsp::kEqLowCutOff, 5000);
+    case EqLp: return logFrom(n, 100, sk::dsp::kEqHighCutOff);
+    case EqHpSlope: case EqLpSlope: return std::round(n * (sk::dsp::kEqSlopes - 1));
+    case EqBandFreq: return logFrom(n, 20, 20000);
+    case EqBandGain: return std::round((n * 2 - 1) * sk::dsp::kEqMaxGainDb * 10) / 10;   // in 0.1 dB, so 0 is exactly 0
+    case EqBandQ: return logFrom(n, 0.3, 12);
     default: return n >= 0.5f ? 1 : 0;
   }
 }
@@ -138,6 +164,10 @@ float MixParameter::getDefaultValue() const {
     case BusSize: return toNorm(b.size);
     case BusDamping: return toNorm(b.damping);
     case MasterLevel: case MasterPan: case MasterTune: return toNorm(0);
+    case EqHp: case EqLp: case EqHpSlope: case EqLpSlope: case EqBandFreq: case EqBandGain: case EqBandQ: {
+      sk::MultiLayout l;
+      return fromLayout(l);
+    }
     default: return 0;
   }
 }
@@ -145,14 +175,17 @@ float MixParameter::getDefaultValue() const {
 int MixParameter::getNumSteps() const {
   if (isBoolean()) return 2;
   if (kind_ == BusSpace) return sk::dsp::kReverbSpaceCount;
+  if (kind_ == EqHpSlope || kind_ == EqLpSlope) return sk::dsp::kEqSlopes;
   return AudioProcessorParameter::getNumSteps();
 }
-bool MixParameter::isDiscrete() const { return isBoolean() || kind_ == BusSpace; }
+bool MixParameter::isDiscrete() const { return isBoolean() || kind_ == BusSpace || kind_ == EqHpSlope || kind_ == EqLpSlope; }
 
 juce::StringArray MixParameter::getAllValueStrings() const {
   juce::StringArray out;
   if (kind_ == BusSpace)
     for (int i = 0; i < sk::dsp::kReverbSpaceCount; ++i) out.add(sk::dsp::kReverbSpaces[i].name);
+  if (kind_ == EqHpSlope || kind_ == EqLpSlope)
+    for (int i = 0; i < sk::dsp::kEqSlopes; ++i) out.add(sk::dsp::kEqSlopeNames[i]);
   return out;
 }
 
@@ -166,6 +199,12 @@ juce::String MixParameter::getText(float norm, int) const {
     case MasterLevel: return v <= -120 ? juce::String("Off") : juce::String(v, 1) + " dB";
     case MasterPan: { const int p = juce::roundToInt(v * 100); return p == 0 ? juce::String("C") : (p < 0 ? "L" : "R") + juce::String(std::abs(p)); }
     case MasterTune: return juce::String(juce::roundToInt(v)) + " ct";
+    case EqHp: return v <= sk::dsp::kEqLowCutOff + 1e-3 ? juce::String("Off") : hzText(v);
+    case EqLp: return v >= sk::dsp::kEqHighCutOff - 1e-1 ? juce::String("Off") : hzText(v);
+    case EqHpSlope: case EqLpSlope: return sk::dsp::kEqSlopeNames[juce::jlimit(0, sk::dsp::kEqSlopes - 1, static_cast<int>(v))];
+    case EqBandFreq: return hzText(v);
+    case EqBandGain: return (v > 0 ? "+" : "") + juce::String(v, 1) + " dB";
+    case EqBandQ: return juce::String(v, 2);
     default: return norm >= 0.5f ? "On" : "Off";
   }
 }
@@ -185,6 +224,14 @@ float MixParameter::getValueForText(const juce::String& text) const {
       if (t == "c") return toNorm(0);
       return toNorm((t.startsWith("l") ? -1.0 : 1.0) * t.trimCharactersAtStart("lr").getDoubleValue() / 100);
     case MasterTune: return toNorm(t.getDoubleValue());
+    case EqHp: return t.startsWith("off") ? 0.f : toNorm(hzFromText(t));
+    case EqLp: return t.startsWith("off") ? 1.f : toNorm(hzFromText(t));
+    case EqHpSlope: case EqLpSlope:
+      for (int i = 0; i < sk::dsp::kEqSlopes; ++i)
+        if (t.getIntValue() == 12 << i) return toNorm(i);
+      return toNorm(1);
+    case EqBandFreq: return toNorm(hzFromText(t));
+    case EqBandGain: case EqBandQ: return toNorm(t.getDoubleValue());
     default: return t.startsWith("on") || t.getIntValue() > 0 ? 1.f : 0.f;
   }
 }
@@ -205,6 +252,14 @@ float MixParameter::fromLayout(const sk::MultiLayout& l) const {
     case MasterLevel: return toNorm(l.master.levelDb);
     case MasterPan: return toNorm(l.master.pan);
     case MasterTune: return toNorm(l.master.tuneCents);
+    case EqOn: return l.eq.on ? 1.f : 0.f;
+    case EqHp: return toNorm(l.eq.eq.lowCutHz);
+    case EqHpSlope: return toNorm(l.eq.eq.lowCutSlope);
+    case EqLp: return toNorm(l.eq.eq.highCutHz);
+    case EqLpSlope: return toNorm(l.eq.eq.highCutSlope);
+    case EqBandFreq: return toNorm(l.eq.eq.band[band()].freqHz);
+    case EqBandGain: return toNorm(l.eq.eq.band[band()].gainDb);
+    case EqBandQ: return toNorm(l.eq.eq.band[band()].q);
     default: return 0;
   }
 }
@@ -226,6 +281,14 @@ void MixParameter::toLayout(float norm, sk::MultiLayout& l) const {
     case MasterLevel: l.master.levelDb = static_cast<float>(v); break;
     case MasterPan: l.master.pan = static_cast<float>(v); break;
     case MasterTune: l.master.tuneCents = static_cast<float>(v); break;
+    case EqOn: l.eq.on = norm >= 0.5f; break;
+    case EqHp: l.eq.eq.lowCutHz = static_cast<float>(v); break;
+    case EqHpSlope: l.eq.eq.lowCutSlope = static_cast<int>(v); break;
+    case EqLp: l.eq.eq.highCutHz = static_cast<float>(v); break;
+    case EqLpSlope: l.eq.eq.highCutSlope = static_cast<int>(v); break;
+    case EqBandFreq: l.eq.eq.band[band()].freqHz = static_cast<float>(v); break;
+    case EqBandGain: l.eq.eq.band[band()].gainDb = static_cast<float>(v); break;
+    case EqBandQ: l.eq.eq.band[band()].q = static_cast<float>(v); break;
     default: break;
   }
 }
@@ -265,6 +328,10 @@ Processor::Processor()
     for (auto k : {MixParameter::BusOn, MixParameter::BusSpace, MixParameter::BusLevel, MixParameter::BusDecay, MixParameter::BusSize, MixParameter::BusDamping})
       add(-1, k);
     for (auto k : {MixParameter::MasterLevel, MixParameter::MasterPan, MixParameter::MasterTune}) add(MixParameter::kMaster, k);
+    // The multi's EQ last, so every parameter before it keeps its place.
+    for (auto k : {MixParameter::EqOn, MixParameter::EqHp, MixParameter::EqHpSlope, MixParameter::EqLp, MixParameter::EqLpSlope}) add(MixParameter::kEq, k);
+    for (int b = 0; b < sk::dsp::kEqBands; ++b)
+      for (auto k : {MixParameter::EqBandFreq, MixParameter::EqBandGain, MixParameter::EqBandQ}) add(MixParameter::kEqBand0 - b, k);
     mixAgreed_.assign(mix_.size(), 0.f);
   }
   events_.reserve(4096);

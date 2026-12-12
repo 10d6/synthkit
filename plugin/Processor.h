@@ -51,9 +51,14 @@ class Parameter : public juce::AudioProcessorParameterWithID {
 // change made in the window shows up here (Processor::syncMix).
 class MixParameter : public juce::AudioProcessorParameterWithID {
  public:
-  // Per part: Mute, Solo, Send. The bus (part -1): the rest.
-  enum Kind { Mute, Solo, Send, BusOn, BusSpace, BusLevel, BusDecay, BusSize, BusDamping, MasterLevel, MasterPan, MasterTune, kinds };
+  // Per part: Mute, Solo, Send. The bus (part -1): BusOn … BusDamping. The
+  // master (kMaster): its level, pan and tune. The multi's EQ (kEq): the rest,
+  // three per band (Freq, Gain, Q, for bands 1-3 in turn).
+  enum Kind { Mute, Solo, Send, BusOn, BusSpace, BusLevel, BusDecay, BusSize, BusDamping, MasterLevel, MasterPan, MasterTune,
+              EqOn, EqHp, EqHpSlope, EqLp, EqLpSlope, EqBandFreq, EqBandGain, EqBandQ, kinds };
   static constexpr int kMaster = -2;   // the part of the master's parameters (-1: the bus)
+  static constexpr int kEq = -3;       // the part of the multi's EQ's parameters, except its bands'
+  static constexpr int kEqBand0 = -10; // band b's: kEqBand0 - b
   MixParameter(int part, Kind kind);
 
   float getValue() const override { return norm_.load(std::memory_order_relaxed); }
@@ -63,7 +68,7 @@ class MixParameter : public juce::AudioProcessorParameterWithID {
   float getValueForText(const juce::String& text) const override;
   int getNumSteps() const override;
   bool isDiscrete() const override;
-  bool isBoolean() const override { return kind_ == Mute || kind_ == Solo || kind_ == BusOn; }
+  bool isBoolean() const override { return kind_ == Mute || kind_ == Solo || kind_ == BusOn || kind_ == EqOn; }
   juce::StringArray getAllValueStrings() const override;
 
   int part() const { return part_; }
@@ -74,6 +79,7 @@ class MixParameter : public juce::AudioProcessorParameterWithID {
  private:
   float toNorm(double v) const;
   double fromNorm(float n) const;
+  int band() const { return kEqBand0 - part_; }   // EqBand*: which band
   std::atomic<float> norm_{0};
   int part_;
   Kind kind_;
