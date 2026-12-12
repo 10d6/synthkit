@@ -842,15 +842,42 @@ async function main() {
   });
   check(roomSound.on > 1e-4 && roomSound.on > roomSound.off * 10, "rendered in the worklet, the room rings on after the notes; without it, they stop", roomSound);
 
+  // The multi's EQ, in the FX popover (API.md §5b, §8c): its On switch and a
+  // dragged point land in the layout ("eq"), the FX button lights, and it's
+  // saved with the multi.
+  {
+    await ev(() => { const l = window.synthkit.model.layout(); delete l.eq; l.bus = { ...(l.bus || {}), on: false }; window.synthkit.model.setLayout(l); });
+    if (!(await page.locator(".pop-fx").isVisible())) await page.click(".multi-tab .pop-toggle-fx");
+    const head = page.locator(".pop-fx .fx-eq-sub .fx-sub-title");
+    await head.locator('[role="switch"], input, button:not(.info-btn)').first().click();
+    const node = page.locator(".pop-fx .eq-node.is-low");
+    await node.evaluate((e) => e.scrollIntoView({ block: "center" }));
+    const bb = await node.boundingBox();
+    await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bb.x + bb.width / 2 + 30, bb.y + bb.height / 2 + 40, { steps: 6 });
+    await page.mouse.up();
+    const eq = await ev(() => window.synthkit.model.layout().eq);
+    const lit = await ev(() => document.querySelector(".multi-tab .pop-toggle-fx").classList.contains("is-active"));
+    const saved = await ev(() => window.synthkit.model.multiSave("x").eq);
+    check(eq && eq.on && eq.bands[0].gain < -3 && eq.bands[0].freq > 120 && lit && saved && saved.bands[0].gain === eq.bands[0].gain,
+      `the FX popover's EQ: On and a dragged Low point are in the layout (${eq && eq.bands[0].freq.toFixed(0)} Hz, ${eq && eq.bands[0].gain} dB), FX lights, it's saved`, { eq, lit, saved });
+    await page.screenshot({ path: path.join(outDir, "fx-eq.png") });
+    await ev(() => { const l = window.synthkit.model.layout(); delete l.eq; window.synthkit.model.setLayout(l); });
+    check(!(await ev(() => document.querySelector(".multi-tab .pop-toggle-fx").classList.contains("is-active"))), "with the Room and EQ off, FX isn't lit");
+    await page.click(".pop-fx .pop-close");
+  }
+
   // A multi scenario (the render tool's format) through the worklet, written
   // for comparison with the native renderer.
   for (const [si, scenarioPath] of scenarioPaths.entries()) {
     const sc = JSON.parse(fs.readFileSync(scenarioPath, "utf8"));
     const out = await ev(async (sc) => {
       const sk = window.synthkit;
-      const entry = sk.model.info.multis.find((m) => m.path.endsWith("/" + sc.multi + ".json"));
+      // A factory multi by name, or the multi itself (as the render tool takes either).
+      const multi = typeof sc.multi === "object" ? sc.multi : sk.model.info.multis.find((m) => m.path.endsWith("/" + sc.multi + ".json")).multi;
       const events = sc.events.map((e) => ({ t: e.t, d: e.on !== undefined ? [0x90 | (e.ch || 0), e.on, e.vel ?? 100] : [0x80 | (e.ch || 0), e.off, 64] }));
-      const r = await sk.renderOffline({ multi: JSON.stringify(entry.multi), events, seconds: sc.length, sampleRate: 48000, transport: { bpm: 120, playing: false, num: 4, den: 4 } });
+      const r = await sk.renderOffline({ multi: JSON.stringify(multi), events, seconds: sc.length, sampleRate: 48000, transport: { bpm: 120, playing: false, num: 4, den: 4 } });
       return { left: Array.from(r.left), right: Array.from(r.right) };
     }, sc);
     const n = out.left.length, buf = Buffer.alloc(n * 8);

@@ -217,12 +217,13 @@ class Rack {
     if (this.multi) {
       this.layers = new LayersPanel(app, { popover: true });
       this.room = new RoomPanel(app, { popover: true });
+      this.eq = new MultiEqPanel(app);
       this.addVoice = new AddVoice(this);
       this.pops = {
         layers: this.popover("layers", "Layers and splits", this.layers.root,
           "Which keys and velocities play which voice. Overlapping zones layer; side by side they split the keyboard. Set up… arranges every voice at once."),
-        fx: this.popover("fx", "Room", this.room.root,
-          "A room every voice plays into, instead of a reverb per voice: one space, one cost. Each voice's Send (on its tab) sets how much goes in; a voice set to Own effects skips the room."),
+        fx: this.popover("fx", "FX", this.fxBody(),
+          "The multi's own effects: the Room every voice plays into, and an EQ on everything you hear. Bypass FX takes both out while you listen."),
       };
     }
 
@@ -348,6 +349,14 @@ class Rack {
       h("span", { class: "pop-spacer" }), pinBtn, closeBtn);
     const root = h("section", { class: "sound-pop pop-" + id, "aria-label": title }, head, content);
     return { root, pinBtn };
+  }
+  // The FX popover: the Room, then the EQ (on the whole multi, after the Room).
+  fxBody() {
+    const sub = (title, info, content, cls, extra) => h("section", { class: "fx-sub " + cls, "aria-label": title },
+      h("h3", { class: "fx-sub-title" }, h("span", { text: title }), skInfoButton(info, title), extra || null), content);
+    return h("div", { class: "fx-body" },
+      sub("Room", "A room every voice plays into, instead of a reverb per voice: one space, one cost. Each voice's Send (on its tab) sets how much goes in; a voice set to Own effects skips the room.", this.room.root, "fx-room"),
+      sub("EQ", "Shapes everything the multi plays, every voice and the Room together, before its Volume. Drag a point on the curve (across is frequency, up and down is gain), scroll on it for its width (Q) or a cut's slope, and double-click it to put it back.", this.eq.root, "fx-eq-sub", this.eq.on.root));
   }
   pinned(id) { const ui = this.model.layout().ui || {}; return !!ui[id === "layers" ? "layersPinned" : "fxPinned"]; }
   // Pinned or not is saved with the multi (its "ui"; not an undo step, and not a change to the sound).
@@ -796,7 +805,7 @@ class MultiTab {
     this.meter = skMeter("Output level");
     const popBtn = (id, label, d) => h("button", { type: "button", class: "pop-toggle pop-toggle-" + id, "aria-expanded": "false", "aria-controls": "", title: label,
       onclick: () => rack.togglePop(id) }, skIcon(d, { size: 18 }), h("span", { text: id === "fx" ? "FX" : "Layers" }));
-    this.btns = { layers: popBtn("layers", "Layers and splits", SK_ICON.layers), fx: popBtn("fx", "FX: the Room", SK_ICON.fx) };
+    this.btns = { layers: popBtn("layers", "Layers and splits", SK_ICON.layers), fx: popBtn("fx", "FX: the Room and EQ", SK_ICON.fx) };
     this.key = this.keyField(rack.model);
     this.root = h("div", { class: "tab-ctls multi-tab" },
       h("div", { class: "tab-id" }, this.kicker, this.name.root),
@@ -841,9 +850,10 @@ class MultiTab {
     const n = this.rack.parts;
     this.kicker.textContent = `Multi · ${n} ${n === 1 ? "voice" : "voices"}`;
     this.name.show();
-    const b = skBus(this.rack.model.layout());
-    this.btns.fx.classList.toggle("is-active", !!b.on);
-    this.btns.fx.title = b.on ? `FX: the Room (${b.space})` : "FX: the Room (off)";
+    const l = this.rack.model.layout(), b = skBus(l), eqOn = !!(l.eq && l.eq.on);
+    this.btns.fx.classList.toggle("is-active", !!b.on || eqOn);
+    const on = [b.on ? `Room: ${b.space}` : "", eqOn ? "EQ" : ""].filter(Boolean);
+    this.btns.fx.title = `FX: the Room and EQ (${on.length ? on.join(", ") : "off"})`;
   }
   showPop(id, open) {
     const b = this.btns[id];

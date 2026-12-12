@@ -45,7 +45,8 @@ builds from CI artifacts at milestones.
 ```
 core/include/synthkit/   public headers: synth.h (what synths use), engine.h
                          (what adapters use), params, json, custom, messages
-                         (page <-> engine, API.md §9b), multi.h (API.md §5b), dsp/…, reverb.h (API.md
+                         (page <-> engine, API.md §9b), multi.h (API.md §5b), dsp/… (dsp/eq.h: the
+                         EQ, API.md §8c), reverb.h (API.md
                          §8b, from 10d6/piano), webaudio/…
                          (sk::wa: Web Audio's nodes, API.md §8a)
 core/src/                engine.cpp (voices, events, transport), multi.cpp (a Multi:
@@ -71,7 +72,8 @@ web/shell/               the page: template, style, js/ (model, audio, host
                          (the arp/sequencer piano roll and generator), presets,
                          rack (the sound's tab and page: a single voice,
                          a multi's voice tabs, Add voice, the Layers and FX
-                         popovers, meters), multi (Layers and splits), sound
+                         popovers, meters), multi (Layers and splits), bus (the Room), eq (the
+                         EQ's curve and knobs: a synth's panel and the FX popover), sound
                          (the sound menu: single/multi mode, Make Multi),
                          controllers (the keyboard's pedals and knobs), keyboard, midi, clock,
                          diagnostics (the report beside Stop all sound, API.md §10a),

@@ -4,6 +4,7 @@
 #include <set>
 #include <synthkit/engine.h>
 #include <synthkit/multi.h>
+#include <synthkit/dsp.h>
 
 #include "../core/src/arp.h"   // internal: the scale table, tested directly
 
@@ -3148,6 +3149,65 @@ TEST(multi_master_level_pan_tune) {
   CHECK(!r.m->save("M").contains("master") && !r.m->layoutJson().contains("master"));
 }
 
+// The multi's EQ (API.md §5b, §8c): on the whole mix, follows Bypass FX,
+// saved with the multi and left out at its defaults.
+TEST(multi_eq_shapes_the_mix) {
+  auto run = [](std::function<void(MultiLayout&)> edit, bool bypass = false) {
+    MultiRig r(2);
+    MultiLayout l;
+    l.parts = 2;
+    l.zones = {zone(0, 0, 127), zone(1, 0, 127)};
+    edit(l);
+    r.m->setLayout(l);
+    r.m->setFxBypass(bypass);
+    std::vector<float> outL, bl(256), br(256);
+    std::vector<MidiEvent> ev = {on(60)};
+    for (int b = 0; b < 48; ++b) {
+      float* o[2] = {bl.data(), br.data()};
+      r.m->process(o, 2, 256, ev.data(), static_cast<int>(ev.size()), r.ht);
+      ev.clear();
+      outL.insert(outL.end(), bl.begin(), bl.end());
+    }
+    return rmsDb(outL, 4000, 12000);
+  };
+  const double base = run([](MultiLayout&) {});
+  const float hz = sk::dsp::mtof(60);
+  // A -6 dB bell on the note's pitch: the mix of both parts is 6 dB down
+  // (a cut, so the output limiter stays out of it).
+  auto bell = [hz](MultiLayout& l) { l.eq.on = true; l.eq.eq.band[1] = {hz, -6.f, 1.f}; };
+  CHECK_NEAR(run(bell) - base, -6, 0.05);
+  CHECK_NEAR(run([](MultiLayout& l) { l.eq.eq.band[1].gainDb = 12; }) - base, 0, 1e-6);   // off: nothing
+  CHECK_NEAR(run(bell, true) - base, 0, 1e-6);                                              // bypassed: nothing
+  // A steep high-pass well above the note takes almost all of it.
+  CHECK(run([](MultiLayout& l) { l.eq.on = true; l.eq.eq.lowCutHz = 2500; l.eq.eq.lowCutSlope = 2; }) - base < -60);
+  // Saved and loaded; limited to its ranges; left out at its defaults.
+  MultiRig r(2);
+  MultiLayout l;
+  l.parts = 1;
+  l.zones = {zone(0, 0, 127)};
+  l.eq.on = true;
+  l.eq.eq.lowCutHz = 90;
+  l.eq.eq.highCutSlope = 2;
+  l.eq.eq.band[2] = {5000.f, 40.f, 2.f};
+  r.m->setLayout(l);
+  CHECK(r.m->layout().eq.eq.band[2].gainDb == 18.f);
+  Json j = r.m->save("M");
+  CHECK(j["eq"]["on"].boolean(false) && j["eq"]["hp"].number(0) == 90 && j["eq"]["lpSlope"].number(0) == 48);
+  CHECK(j["eq"]["bands"][2]["gain"].number(0) == 18);
+  MultiRig r2(2);
+  CHECK(r2.m->load(j).ok);
+  CHECK(r2.m->layout().eq.on && r2.m->layout().eq.eq.lowCutHz == 90.f && r2.m->layout().eq.eq.highCutSlope == 2);
+  CHECK(r2.m->layout().eq.eq.band[2].freqHz == 5000.f && r2.m->layout().eq.eq.band[2].q == 2.f);
+  Json bad = j;
+  bad["eq"]["hpSlope"] = 36;
+  MultiRig r3(2);
+  const LoadResult lr = r3.m->load(bad);
+  CHECK(lr.ok && !lr.warnings.empty() && r3.m->layout().eq.eq.lowCutSlope == 1);
+  l.eq = MasterEqSettings{};
+  r.m->setLayout(l);
+  CHECK(!r.m->save("M").contains("eq") && !r.m->layoutJson().contains("eq"));
+}
+
 // Each part's peak, for the page's meters: after mute, before the master.
 TEST(multi_part_peaks) {
   MultiRig r(3);
@@ -3574,6 +3634,109 @@ TEST(default_zones_validate_and_stay_with_the_patch) {
 
 TEST(multi_needs_the_feature) {
   CHECK_THROWS(Multi([] { return std::make_unique<Engine>(std::make_unique<TestSynth>(), testInfo()); }, 2));
+}
+
+// ---- dsp::Eq (API.md §8c)
+
+// The level of a steady sine at `hz` through the EQ, in dB (measured after it settles).
+static double eqSineGainDb(const sk::dsp::Eq::Settings& st, double hz, float sr = 48000) {
+  sk::dsp::Eq eq;
+  eq.prepare(sr);
+  const int n = static_cast<int>(sr);   // 1 s: 0.5 s to settle, 0.5 s measured
+  std::vector<float> l(static_cast<std::size_t>(n)), r(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) l[static_cast<std::size_t>(i)] = r[static_cast<std::size_t>(i)] = static_cast<float>(std::sin(2 * M_PI * hz * i / sr));
+  for (int at = 0; at < n; at += 128) eq.process(st, l.data() + at, r.data() + at, std::min(128, n - at));
+  double in = 0, out = 0;
+  for (int i = n / 2; i < n; ++i) {
+    const double x = std::sin(2 * M_PI * hz * i / sr);
+    in += x * x;
+    out += static_cast<double>(l[static_cast<std::size_t>(i)]) * l[static_cast<std::size_t>(i)];
+  }
+  return 10 * std::log10(out / in);
+}
+
+TEST(eq_at_its_defaults_changes_nothing) {
+  sk::dsp::Eq eq;
+  eq.prepare(48000);
+  sk::dsp::Eq::Settings st;
+  sk::dsp::Rng rng(7);
+  std::vector<float> l(4096), r(4096), l0, r0;
+  for (std::size_t i = 0; i < l.size(); ++i) { l[i] = rng.bipolar(); r[i] = rng.bipolar(); }
+  l0 = l; r0 = r;
+  eq.process(st, l.data(), r.data(), 4096);
+  CHECK(l == l0);
+  CHECK(r == r0);
+  for (float hz : {20.f, 100.f, 1000.f, 10000.f, 20000.f}) CHECK_NEAR(sk::dsp::Eq::responseDb(st, hz, 48000), 0, 1e-4);
+}
+
+TEST(eq_bells_and_cuts_do_what_they_say) {
+  using sk::dsp::Eq;
+  Eq::Settings bell;
+  bell.band[1] = {1000.f, 12.f, 1.f};
+  CHECK_NEAR(Eq::responseDb(bell, 1000, 48000), 12, 0.01);
+  CHECK_NEAR(eqSineGainDb(bell, 1000), 12, 0.1);
+  CHECK_NEAR(eqSineGainDb(bell, 60), 0, 0.2);
+  Eq::Settings cut;
+  cut.band[0] = {200.f, -9.f, 4.f};
+  CHECK_NEAR(eqSineGainDb(cut, 200), -9, 0.1);
+  // High-pass, 24 dB/oct at 500 Hz: -3 dB there, -24 an octave down.
+  Eq::Settings hp;
+  hp.lowCutHz = 500;
+  hp.lowCutSlope = 1;
+  CHECK_NEAR(Eq::responseDb(hp, 500, 48000), -3.01, 0.05);
+  CHECK_NEAR(Eq::responseDb(hp, 250, 48000), -24.1, 0.3);
+  CHECK_NEAR(eqSineGainDb(hp, 250), -24.1, 0.3);
+  CHECK_NEAR(eqSineGainDb(hp, 4000), 0, 0.05);
+  hp.lowCutSlope = 2;   // 48: twice as steep
+  CHECK_NEAR(Eq::responseDb(hp, 250, 48000), -48.2, 0.5);
+  hp.lowCutSlope = 0;   // 12
+  CHECK_NEAR(Eq::responseDb(hp, 250, 48000), -12.3, 0.3);
+  // Low-pass, 12 dB/oct at 2 kHz.
+  Eq::Settings lp;
+  lp.highCutHz = 2000;
+  lp.highCutSlope = 0;
+  CHECK_NEAR(Eq::responseDb(lp, 2000, 48000), -3.01, 0.05);
+  CHECK_NEAR(eqSineGainDb(lp, 2000), -3.01, 0.1);
+  CHECK_NEAR(eqSineGainDb(lp, 200), 0, 0.05);
+  // What the curve says is what plays, everything at once.
+  Eq::Settings all;
+  all.lowCutHz = 80; all.lowCutSlope = 2; all.highCutHz = 9000; all.highCutSlope = 1;
+  all.band[0] = {150.f, 4.f, 0.7f}; all.band[1] = {900.f, -6.f, 2.f}; all.band[2] = {4000.f, 3.f, 1.f};
+  for (double hz : {60.0, 100.0, 300.0, 900.0, 2500.0, 8000.0, 12000.0})
+    CHECK_NEAR(eqSineGainDb(all, hz), Eq::responseDb(all, static_cast<float>(hz), 48000), 0.15);
+}
+
+TEST(eq_stays_clean_while_its_settings_move) {
+  using sk::dsp::Eq;
+  Eq eq;
+  eq.prepare(44100);
+  sk::dsp::Rng rng(3);
+  std::vector<float> l(64), r(64);
+  float peak = 0;
+  for (int block = 0; block < 4000; ++block) {
+    Eq::Settings st;
+    // Every few blocks, jump to somewhere random (cuts and slopes on and off too).
+    const int k = block / 5;
+    sk::dsp::Rng pick(static_cast<uint32_t>(k + 1));
+    st.lowCutHz = pick.chance(0.5) ? 20.f : 20.f * std::pow(250.f, static_cast<float>(pick.uniform()));
+    st.highCutHz = pick.chance(0.5) ? 20000.f : 100.f * std::pow(200.f, static_cast<float>(pick.uniform()));
+    st.lowCutSlope = pick.integer(0, 2);
+    st.highCutSlope = pick.integer(0, 2);
+    for (auto& b : st.band) b = {20.f * std::pow(1000.f, static_cast<float>(pick.uniform())), static_cast<float>(pick.uniform(-18, 18)), 0.3f * std::pow(40.f, static_cast<float>(pick.uniform()))};
+    for (std::size_t i = 0; i < l.size(); ++i) { l[i] = 0.5f * rng.bipolar(); r[i] = 0.5f * rng.bipolar(); }
+    eq.process(st, l.data(), r.data(), 64);
+    for (std::size_t i = 0; i < l.size(); ++i) {
+      CHECK(std::isfinite(l[i]) && std::isfinite(r[i]));
+      peak = std::max(peak, std::max(std::fabs(l[i]), std::fabs(r[i])));
+    }
+  }
+  CHECK(peak < 40);   // +18 dB bells on noise can be loud, but never run away
+  // Out-of-range and non-finite settings are limited, not trusted.
+  Eq::Settings bad;
+  bad.lowCutHz = NAN; bad.highCutHz = 1e9f; bad.lowCutSlope = 9; bad.band[0] = {-5.f, 99.f, 0.f};
+  const Eq::Settings s = Eq::sanitize(bad);
+  CHECK(s.lowCutHz == 20.f && s.highCutHz == 20000.f && s.lowCutSlope == 2);
+  CHECK(s.band[0].freqHz == 20.f && s.band[0].gainDb == 18.f && s.band[0].q == 0.3f);
 }
 
 int main() {

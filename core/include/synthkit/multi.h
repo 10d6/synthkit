@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "engine.h"
+#include "synthkit/dsp/eq.h"
 
 namespace sk {
 
@@ -63,6 +64,13 @@ struct BusSettings {
   float lowCutHz = 20, highCutHz = 20000;
 };
 
+// The multi's EQ (dsp::Eq, API.md §8c): on the mix of every part and the
+// bus, before the master's level and the limiter. Off by default.
+struct MasterEqSettings {
+  bool on = false;
+  dsp::Eq::Settings eq;
+};
+
 // The multi as a whole, after its parts and the bus, before the limiter: one
 // level, a balance and a tuning for every part on top of its own (sk.a4).
 struct MasterSettings {
@@ -96,6 +104,7 @@ struct MultiLayout {
   std::array<PartSettings, kMaxParts> part{};
   std::vector<Zone> zones;            // at most kMaxZones
   BusSettings bus;
+  MasterEqSettings eq;
   MasterSettings master;
 };
 

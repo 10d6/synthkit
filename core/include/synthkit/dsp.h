@@ -2,6 +2,7 @@
 #pragma once
 
 #include "synthkit/dsp/envelopes.h"
+#include "synthkit/dsp/eq.h"
 #include "synthkit/dsp/filters.h"
 #include "synthkit/dsp/misc.h"
 #include "synthkit/dsp/osc.h"

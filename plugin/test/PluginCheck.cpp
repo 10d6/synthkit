@@ -296,6 +296,25 @@ int main(int argc, char** argv) {
       sk::Json::tryParse(getPluginState(*plugin), after);
       check(level >= 0 && std::fabs(after["multi"]["bus"]["level"].number(0) + 17) < 0.01,
             "the room's level automated from the host reaches the saved multi", "host room level didn't reach the multi: " + juce::String(after["multi"]["bus"].dump(0)));
+      // The multi's EQ (API.md §5b, §8c): host parameters after every older
+      // one; the host turning it on and moving a band reaches the saved multi.
+      const int eqOn = find("Master EQ On"), eqMidGain = find("Master EQ Mid Gain"), eqHp = find("Master EQ High-pass"), tune = find("Master Tune");
+      check(eqOn > tune && tune >= 0 && eqMidGain > eqOn && eqHp > eqOn && find("Master EQ High Q") >= 0,
+            "the multi's EQ is host parameters (Master EQ On, Master EQ High-pass, Master EQ Mid Gain…), after every older one", "EQ parameters missing or out of place");
+      if (eqOn >= 0 && eqMidGain >= 0 && eqHp >= 0) {
+        params[eqOn]->setValueNotifyingHost(1.f);
+        params[eqMidGain]->setValueNotifyingHost(0.75f);   // +9 dB on its -18…+18
+        params[eqHp]->setValueNotifyingHost(params[eqHp]->getValueForText("200 Hz"));
+        { juce::MidiBuffer none; buf.clear(); plugin->processBlock(buf, none); }
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(250);
+        sk::Json e;
+        sk::Json::tryParse(getPluginState(*plugin), e);
+        const sk::Json& eq = e["multi"]["eq"];
+        check(eq["on"].boolean(false) && std::fabs(eq["bands"][1]["gain"].number(0) - 9) < 0.01 && std::fabs(eq["hp"].number(0) - 200) < 0.5
+                && params[eqHp]->getText(params[eqHp]->getValue(), 32) == "200 Hz" && params[eqMidGain]->getText(0.5f, 32) == "0.0 dB",
+              "the multi's EQ automated from the host (On, Mid Gain +9 dB, High-pass 200 Hz) reaches the saved multi",
+              "host EQ didn't reach the multi: " + juce::String(eq.dump(0)));
+      }
     }
 
     // Every mix value survives a save and a load (pluginval's state test, and

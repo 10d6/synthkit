@@ -91,6 +91,13 @@
       "title": "Filter envelope"
     },
     {
+      "title": "EQ",
+      "power": "eq.on",
+      "wide": true,
+      "controls": [{ "type": "eq", "prefix": "eq." }],
+      "info": "Shapes the tone before the delay and reverb: a high-pass and a low-pass to trim the ends, and three bells to boost or cut a range. Drag a point on the curve (across is frequency, up and down is gain), scroll on it to change its width (Q) or a cut's slope, and double-click it to put it back."
+    },
+    {
       "title": "Delay",
       "power": "delay.on",
       "controls": [
