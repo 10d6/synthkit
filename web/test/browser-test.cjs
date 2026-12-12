@@ -896,6 +896,24 @@ async function main() {
         else pass(`EQ panel: dragging the Mid point sets ${after.f.toFixed(0)} Hz, +${after.gain.toFixed(1)} dB (one undo puts it back); the low-pass reads Off`);
         await page.evaluate(() => { const h = window.synthkit.app.history; h.undo(); });   // and the power
         if ((await g("eq.on")) !== 0) fail("undo doesn't turn the EQ back off");
+        // The output's spectrum behind the curve, while a chord plays; its
+        // corner button turns it off and lets go of the analyser.
+        await page.evaluate(() => { for (const n of [48, 55, 64]) window.synthkit.app.noteOn(n, 100); });
+        await page.waitForTimeout(600);
+        const cover = () => panel.locator(".eq-spectrum").evaluate((c) => {
+          const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+          return n / (d.length / 4);
+        });
+        const shown = await cover();
+        await panel.locator(".eq-spec-btn").click();
+        await page.waitForTimeout(150);
+        const hidden = await cover(), wanted = await page.evaluate(() => window.synthkit.app.spectrum.source.wanted.size);
+        await panel.locator(".eq-spec-btn").click();
+        await page.evaluate(() => { for (const n of [48, 55, 64]) window.synthkit.app.noteOff(n); });
+        if (!(shown > 0.02) || hidden !== 0 || wanted !== 0) fail(`EQ spectrum: covered ${shown} playing, ${hidden} turned off (spectrum still wanted by ${wanted})`);
+        else pass(`EQ panel shows the output's spectrum behind its curve (${Math.round(shown * 100)} % of it, playing); its button turns that off`);
       }
       // The spectrum analyser: the header's button opens it floating; a held
       // A4 peaks near 440 Hz; a click elsewhere closes it; pinned, it stays
@@ -904,8 +922,8 @@ async function main() {
         const spec = () => page.evaluate(() => {
           const s = window.synthkit.app.spectrum;
           let mi = 0;
-          if (s.cols) for (let i = 0; i < s.cols.length; i++) if (s.cols[i] > s.cols[mi]) mi = i;
-          return { open: !s.root.hidden, pinned: s.root.classList.contains("is-pinned"), hz: s.cols ? s.xToHz(mi + 0.5, s.cols.length) : 0, db: s.cols ? s.cols[mi] : -200 };
+          if (s.curve.cols) for (let i = 0; i < s.curve.cols.length; i++) if (s.curve.cols[i] > s.curve.cols[mi]) mi = i;
+          return { open: !s.root.hidden, pinned: s.root.classList.contains("is-pinned"), hz: s.curve.cols ? s.xToHz(mi + 0.5, s.curve.cols.length) : 0, db: s.curve.cols ? s.curve.cols[mi] : -200 };
         });
         await page.evaluate(() => window.synthkit.app.presets.init());   // Init's A4 is loudest at 440 Hz (earlier steps leave other sounds)
         await page.click(".spectrum-btn");

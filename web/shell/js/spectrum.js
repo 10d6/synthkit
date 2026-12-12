@@ -4,11 +4,15 @@
 // open, docked under the header. Pinned or not is a preference
 // (synthkit:spectrumPinned), not part of the sound.
 //
-// In the browser it reads the worklet's output through an AnalyserNode (8192
-// samples; the node is only connected while the analyser shows). In the
-// plugin the page has no audio of its own, so it uses the scope trace in each
-// meter frame (1024 samples) and the plugin's sample rate. Both go through
-// the same FFT, so the picture reads the same: a full-scale sine is 0 dB.
+// The output's spectrum comes from one SkSpectrumSource (app.spectrum.source),
+// shared with the EQ's curve (eq.js), which draws it faintly behind: in the
+// browser it reads the worklet's output through an AnalyserNode (8192
+// samples; the node is only connected while something shows a spectrum). In
+// the plugin the page has no audio of its own, so it uses the scope trace in
+// each meter frame (1024 samples) and the plugin's sample rate. Both go
+// through the same FFT, so the picture reads the same: a full-scale sine is
+// 0 dB. SkSpectrumCurve folds a spectrum into a display's pixel columns and
+// smooths it, for each display.
 
 const SK_SPEC = {
   fMin: 20, fMax: 20000,
@@ -72,18 +76,132 @@ class SkFft {
   }
 }
 
+// The output's spectrum, for whatever shows one. Each display wants it while
+// it shows (want(key, true)), and reads it each animation frame; displays
+// reading in the same frame share one FFT.
+class SkSpectrumSource {
+  constructor(app) {
+    this.app = app;
+    this.wanted = new Set();
+    this.ffts = new Map();
+    this.fresh = null;       // { data, rate } from the plugin's meter frames
+    this.cache = { at: -1, s: null };
+  }
+  want(key, on) {
+    if (on) this.wanted.add(key); else this.wanted.delete(key);
+    if (!this.wanted.size) { this.untap(); this.fresh = null; }
+  }
+  active() { return this.wanted.size > 0; }
+  // Whether there's sound to show: the browser's audio running, or the plugin.
+  live() { return !!(this.app.host || this.app.audio.running); }
+
+  // The browser's own audio: an AnalyserNode on the worklet's output.
+  tap() {
+    const a = this.app.audio;
+    if (this.app.host || !a.ctx || !a.node || !a.running || typeof a.ctx.createAnalyser !== "function") return null;
+    if (!this.analyser || this.analyserNode !== a.node) {
+      this.untap();
+      this.analyser = a.ctx.createAnalyser();
+      this.analyser.fftSize = SK_SPEC.browserSize;
+      this.analyser.smoothingTimeConstant = 0;
+      this.analyserNode = a.node;
+      this.buf = new Float32Array(SK_SPEC.browserSize);
+      a.node.connect(this.analyser);
+    }
+    return this.analyser;
+  }
+  untap() {
+    if (!this.analyser) return;
+    try { this.analyserNode.disconnect(this.analyser); } catch (e) {}
+    this.analyser = this.analyserNode = null;
+  }
+  // Each meter frame (app.meter): the plugin's scope trace, when there's no
+  // AnalyserNode to read.
+  meter(mtr) {
+    if (!this.active() || this.analyser || !mtr.scope || !mtr.scope.length) return;
+    const rate = mtr.sampleRate || (this.app.audio.ctx && this.app.audio.ctx.sampleRate) || 48000;
+    this.fresh = { data: mtr.scope, rate };
+  }
+  fft(n) { if (!this.ffts.has(n)) this.ffts.set(n, new SkFft(n)); return this.ffts.get(n); }
+
+  // The newest spectrum, { db, rate, n }, or null if there's nothing new.
+  // `now` is the animation frame's time: a second read in the same frame gets
+  // the same spectrum.
+  read(now) {
+    if (now === this.cache.at) return this.cache.s;
+    let s = null;
+    const an = this.tap();
+    if (an) {
+      an.getFloatTimeDomainData(this.buf);
+      s = { db: this.fft(this.buf.length).run(this.buf), rate: an.context.sampleRate, n: this.buf.length };
+    } else if (this.fresh) {
+      const { data, rate } = this.fresh;
+      this.fresh = null;
+      let n = 1;
+      while (n * 2 <= data.length) n *= 2;
+      if (n >= 64) s = { db: this.fft(n).run(data), rate, n };
+    }
+    this.cache = { at: now, s };
+    return s;
+  }
+}
+
+// A spectrum as one display shows it: a level per pixel column across
+// SK_SPEC.fMin…fMax (log), following the sound (fast up, slower down), and
+// with `peaks`, each column's held peak.
+class SkSpectrumCurve {
+  constructor() { this.cols = null; this.peaks = null; this.peakAt = null; }
+  static xToHz(x, w) { return SK_SPEC.fMin * Math.pow(SK_SPEC.fMax / SK_SPEC.fMin, x / w); }
+
+  // Folds a spectrum into `cols` columns (the loudest bin in a column; a
+  // column narrower than a bin reads between bins) and moves the curve and
+  // the held peaks toward it. s null: nothing new (the curve falls, unless
+  // `hold`).
+  update(s, dt, now, width, hold = false) {
+    const cols = Math.max(2, Math.round(width));
+    if (!this.cols || this.cols.length !== cols) {
+      this.cols = new Float32Array(cols).fill(SK_SPEC.dbBottom - 20);
+      this.peaks = new Float32Array(cols).fill(SK_SPEC.dbBottom - 20);
+      this.peakAt = new Float64Array(cols);
+    }
+    if (!s && hold) return;
+    const target = new Float32Array(cols).fill(SK_SPEC.dbBottom - 20);
+    if (s) {
+      const binHz = s.rate / s.n, top = s.db.length - 1;
+      for (let x = 0; x < cols; x++) {
+        const f0 = SkSpectrumCurve.xToHz(x, cols), f1 = SkSpectrumCurve.xToHz(x + 1, cols);
+        const b0 = f0 / binHz, b1 = f1 / binHz;
+        if (b0 >= top) break;
+        let v;
+        if (Math.floor(b1) > Math.ceil(b0)) {
+          v = -Infinity;
+          for (let b = Math.ceil(b0), e = Math.min(top, Math.floor(b1)); b <= e; b++) if (s.db[b] > v) v = s.db[b];
+        } else {
+          const c = (b0 + b1) / 2, i = Math.min(top - 1, Math.floor(c)), t = c - i;
+          v = s.db[i] * (1 - t) + s.db[i + 1] * t;
+        }
+        target[x] = v;
+      }
+    }
+    const rise = 1 - Math.exp(-dt / SK_SPEC.riseS), fall = 1 - Math.exp(-dt / SK_SPEC.fallS);
+    for (let x = 0; x < cols; x++) {
+      const t = target[x], c = this.cols[x];
+      this.cols[x] = c + (t - c) * (t > c ? rise : fall);
+      if (this.cols[x] >= this.peaks[x]) { this.peaks[x] = this.cols[x]; this.peakAt[x] = now; }
+      else if (now - this.peakAt[x] > SK_SPEC.holdS * 1000) this.peaks[x] -= SK_SPEC.holdFallDb * dt;
+    }
+  }
+}
+
 class Spectrum {
   constructor(app) {
     this.app = app;
     this.key = "synthkit:spectrumPinned";
     this.floating = false;
     this.frozen = false;
-    this.ffts = new Map();
-    this.cols = null;        // the curve, one level per pixel column (dB)
-    this.peaks = null;       // the held peaks, and when each was last pushed up
-    this.peakAt = null;
+    this.source = new SkSpectrumSource(app);
+    this.curve = new SkSpectrumCurve();
     this.hover = -1;         // the pointer's x over the canvas, or -1
-    this.fresh = null;       // { data, rate } from the plugin's meter frames, not yet drawn
     this.last = 0;
     this.raf = 0;
 
@@ -118,7 +236,7 @@ class Spectrum {
     }, true);
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.floating) { this.floating = false; this.show(); } });
     skStore.on(this.key, () => this.show());   // another plugin window pinned or unpinned it
-    window.addEventListener("resize", () => { this.cols = null; if (this.isOpen()) this.draw(); });
+    window.addEventListener("resize", () => { if (this.isOpen()) this.draw(); });
     this.show();
   }
 
@@ -163,67 +281,24 @@ class Spectrum {
     this.dock.hidden = !pin;
     this.btn.classList.toggle("is-open", open);
     this.btn.setAttribute("aria-expanded", String(open));
-    this.cols = null;   // the canvas may have changed size
     if (open) this.run(); else this.stop();
   }
 
-  // ---- sources ----------------------------------------------------------------
-
-  // The browser's own audio: an AnalyserNode on the worklet's output.
-  tap() {
-    const a = this.app.audio;
-    if (this.app.host || !a.ctx || !a.node || !a.running || typeof a.ctx.createAnalyser !== "function") return null;
-    if (!this.analyser || this.analyserNode !== a.node) {
-      this.untap();
-      this.analyser = a.ctx.createAnalyser();
-      this.analyser.fftSize = SK_SPEC.browserSize;
-      this.analyser.smoothingTimeConstant = 0;
-      this.analyserNode = a.node;
-      this.buf = new Float32Array(SK_SPEC.browserSize);
-      a.node.connect(this.analyser);
-    }
-    return this.analyser;
-  }
-  untap() {
-    if (!this.analyser) return;
-    try { this.analyserNode.disconnect(this.analyser); } catch (e) {}
-    this.analyser = this.analyserNode = null;
-  }
-  // Each meter frame (app.meter): the plugin's scope trace, when there's no
-  // AnalyserNode to read.
-  meter(mtr) {
-    if (!this.isOpen() || this.frozen || this.analyser || !mtr.scope || !mtr.scope.length) return;
-    const rate = mtr.sampleRate || (this.app.audio.ctx && this.app.audio.ctx.sampleRate) || 48000;
-    this.fresh = { data: mtr.scope, rate };
-  }
-  fft(n) { if (!this.ffts.has(n)) this.ffts.set(n, new SkFft(n)); return this.ffts.get(n); }
-
-  // The newest spectrum, { db, rate, n } or null if there's nothing new.
-  read() {
-    const an = this.tap();
-    if (an) {
-      an.getFloatTimeDomainData(this.buf);
-      return { db: this.fft(this.buf.length).run(this.buf), rate: an.context.sampleRate, n: this.buf.length };
-    }
-    if (!this.fresh) return null;
-    const { data, rate } = this.fresh;
-    this.fresh = null;
-    let n = 1;
-    while (n * 2 <= data.length) n *= 2;
-    if (n < 64) return null;
-    return { db: this.fft(n).run(data), rate, n };
-  }
+  // The plugin's meter frames, for the source (app.meter).
+  meter(mtr) { if (!this.frozen) this.source.meter(mtr); }
 
   // ---- drawing ----------------------------------------------------------------
 
   run() {
     if (this.raf) return;
     this.last = performance.now();
+    this.source.want(this, true);
     const frame = (now) => {
       this.raf = requestAnimationFrame(frame);
       const dt = Math.min(0.1, (now - this.last) / 1000);
       this.last = now;
-      if (!this.frozen) { const s = this.read(); this.update(s, dt, now); }
+      // Without new data (the plugin sends ~30 frames a second) the curve holds.
+      if (!this.frozen) this.curve.update(this.source.read(now), dt, now, this.size().w, !!this.app.host);
       this.draw();
     };
     this.raf = requestAnimationFrame(frame);
@@ -231,59 +306,17 @@ class Spectrum {
   stop() {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
-    this.untap();
-    this.fresh = null;
+    this.source.want(this, false);
   }
 
   size() {
     const c = this.canvas, dpr = window.devicePixelRatio || 1;
     const w = Math.max(1, c.clientWidth), ht = Math.max(1, c.clientHeight);
-    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(ht * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(ht * dpr); this.cols = null; }
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(ht * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(ht * dpr); }
     return { w, ht, dpr };
   }
   xToHz(x, w) { return SK_SPEC.fMin * Math.pow(SK_SPEC.fMax / SK_SPEC.fMin, x / w); }
   hzToX(f, w) { return (Math.log(f / SK_SPEC.fMin) / Math.log(SK_SPEC.fMax / SK_SPEC.fMin)) * w; }
-
-  // Folds a spectrum into the pixel columns (the loudest bin in a column; a
-  // column narrower than a bin reads between bins) and moves the curve and
-  // the held peaks toward it.
-  update(s, dt, now) {
-    const { w } = this.size();
-    const cols = Math.max(2, Math.round(w));
-    if (!this.cols || this.cols.length !== cols) {
-      this.cols = new Float32Array(cols).fill(SK_SPEC.dbBottom - 20);
-      this.peaks = new Float32Array(cols).fill(SK_SPEC.dbBottom - 20);
-      this.peakAt = new Float64Array(cols);
-    }
-    const silent = !s;
-    const target = new Float32Array(cols).fill(SK_SPEC.dbBottom - 20);
-    if (s) {
-      const binHz = s.rate / s.n, top = s.db.length - 1;
-      for (let x = 0; x < cols; x++) {
-        const f0 = this.xToHz(x, cols), f1 = this.xToHz(x + 1, cols);
-        const b0 = f0 / binHz, b1 = f1 / binHz;
-        if (b0 >= top) break;
-        let v;
-        if (Math.floor(b1) > Math.ceil(b0)) {
-          v = -Infinity;
-          for (let b = Math.ceil(b0), e = Math.min(top, Math.floor(b1)); b <= e; b++) if (s.db[b] > v) v = s.db[b];
-        } else {
-          const c = (b0 + b1) / 2, i = Math.min(top - 1, Math.floor(c)), t = c - i;
-          v = s.db[i] * (1 - t) + s.db[i + 1] * t;
-        }
-        target[x] = v;
-      }
-    }
-    // Without new data (the plugin sends ~30 frames a second) the curve holds.
-    if (silent && this.app.host) return;
-    const rise = 1 - Math.exp(-dt / SK_SPEC.riseS), fall = 1 - Math.exp(-dt / SK_SPEC.fallS);
-    for (let x = 0; x < cols; x++) {
-      const t = target[x], c = this.cols[x];
-      this.cols[x] = c + (t - c) * (t > c ? rise : fall);
-      if (this.cols[x] >= this.peaks[x]) { this.peaks[x] = this.cols[x]; this.peakAt[x] = now; }
-      else if (now - this.peakAt[x] > SK_SPEC.holdS * 1000) this.peaks[x] -= SK_SPEC.holdFallDb * dt;
-    }
-  }
 
   draw() {
     const { w, ht, dpr } = this.size();
@@ -317,20 +350,20 @@ class Spectrum {
         if (labels[f]) { g.textBaseline = "bottom"; g.fillText(labels[f], xx + 3, ht - 3); g.textBaseline = "top"; }
       }
     }
-    const running = this.app.host || this.app.audio.running;
-    if (!running) {
+    if (!this.source.live()) {
       g.textAlign = "center"; g.textBaseline = "middle"; g.font = "13px " + (cs.fontFamily || "sans-serif");
       g.fillText("Sound is off: click anywhere to start it", w / 2, ht / 2);
       g.textAlign = "start";
       return;
     }
-    if (!this.cols) return;
-    const n = this.cols.length, sx = w / n;
+    const cols = this.curve.cols, peaks = this.curve.peaks;
+    if (!cols) return;
+    const n = cols.length, sx = w / n;
     const yc = (v) => Math.max(-1, Math.min(ht + 1, y(v)));
     // The curve, filled.
     g.beginPath();
     g.moveTo(0, ht + 1);
-    for (let x = 0; x < n; x++) g.lineTo((x + 0.5) * sx, yc(this.cols[x]));
+    for (let x = 0; x < n; x++) g.lineTo((x + 0.5) * sx, yc(cols[x]));
     g.lineTo(w, ht + 1);
     g.closePath();
     const fill = g.createLinearGradient(0, 0, 0, ht);
@@ -338,16 +371,16 @@ class Spectrum {
     fill.addColorStop(1, "transparent");
     g.globalAlpha = 0.35; g.fillStyle = fill; g.fill(); g.globalAlpha = 1;
     g.beginPath();
-    for (let x = 0; x < n; x++) { const px = (x + 0.5) * sx, py = yc(this.cols[x]); if (x) g.lineTo(px, py); else g.moveTo(px, py); }
+    for (let x = 0; x < n; x++) { const px = (x + 0.5) * sx, py = yc(cols[x]); if (x) g.lineTo(px, py); else g.moveTo(px, py); }
     g.strokeStyle = accent; g.lineWidth = 1.5; g.stroke();
     // The held peaks.
     g.beginPath();
-    for (let x = 0; x < n; x++) { const px = (x + 0.5) * sx, py = yc(this.peaks[x]); if (x) g.lineTo(px, py); else g.moveTo(px, py); }
+    for (let x = 0; x < n; x++) { const px = (x + 0.5) * sx, py = yc(peaks[x]); if (x) g.lineTo(px, py); else g.moveTo(px, py); }
     g.strokeStyle = soft; g.lineWidth = 1; g.globalAlpha = 0.8; g.stroke(); g.globalAlpha = 1;
     // The pointer's frequency, note and level.
     if (this.hover >= 0 && this.hover <= w) {
       const xx = Math.round(this.hover) + 0.5, f = this.xToHz(this.hover, w);
-      const lv = this.cols[Math.max(0, Math.min(n - 1, Math.floor(this.hover / sx)))];
+      const lv = cols[Math.max(0, Math.min(n - 1, Math.floor(this.hover / sx)))];
       g.strokeStyle = soft; g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, ht); g.stroke();
       const text = `${skHzText(f)} · ${skNoteText(f)} · ${lv <= dbBottom ? "silent" : (lv < 0 ? "−" : "") + Math.abs(lv).toFixed(1) + " dB"}`;
       g.font = "11px " + (cs.fontFamily || "sans-serif");

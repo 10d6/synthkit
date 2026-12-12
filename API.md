@@ -1895,7 +1895,9 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
 its patch's) and shows them with the kit's `eq` control (§9), which draws the
 response curve and a point per band: drag a point (across is frequency, up
 and down a bell's gain), scroll on it for a bell's Q or a cut's slope,
-double-click it to put it back. The control finds the parameters by a prefix
+double-click it to put it back. Behind the curve, faintly, it shows the
+output's spectrum while the EQ is on screen (the header's analyser's source,
+§9; its *Spectrum* button turns it off, a preference: `synthkit:eqSpectrum`). The control finds the parameters by a prefix
 and these names: `<prefix>on` (the panel's `power`), `hp`, `hp.slope`
 (choices: the three slopes), `lp`, `lp.slope`, and per band `low`, `mid`,
 `high`: `.freq`, `.gain` (dB), `.q`. Any it leaves out aren't shown. Basic's:
@@ -1928,7 +1930,8 @@ popovers (§5b) it floats until a click elsewhere or can be pinned open;
 pinned or not is a preference (`synthkit:spectrumPinned`), not part of the
 sound. In the browser it reads 8192 samples of the output; in the plugin,
 the meter frames' 1024-sample scope trace, so low notes are less finely
-resolved there. Under it, the sound has a **tab** that joins its page below it.
+resolved there. The kit's EQ curves (§8c) draw the same spectrum behind
+them. Under it, the sound has a **tab** that joins its page below it.
 For a **single voice** (a synth
 without multis, or a multi synth in single mode, §5b) the tab has the voice's
 name (its patch's), with a pencil that turns it into a field with ✓ and ✗

@@ -1,5 +1,8 @@
 // The EQ (dsp::Eq, API.md §8c) on the page: its response curve, with a point
-// per band to drag, and its knobs. A synth's own EQ is a layout control,
+// per band to drag, and its knobs. Behind the curve, faintly, the output's
+// spectrum as it plays (spectrum.js's source, shared with the header's
+// analyser), while the EQ is on screen; its corner button turns that off
+// (a preference, synthkit:eqSpectrum). A synth's own EQ is a layout control,
 // { "type": "eq", "prefix": "eq." }, over parameters named by the convention
 // below; the multi's EQ (§5b) is the same view over a model of the layout's
 // "eq" (skEqModel), in the FX popover.
@@ -149,11 +152,84 @@ class EqView {
       this.p.hp ? col("High-pass", "is-cut", ctl(this.p.hp, "Freq", Knob, (v) => v <= SK_EQ.lowCutOff), ctl(this.p.hpSlope, "Slope", Menu)) : null,
       ...this.p.bands.map((b, i) => col(`${i + 1} · ${b.name}`, "is-" + b.key, ctl(b.freq, "Freq", Knob), ctl(b.gain, "Gain", Knob), ctl(b.q, "Q", Knob))),
       this.p.lp ? col("Low-pass", "is-cut", ctl(this.p.lp, "Freq", Knob, (v) => v >= SK_EQ.highCutOff), ctl(this.p.lpSlope, "Slope", Menu)) : null);
-    this.root = h("div", { class: "eq-view", "data-params": this.ids().join(" ") }, h("div", { class: "eq-graph-wrap" }, this.svg), this.knobs);
+    // The spectrum behind the curve.
+    this.specKey = "synthkit:eqSpectrum";
+    this.specCanvas = h("canvas", { class: "eq-spectrum", "aria-hidden": "true" });
+    this.specCurve = new SkSpectrumCurve();
+    this.specRaf = 0;
+    this.visible = false;
+    this.specBtn = h("button", { type: "button", class: "eq-spec-btn", onclick: () => {
+      skStore.set(this.specKey, !this.specOn());
+      window.dispatchEvent(new Event("sk-eq-spectrum"));   // every EQ on the page (the store tells only other windows)
+    } }, "Spectrum");
+    const wrap = h("div", { class: "eq-graph-wrap" }, this.specCanvas, this.svg, this.specBtn);
+    this.root = h("div", { class: "eq-view", "data-params": this.ids().join(" ") }, wrap, this.knobs);
 
     for (const id of this.ids()) this.model.on(this.model.param(id).index, () => this.draw());
     if (typeof ResizeObserver === "function") new ResizeObserver(() => this.draw()).observe(this.svg);
+    if (typeof IntersectionObserver === "function")
+      new IntersectionObserver((es) => { this.visible = es[es.length - 1].isIntersecting; this.specSync(); }).observe(wrap);
+    skStore.on(this.specKey, () => this.specSync());
+    window.addEventListener("sk-eq-spectrum", () => this.specSync());
+    this.specSync();
     requestAnimationFrame(() => this.draw());
+  }
+
+  // ---- the spectrum behind the curve ------------------------------------------
+  specOn() { return skStore.get(this.specKey, true) !== false; }
+  specSync() {
+    const on = this.specOn();
+    this.specBtn.classList.toggle("is-on", on);
+    this.specBtn.setAttribute("aria-pressed", String(on));
+    this.specBtn.title = on ? "Hide the output's spectrum behind the curve" : "Show the output's spectrum behind the curve";
+    const src = this.app.spectrum && this.app.spectrum.source;
+    const run = on && this.visible && !!src;
+    if (run && !this.specRaf) {
+      src.want(this, true);
+      let last = performance.now();
+      const frame = (now) => {
+        this.specRaf = requestAnimationFrame(frame);
+        const dt = Math.min(0.1, (now - last) / 1000);
+        last = now;
+        this.specDraw(src, src.read(now), dt, now);
+      };
+      this.specRaf = requestAnimationFrame(frame);
+    } else if (!run && this.specRaf) {
+      cancelAnimationFrame(this.specRaf);
+      this.specRaf = 0;
+      if (src) src.want(this, false);
+      this.specCurve = new SkSpectrumCurve();
+      const c = this.specCanvas;
+      c.getContext("2d").clearRect(0, 0, c.width, c.height);
+    }
+  }
+  // Faint and on its own scale (0 dB at the top, -84 at the bottom): it shows
+  // where the sound's energy is, not the EQ's dB.
+  specDraw(src, s, dt, now) {
+    const c = this.specCanvas, dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, c.clientWidth), ht = Math.max(1, c.clientHeight);
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(ht * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(ht * dpr); }
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, ht);
+    if (!src.live()) return;
+    this.specCurve.update(s, dt, now, w / 2, !!this.app.host);   // a column per 2 px is plenty behind the curve
+    const cols = this.specCurve.cols, n = cols.length, sx = w / n;
+    const y = (db) => Math.min(ht + 1, Math.max(0, (-db / 84) * ht));
+    g.beginPath();
+    g.moveTo(0, ht + 1);
+    for (let x = 0; x < n; x++) g.lineTo((x + 0.5) * sx, y(cols[x]));
+    g.lineTo(w, ht + 1);
+    g.closePath();
+    const cs = getComputedStyle(c);
+    g.fillStyle = cs.color;
+    g.globalAlpha = 0.16;
+    g.fill();
+    g.globalAlpha = 0.35;
+    g.strokeStyle = cs.color;
+    g.lineWidth = 1;
+    g.stroke();
+    g.globalAlpha = 1;
   }
 
   ids() {

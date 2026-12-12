@@ -174,10 +174,10 @@ async function main() {
   }
   const sp = await page.evaluate(() => {
     const s = window.synthkit.app.spectrum;
-    if (!s.cols) return null;
+    if (!s.curve.cols) return null;
     let mi = 0;
-    for (let i = 0; i < s.cols.length; i++) if (s.cols[i] > s.cols[mi]) mi = i;
-    return { hz: s.xToHz(mi + 0.5, s.cols.length), db: s.cols[mi], open: !s.root.hidden };
+    for (let i = 0; i < s.curve.cols.length; i++) if (s.curve.cols[i] > s.curve.cols[mi]) mi = i;
+    return { hz: s.xToHz(mi + 0.5, s.curve.cols.length), db: s.curve.cols[mi], open: !s.root.hidden };
   });
   check(sp && sp.open && Math.abs(sp.hz - 1000) < 60 && Math.abs(sp.db + 6) < 1.5,
     `spectrum follows the plugin's scope (peak ${sp && sp.hz.toFixed(0)} Hz, ${sp && sp.db.toFixed(1)} dB)`, `spectrum from the plugin's scope: ${JSON.stringify(sp)}`);
