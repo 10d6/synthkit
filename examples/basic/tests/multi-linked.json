@@ -1,0 +1,30 @@
+{
+  "multi": {
+    "format": "sk.multi",
+    "version": 1,
+    "synth": "sk-basic",
+    "name": "Bass and pad, linked",
+    "parts": [
+      { "preset": "Bass/mono-bass" },
+      { "preset": "Pads/warm-pad", "level": -4, "unlinked": ["filter.cutoff"] }
+    ],
+    "zones": [
+      { "part": 0, "key": [0, 59] },
+      { "part": 1, "key": [48, 127] }
+    ],
+    "links": { "on": true, "params": { "lfo1.depth": 0.8, "lfo1.rate": "5 Hz", "filter.cutoff": 900, "env1.release": 0.6 } }
+  },
+  "length": 6,
+  "events": [
+    { "t": 0, "on": 40 },
+    { "t": 0, "on": 64 },
+    { "t": 0, "on": 67 },
+    { "t": 2, "off": 40 },
+    { "t": 2, "off": 64 },
+    { "t": 2, "off": 67 },
+    { "t": 2.5, "on": 43 },
+    { "t": 2.5, "on": 71 },
+    { "t": 4, "off": 43 },
+    { "t": 4, "off": 71 }
+  ]
+}

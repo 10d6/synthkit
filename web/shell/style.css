@@ -643,6 +643,36 @@ button, input, select { font: inherit; color: inherit; }
 .pop-toggle:hover { border-color: var(--ink-soft); }
 .pop-toggle.is-open { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--field)); color: var(--accent); }
 .pop-toggle-fx.is-active:not(.is-open) .sk-icon { color: var(--accent); }
+/* Linked controls (API.md §5b, links.js): Link on the multi's tab, the Linked bar, and covers on the voices' controls */
+.pop-toggle-link.is-on { background: var(--ink); border-color: var(--ink); color: var(--panel); font-weight: 650; }
+.link-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; padding: 12px 16px 14px; border-bottom: 1px solid var(--edge);
+  background: color-mix(in srgb, var(--field) 55%, var(--panel)); border-radius: 0 12px 0 0; }
+.link-bar[hidden] { display: none; }
+.link-head { flex: none; width: 150px; }
+.link-title { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 14px; font-weight: 700; }
+.link-note { margin: 4px 0 0; font-size: 11px; line-height: 1.4; color: var(--ink-soft); }
+.link-items { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; min-width: 0; }
+.link-item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 84px; padding: 6px 4px; border: 1px solid var(--edge); border-radius: 9px; background: var(--panel); }
+.link-item .ctl { width: 76px; min-width: 0; }
+.link-item .ctl-label { max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 10.5px; }
+.link-item .menu-select { max-width: 76px; }
+.link-remove { position: absolute; top: 1px; right: 1px; z-index: 1; min-width: 20px; padding: 2px; border-color: transparent; color: var(--ink-soft); }
+.link-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 76px; }
+.link-dot { width: 12px; height: 12px; padding: 0; border: 2px solid var(--part); border-radius: 50%; background: transparent; cursor: pointer; }
+.link-dot.is-on { background: var(--part); }
+.link-empty { margin: 10px 0; font-size: 12px; color: var(--ink-soft); }
+.link-add-box { align-self: center; }
+.ctl.is-linked > :not(.link-cover) { opacity: 0.42; filter: saturate(0); }
+.link-cover { position: absolute; inset: -3px; z-index: 2; margin: 0; padding: 0; border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent); font: inherit; cursor: pointer; }
+.link-cover:hover, .link-cover:focus-visible { border-color: color-mix(in srgb, var(--ink) 50%, transparent); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.link-cover-icon { position: absolute; top: 3px; right: 3px; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; background: var(--track); color: var(--ink); }
+.link-tip { position: absolute; left: 50%; bottom: -22px; z-index: 3; transform: translateX(-50%); padding: 3px 7px; border-radius: 5px; background: var(--ink); color: var(--panel);
+  font-size: 10.5px; font-weight: 600; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.link-cover:hover .link-tip, .link-cover:focus-visible .link-tip { opacity: 1; }
+.link-badge { position: absolute; top: -3px; right: -3px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+  border: 1px dashed var(--ink-soft); border-radius: 6px; background: var(--panel); color: var(--ink-soft); cursor: pointer; }
+.link-badge:hover, .link-badge:focus-visible { border-style: solid; background: var(--track); color: var(--ink); }
 /* Popovers under the multi tab: floating, or pinned (docked at the top of the page) */
 .sound-pop-slot { position: relative; height: 0; z-index: 5; }
 .sound-pop {

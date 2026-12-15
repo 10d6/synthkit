@@ -3636,6 +3636,110 @@ TEST(multi_needs_the_feature) {
   CHECK_THROWS(Multi([] { return std::make_unique<Engine>(std::make_unique<TestSynth>(), testInfo()); }, 2));
 }
 
+// ---- Linked controls (API.md §5b)
+
+static const char* kLinks = R"(,"multi":true},"links":{"params":["gain","mod"],"default":["gain"])";
+
+TEST(multi_links_from_synth_json) {
+  SynthInfo i = testInfo(kLinks);
+  CHECK(i.links.params.size() == 2 && i.links.defaults.size() == 1 && i.links.defaults[0] == "gain");
+  CHECK_THROWS(testInfo(R"(,"multi":true},"links":{"params":["gain","gain"])"));          // twice
+  CHECK_THROWS(testInfo(R"(,"multi":true},"links":{"params":["gain"],"default":["mod"])"));  // a default not listed
+  CHECK_THROWS(testInfo(R"(},"links":{"params":["gain"])"));                                 // needs multi
+  // An ID that isn't a parameter fails when the Multi is made.
+  CHECK_THROWS(Multi([] { return std::make_unique<Engine>(std::make_unique<TestSynth>(), testInfo(R"(,"multi":true},"links":{"params":["nope"])")); }, 2));
+  MultiRig r(3, kLinks);
+  CHECK(r.m->linkCount() == 2 && r.m->linkParam(0) == r.m->part(0).params().find("gain"));
+  CHECK(r.m->linkParam(2) == -1);
+}
+
+TEST(multi_links_set_every_following_part) {
+  MultiRig r(3, kLinks);
+  const int g = r.m->part(0).params().find("gain");
+  auto gain = [&](int p) { return r.m->part(p).params().get(g); };
+  for (int p = 0; p < 3; ++p) r.m->part(p).params().set(g, 0.1 * (p + 1));
+  MultiLayout l = r.m->layout();
+  l.parts = 3;
+  l.links.active = 1;          // gain on the Linked bar
+  l.links.value[0] = 0.7;
+  r.m->setLayout(l);           // off: nothing moves
+  CHECK_NEAR(gain(0), 0.1, 1e-6);
+  CHECK_NEAR(gain(2), 0.3, 1e-6);
+  l.links.on = true;
+  l.part[1].unlinked = 1;      // part 2 doesn't follow
+  r.m->setLayout(l);
+  CHECK_NEAR(gain(0), 0.7, 1e-6);
+  CHECK_NEAR(gain(1), 0.2, 1e-6);
+  CHECK_NEAR(gain(2), 0.7, 1e-6);
+  l.links.value[0] = 0.4;      // the shared knob moves
+  r.m->setLayout(l);
+  CHECK_NEAR(gain(0), 0.4, 1e-6);
+  CHECK_NEAR(gain(1), 0.2, 1e-6);
+  // A part's own change stays until the link itself changes: editing zones
+  // doesn't put it back (the last change wins).
+  r.m->part(0).params().set(g, 0.9);
+  l.zones = {zone(0, 0, 60), zone(1, 61, 127), zone(2, 0, 127)};
+  r.m->setLayout(l);
+  CHECK_NEAR(gain(0), 0.9, 1e-6);
+  // Unlinking keeps the value; linking again takes the shared one.
+  l.part[2].unlinked = 1;
+  r.m->setLayout(l);
+  CHECK_NEAR(gain(2), 0.4, 1e-6);
+  l.part[1].unlinked = 0;
+  r.m->setLayout(l);
+  CHECK_NEAR(gain(1), 0.4, 1e-6);
+  // A part that loads a patch takes the shared values again (applyLinks).
+  CHECK(r.m->part(1).loadPatch(Json::parse(R"({"name":"x","params":{"gain":0.05}})")).ok);
+  CHECK_NEAR(gain(1), 0.05, 1e-6);
+  CHECK(r.m->applyLinks(1));
+  CHECK_NEAR(gain(1), 0.4, 1e-6);
+  CHECK(!r.m->applyLinks(2));   // unlinked: nothing to do
+  // Turning linking off leaves every value where it is.
+  l.links.on = false;
+  r.m->setLayout(l);
+  CHECK_NEAR(gain(1), 0.4, 1e-6);
+  // Values are clamped to the parameter's range.
+  l.links.on = true;
+  l.links.value[0] = 9;
+  r.m->setLayout(l);
+  CHECK_NEAR(r.m->layout().links.value[0], 1, 1e-9);
+  CHECK_NEAR(gain(1), 1, 1e-6);
+}
+
+TEST(multi_links_json_round_trip) {
+  MultiRig r(2, kLinks);
+  const int g = r.m->part(0).params().find("gain"), md = r.m->part(0).params().find("mod");
+  auto w = r.m->setLayoutJson(Json::parse(R"({"parts":[{},{"unlinked":["mod","nope"]}],
+    "links":{"on":true,"params":{"gain":0.25,"mod":"0.6","what":1}}})"));
+  CHECK(w.size() == 2);   // "nope" and "what"
+  CHECK(r.m->layout().links.on && r.m->layout().links.active == 3);
+  CHECK(r.m->layout().part[1].unlinked == 2);
+  CHECK_NEAR(r.m->part(1).params().get(g), 0.25, 1e-6);
+  CHECK_NEAR(r.m->part(0).params().get(md), 0.6, 1e-6);
+  CHECK(r.m->part(1).params().get(md) != 0.6f);
+  Json j = r.m->layoutJson();
+  CHECK(j["links"]["on"].boolean() && j["links"]["params"]["gain"].number() == 0.25);
+  CHECK(j["parts"][1]["unlinked"][0].string() == "mod");
+  CHECK(!j["parts"][0].contains("unlinked"));
+  // A saved multi keeps them, and loading it sets the linked values again over
+  // whatever the parts' patches say.
+  Json saved = r.m->save("Linked");
+  CHECK(saved["links"]["params"]["mod"].number() == 0.6);
+  MultiRig r2(2, kLinks);
+  saved["parts"][0]["patch"]["params"]["gain"] = 0.9;
+  CHECK(r2.m->load(saved).ok);
+  CHECK_NEAR(r2.m->part(0).params().get(g), 0.25, 1e-6);
+  CHECK(r2.m->layout().part[1].unlinked == 2);
+  // Off but with controls on the bar: kept, so turning it on again finds them.
+  Json off = Json::parse(R"({"parts":[{}],"links":{"on":false,"params":{"mod":0.3}}})");
+  r.m->setLayoutJson(off);
+  CHECK(!r.m->layout().links.on && r.m->layout().links.active == 2);
+  CHECK(r.m->layoutJson()["links"]["params"]["mod"].number() == 0.3);
+  // Never linked: no "links" at all.
+  MultiRig r3(2, kLinks);
+  CHECK(!r3.m->layoutJson().contains("links") && !r3.m->save().contains("links"));
+}
+
 // ---- dsp::Eq (API.md §8c)
 
 // The level of a steady sine at `hz` through the EQ, in dB (measured after it settles).

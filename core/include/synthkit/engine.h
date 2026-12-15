@@ -25,6 +25,13 @@ struct SynthInfo {
   // The zone a voice added to a multi gets, unless its preset has a "zone"
   // (API.md §5b): {"key": [lo, hi], "keyFade"?, "vel"?, "velFade"?}. Null: every key.
   Json defaultZone;
+  // Controls a multi can link across its voices (API.md §5b, "Linked
+  // controls"): parameter IDs, in the Linked bar's order, at most 64; and the
+  // ones on the bar when linking is first turned on.
+  struct Links {
+    std::vector<std::string> params;
+    std::vector<std::string> defaults;
+  } links;
   struct Features {
     int voices = 8;
     std::vector<std::string> voiceModes{"poly"};

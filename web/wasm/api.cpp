@@ -133,6 +133,14 @@ SK_EXPORT(sk_info) const char* sk_info() {
     s["keyswitches"] = ks;
   }
   if (info.defaultZone.isObject()) s["defaultZone"] = info.defaultZone;
+  // Linked controls (API.md §5b): the ones a multi can link, and those on the
+  // Linked bar when linking is first turned on.
+  if (!info.links.params.empty()) {
+    sk::Json ln = sk::Json::object();
+    ln["params"] = sk::Json(info.links.params);
+    ln["default"] = sk::Json(info.links.defaults);
+    s["links"] = ln;
+  }
   j["synth"] = s;
   sk::Json params = sk::Json::array();
   auto& ps = gEngine->params();
@@ -257,6 +265,7 @@ SK_EXPORT(sk_load_patch) const char* sk_load_patch(const char* text) {
     return ret(r.dump(0));
   }
   auto res = gEngine->loadPatch(patch);
+  if (res.ok && gMulti) gMulti->applyLinks(gPart);   // a linked control keeps its shared value (API.md §5b)
   r["ok"] = res.ok;
   if (!res.ok) r["error"] = res.error;
   r["warnings"] = sk::Json(res.warnings);

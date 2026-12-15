@@ -273,6 +273,45 @@ struct Multi::Impl {
   detail::EventLog log;                       // the router's findings (re-presses, doubled presses)
   static constexpr double kDoubledSec = 0.03;
 
+  // Linked controls (API.md §5b): each one's parameter index, and what was
+  // last set in the parts, so a layout change sets only what moved.
+  std::vector<int> linkIndex;
+  std::array<uint64_t, kMaxParts> linkApplied{};   // per part: the links it followed
+  std::array<double, kMaxLinks> linkAppliedValue{};
+  int linkAppliedParts = 0;
+
+  // Sets the parts' linked controls from the layout: those whose link, value
+  // or following changed since last time (all of them with force), or only
+  // `onlyPart`'s. Control thread.
+  bool applyLinks(bool force, int onlyPart = -1) {
+    const LinkSettings& ln = layout.links;
+    const int n = static_cast<int>(linkIndex.size());
+    const int used = std::clamp(layout.parts, 1, static_cast<int>(engines.size()));
+    bool changed = false;
+    for (int p = 0; p < used; ++p) {
+      const std::size_t ps = static_cast<std::size_t>(p);
+      const uint64_t eff = ln.on ? ln.active & ~layout.part[ps].unlinked : 0;
+      if (onlyPart >= 0 && p != onlyPart) continue;
+      for (int k = 0; k < n; ++k) {
+        if (!((eff >> k) & 1u)) continue;
+        const bool need = force || onlyPart >= 0 || p >= linkAppliedParts || !((linkApplied[ps] >> k) & 1u) ||
+                          linkAppliedValue[static_cast<std::size_t>(k)] != ln.value[static_cast<std::size_t>(k)];
+        if (!need) continue;
+        ParamStore& st = engines[ps]->params();
+        const int i = linkIndex[static_cast<std::size_t>(k)];
+        const float before = st.get(i);
+        st.set(i, ln.value[static_cast<std::size_t>(k)]);
+        if (st.get(i) != before) changed = true;
+      }
+      linkApplied[ps] = eff;
+    }
+    if (onlyPart < 0) {
+      linkAppliedValue = ln.value;
+      linkAppliedParts = used;
+    }
+    return changed;
+  }
+
   void publish() {
     slots[static_cast<std::size_t>(back)] = makeRt(layout);
     int old = mid.exchange(back | 8, std::memory_order_acq_rel);
@@ -504,6 +543,14 @@ Multi::Multi(const EngineFactory& make, int maxParts) : impl_(std::make_unique<I
     e->setLimiterEnabled(false);
     e->setKeyswitchMarking(false);   // the router marks them (API.md §4)
   }
+  // Linked controls: synth.json's "links" must name parameters.
+  const ParamStore& ps = impl_->engines[0]->params();
+  for (const auto& id : impl_->info.links.params) {
+    const int i = ps.find(id);
+    if (i < 0) fail("synth.json: \"links\" has \"" + id + "\", which isn't a parameter");
+    impl_->linkIndex.push_back(i);
+    impl_->layout.links.value[impl_->linkIndex.size() - 1] = ps.spec(i).def;
+  }
 }
 
 Multi::~Multi() = default;
@@ -514,6 +561,12 @@ Engine& Multi::part(int i) { return *impl_->engines[static_cast<std::size_t>(std
 const Engine& Multi::part(int i) const { return *impl_->engines[static_cast<std::size_t>(std::clamp(i, 0, maxParts() - 1))]; }
 const MultiLayout& Multi::layout() const { return impl_->layout; }
 void Multi::setPresetResolver(PresetResolver r) { impl_->resolver = std::move(r); }
+int Multi::linkCount() const { return static_cast<int>(impl_->linkIndex.size()); }
+int Multi::linkParam(int k) const { return k >= 0 && k < linkCount() ? impl_->linkIndex[static_cast<std::size_t>(k)] : -1; }
+bool Multi::applyLinks(int part) {
+  if (part < 0 || part >= std::clamp(impl_->layout.parts, 1, maxParts())) return false;
+  return impl_->applyLinks(false, part);
+}
 
 void Multi::prepare(double sampleRate, int maxBlock) {
   Impl& m = *impl_;
@@ -717,10 +770,20 @@ std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
   l.parts = std::clamp(in.parts, 1, maxParts());
   if (l.parts != in.parts) warnings.push_back("parts limited to " + std::to_string(l.parts));
   auto finite = [](float v, float def) { return std::isfinite(v) ? v : def; };
+  const int nLinks = static_cast<int>(m.linkIndex.size());
+  const uint64_t linkMask = nLinks >= 64 ? ~uint64_t{0} : (uint64_t{1} << nLinks) - 1;
   for (int p = 0; p < kMaxParts; ++p) {
     PartSettings s = in.part[static_cast<std::size_t>(p)];
     s.sendDb = std::clamp(finite(s.sendDb, 0.f), -120.f, 6.f);
+    s.unlinked &= linkMask;
     l.part[static_cast<std::size_t>(p)] = s;
+  }
+  l.links.on = in.links.on && nLinks > 0;
+  l.links.active = in.links.active & linkMask;
+  for (int k = 0; k < nLinks; ++k) {
+    const ParamSpec& sp = m.engines[0]->params().spec(m.linkIndex[static_cast<std::size_t>(k)]);
+    const double v = in.links.value[static_cast<std::size_t>(k)];
+    l.links.value[static_cast<std::size_t>(k)] = sp.clamp(std::isfinite(v) ? v : sp.def);
   }
   BusSettings b = in.bus;
   b.space = std::clamp(b.space, 0, dsp::kReverbSpaceCount - 1);
@@ -766,6 +829,7 @@ std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
     l.zones.push_back(z);
   }
   m.layout = l;
+  m.applyLinks(false);
   m.publish();
   return warnings;
 }
@@ -897,9 +961,24 @@ Json Multi::layoutJson() const {
     if (s.solo) o["solo"] = true;
     if (s.sendDb != 0.f) o["send"] = s.sendDb;
     if (s.ownFx) o["fx"] = "own";
+    if (s.unlinked) {
+      Json u = Json::array();
+      for (std::size_t k = 0; k < impl_->linkIndex.size(); ++k)
+        if ((s.unlinked >> k) & 1u) u.push(impl_->info.links.params[k]);
+      o["unlinked"] = u;
+    }
     parts.push(o);
   }
   j["parts"] = parts;
+  if (l.links.on || l.links.active) {
+    Json jl = Json::object();
+    jl["on"] = l.links.on;
+    Json vals = Json::object();
+    for (std::size_t k = 0; k < impl_->linkIndex.size(); ++k)
+      if ((l.links.active >> k) & 1u) vals[impl_->info.links.params[k]] = l.links.value[k];
+    jl["params"] = vals;
+    j["links"] = jl;
+  }
   const BusSettings& b = l.bus, def;
   if (b.on || b.space != def.space || b.levelDb != def.levelDb || b.decay != def.decay || b.size != def.size || b.damping != def.damping ||
       b.predelayMs != def.predelayMs || b.lowCutHz != def.lowCutHz || b.highCutHz != def.highCutHz) {
@@ -938,6 +1017,11 @@ Json Multi::layoutJson() const {
 std::vector<std::string> Multi::setLayoutJson(const Json& in) {
   MultiLayout l;
   std::vector<std::string> bad;
+  auto linkOf = [&](const std::string& id) {
+    const auto& ps = impl_->info.links.params;
+    const auto it = std::find(ps.begin(), ps.end(), id);
+    return it == ps.end() || id.empty() ? -1 : static_cast<int>(it - ps.begin());
+  };
   l.parts = in["parts"].isArray() ? static_cast<int>(in["parts"].size()) : 1;
   for (int p = 0; p < std::min(l.parts, kMaxParts); ++p) {
     const Json& jp = in["parts"][p];
@@ -946,6 +1030,29 @@ std::vector<std::string> Multi::setLayoutJson(const Json& in) {
     s.solo = jp["solo"].boolean(false);
     s.sendDb = static_cast<float>(jp["send"].number(0));
     s.ownFx = jp["fx"].string("") == "own";
+    for (const auto& id : jp["unlinked"].items()) {
+      const int k = linkOf(id.string());
+      if (k < 0) bad.push_back("part " + std::to_string(p + 1) + ": \"" + id.string() + "\" isn't a linked control");
+      else s.unlinked |= uint64_t{1} << k;
+    }
+  }
+  // Linked controls: {"on", "params": {id: value (real units, or text as the parameter shows it)}}.
+  // A control not on the Linked bar has no value to keep: its default, so a
+  // load always ends in the same state (and the plugin's host parameter with it).
+  for (std::size_t k = 0; k < impl_->linkIndex.size(); ++k) l.links.value[k] = impl_->engines[0]->params().spec(impl_->linkIndex[k]).def;
+  if (in["links"].isObject()) {
+    const Json& jl = in["links"];
+    l.links.on = jl["on"].boolean(false);
+    for (const auto& [id, v] : jl["params"].members()) {
+      const int k = linkOf(id);
+      if (k < 0) { bad.push_back("links: \"" + id + "\" isn't a linked control"); continue; }
+      const ParamSpec& sp = impl_->engines[0]->params().spec(impl_->linkIndex[static_cast<std::size_t>(k)]);
+      double x = sp.def;
+      if (v.isNumber() || v.isBool()) x = v.number(sp.def);
+      else if (!v.isString() || !sp.parse(v.string(), x)) { bad.push_back("links: \"" + id + "\" has a value it can't use"); continue; }
+      l.links.active |= uint64_t{1} << k;
+      l.links.value[static_cast<std::size_t>(k)] = x;
+    }
   }
   if (in["bus"].isObject()) {
     const Json& jb = in["bus"];
@@ -1010,6 +1117,7 @@ Json Multi::save(const std::string& name) const {
   if (lay.contains("bus")) j["bus"] = lay["bus"];
   if (lay.contains("eq")) j["eq"] = lay["eq"];
   if (lay.contains("master")) j["master"] = lay["master"];
+  if (lay.contains("links")) j["links"] = lay["links"];
   if (lay.contains("ui")) j["ui"] = lay["ui"];
   return j;
 }
@@ -1062,6 +1170,7 @@ LoadResult Multi::load(const Json& in) {
     for (int p = 1; p < maxParts(); ++p) m.engines[static_cast<std::size_t>(p)]->setPatchTempo(bpm, num, den);
 
   m.ui = Json::object();   // a multi without "ui" starts the page's state afresh
+  m.linkAppliedParts = 0;  // every part has a new patch: its linked controls are set again
   for (auto& w : setLayoutJson(in)) r.warnings.push_back(w);
   return r;
 }

@@ -293,6 +293,46 @@ void MixParameter::toLayout(float norm, sk::MultiLayout& l) const {
   }
 }
 
+// ---- LinkParameter -----------------------------------------------------------------
+
+LinkParameter::LinkParameter(const sk::ParamSpec& spec, int link)
+    : juce::AudioProcessorParameterWithID(juce::ParameterID{"mix.link." + juce::String::fromUTF8(spec.id.c_str()), 1},
+                                          "Linked " + juce::String::fromUTF8(spec.name.c_str()),
+                                          juce::AudioProcessorParameterWithIDAttributes().withLabel(juce::String::fromUTF8(spec.unit.c_str()))),
+      spec_(spec),
+      link_(link) {
+  norm_.store(getDefaultValue());
+}
+
+void LinkParameter::setValue(float norm) {
+  norm = juce::jlimit(0.f, 1.f, norm);
+  norm_.store(norm, std::memory_order_relaxed);
+  if (onSet) onSet(link_, spec_.fromNorm(norm));
+}
+
+juce::String LinkParameter::getText(float norm, int maxLen) const {
+  auto text = juce::String::fromUTF8(spec_.format(spec_.fromNorm(norm)).c_str());
+  return maxLen > 0 ? text.substring(0, maxLen) : text;
+}
+
+float LinkParameter::getValueForText(const juce::String& text) const {
+  double v = 0;
+  if (spec_.parse(text.toStdString(), v)) return static_cast<float>(spec_.toNorm(v));
+  return getValue();
+}
+
+int LinkParameter::getNumSteps() const {
+  if (spec_.type == sk::ParamType::Float) return AudioProcessorParameter::getNumSteps();
+  const double step = spec_.step > 0 ? spec_.step : 1;
+  return std::max(2, static_cast<int>(std::lround((spec_.max - spec_.min) / step)) + 1);
+}
+
+juce::StringArray LinkParameter::getAllValueStrings() const {
+  juce::StringArray out;
+  for (const auto& c : spec_.choices) out.add(juce::String::fromUTF8(c.c_str()));
+  return out;
+}
+
 // ---- Processor ------------------------------------------------------------------
 
 Processor::Processor()
@@ -333,6 +373,19 @@ Processor::Processor()
     for (int b = 0; b < sk::dsp::kEqBands; ++b)
       for (auto k : {MixParameter::EqBandFreq, MixParameter::EqBandGain, MixParameter::EqBandQ}) add(MixParameter::kEqBand0 - b, k);
     mixAgreed_.assign(mix_.size(), 0.f);
+    // Linked controls' shared values (API.md §5b) after everything else.
+    for (int k = 0; k < multi_->linkCount(); ++k) {
+      auto* lp = new LinkParameter(engine(0).params().spec(multi_->linkParam(k)), k);
+      lp->onSet = [this](int link, double value) {
+        const uint32_t follow = linkFollow_[static_cast<std::size_t>(link)].load(std::memory_order_relaxed);
+        const int index = multi_->linkParam(link);
+        for (int p = 0; p < partCount(); ++p)
+          if ((follow >> p) & 1u) engine(p).params().set(index, value);
+      };
+      links_.push_back(lp);
+      addParameter(lp);
+    }
+    linkAgreed_.assign(links_.size(), 0.f);
   }
   events_.reserve(4096);
   uiState_ = juce::var(new juce::DynamicObject());
@@ -382,7 +435,7 @@ void Processor::syncMix() {
   if (!multi_) return;
   std::lock_guard<std::mutex> g(engineMutex_);
   // The host's moves first (they win), then the window's.
-  pullHostMixLocked();
+  if (pullHostMixLocked()) notifyLinkedParams();
   const auto lay = multi_->layout();
   for (std::size_t k = 0; k < mix_.size(); ++k) {
     auto* m = mix_[k];
@@ -395,6 +448,38 @@ void Processor::syncMix() {
       mixAgreed_[k] = m->getValue();
     }
   }
+  for (std::size_t k = 0; k < links_.size(); ++k) {
+    auto* lp = links_[k];
+    const float now = static_cast<float>(lp->spec().toNorm(lay.links.value[k]));
+    if (std::fabs(lp->getValue() - linkAgreed_[k]) <= 1e-6f && std::fabs(now - linkAgreed_[k]) > 1e-6f) {
+      lp->beginChangeGesture();
+      lp->seed(now);
+      lp->sendValueChangedMessageToListeners(lp->getValue());
+      lp->endChangeGesture();
+      linkAgreed_[k] = lp->getValue();
+    }
+  }
+  refreshLinksLocked();
+}
+
+void Processor::refreshLinksLocked() {
+  const auto& lay = multi_->layout();
+  for (std::size_t k = 0; k < links_.size(); ++k) {
+    uint32_t follow = 0;
+    if (lay.links.on && ((lay.links.active >> k) & 1u))
+      for (int p = 0; p < std::min(lay.parts, partCount()); ++p)
+        if (!((lay.part[static_cast<std::size_t>(p)].unlinked >> k) & 1u)) follow |= 1u << p;
+    linkFollow_[k].store(follow, std::memory_order_relaxed);
+  }
+}
+
+void Processor::notifyLinkedParams() {
+  if (!multi_) return;
+  for (int k = 0; k < multi_->linkCount(); ++k)
+    for (int p = 0; p < partCount(); ++p) {
+      auto* prm = params_[slot(p, multi_->linkParam(k))];
+      prm->sendValueChangedMessageToListeners(prm->getValue());
+    }
 }
 
 bool Processor::pullHostMixLocked() {
@@ -405,6 +490,14 @@ bool Processor::pullHostMixLocked() {
     if (std::fabs(host - mixAgreed_[k]) > 1e-6f) {
       mix_[k]->toLayout(host, lay);
       mixAgreed_[k] = host;
+      fromHost = true;
+    }
+  }
+  for (std::size_t k = 0; k < links_.size(); ++k) {
+    const float host = links_[k]->getValue();
+    if (std::fabs(host - linkAgreed_[k]) > 1e-6f) {
+      lay.links.value[k] = links_[k]->spec().fromNorm(host);
+      linkAgreed_[k] = host;
       fromHost = true;
     }
   }
@@ -427,6 +520,11 @@ void Processor::seedMixLocked() {
     mix_[k]->setValue(mix_[k]->fromLayout(lay));
     mixAgreed_[k] = mix_[k]->getValue();
   }
+  for (std::size_t k = 0; k < links_.size(); ++k) {
+    links_[k]->seed(static_cast<float>(links_[k]->spec().toNorm(lay.links.value[k])));
+    linkAgreed_[k] = links_[k]->getValue();
+  }
+  refreshLinksLocked();
 }
 
 sk::Json Processor::unusedMixLocked() const {
@@ -653,6 +751,7 @@ sk::LoadResult Processor::loadPatchFromUi(int part, const sk::Json& patch) {
   {
     std::lock_guard<std::mutex> g(engineMutex_);
     r = engine(part).loadPatch(patch);
+    if (r.ok && multi_) multi_->applyLinks(part);   // linked controls keep their shared values (API.md §5b)
   }
   if (r.ok) notifyAllParams();
   return r;
@@ -663,8 +762,11 @@ void Processor::setLayoutFromUi(const sk::Json& layout) {
   {
     std::lock_guard<std::mutex> g(engineMutex_);
     multi_->setLayoutJson(layout);
+    refreshLinksLocked();
   }
-  // The host's mute/solo follow on the next tick (syncMix).
+  // The host's mute/solo follow on the next tick (syncMix); its view of the
+  // parts' linked parameters now.
+  notifyLinkedParams();
 }
 
 sk::LoadResult Processor::loadMultiFromUi(const sk::Json& multi) {
@@ -691,6 +793,7 @@ sk::Json Processor::layoutJson() {
 void Processor::notifyAllParams() {
   for (auto* p : params_) p->sendValueChangedMessageToListeners(p->getValue());
   for (auto* m : mix_) m->sendValueChangedMessageToListeners(m->getValue());
+  for (auto* l : links_) l->sendValueChangedMessageToListeners(l->getValue());
   updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
 }
 

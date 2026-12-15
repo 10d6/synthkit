@@ -261,6 +261,46 @@ int main(int argc, char** argv) {
             "a part muted from the host is muted in the saved multi", "host mute didn't reach the multi: " + juce::String(after["multi"]["parts"][0].dump(0)).substring(0, 200));
     }
 
+    // Linked controls (API.md §5b): a host parameter per entry of synth.json's
+    // "links", after every older one. Moving it sets the parts that follow it,
+    // not one that's unlinked, and reaches the saved multi.
+    if (!factory.isNull() && !info.links.params.empty()) {
+      const sk::ParamSpec& ls = store.spec(store.find(info.links.params[0]));
+      const juce::String lname = "Linked " + juce::String::fromUTF8(ls.name.c_str());
+      const int link = find(lname), last = find("Master EQ High Q");
+      check(link > last && last >= 0 && find("Linked " + juce::String::fromUTF8(store.spec(store.find(info.links.params.back())).name.c_str())) >= link,
+            "linked controls are host parameters (" + lname + "…), after every older one", "linked-control parameters missing or out of place");
+      sk::Json multi = factory;
+      multi["links"] = sk::Json::object();
+      multi["links"]["on"] = true;
+      multi["links"]["params"] = sk::Json::object();
+      multi["links"]["params"][info.links.params[0]] = ls.min;
+      multi["parts"][1]["unlinked"] = sk::Json::array();
+      multi["parts"][1]["unlinked"].push(info.links.params[0]);
+      auto mu = sk::makeMulti();
+      mu->load(multi);
+      sk::Json wrapped = sk::Json::object();
+      wrapped["format"] = "synthkit-plugin-state";
+      wrapped["version"] = 2;
+      wrapped["multi"] = mu->save();
+      wrapped["ui"] = sk::Json::object();
+      setPluginState(*plugin, wrapped.dump(2));
+      juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+      const int own1 = find(juce::String::fromUTF8(ls.name.c_str())), own2 = find("P2 " + juce::String::fromUTF8(ls.name.c_str()));
+      const float p2Before = own2 >= 0 ? params[own2]->getValue() : -1.f;
+      if (link >= 0) params[link]->setValueNotifyingHost(0.6f);
+      { juce::MidiBuffer none; buf.clear(); plugin->processBlock(buf, none); }
+      juce::MessageManager::getInstance()->runDispatchLoopUntil(250);
+      sk::Json after;
+      sk::Json::tryParse(getPluginState(*plugin), after);
+      const double want = ls.fromNorm(0.6);
+      check(own1 >= 0 && std::fabs(params[own1]->getValue() - 0.6f) < 1e-3f && own2 >= 0 && params[own2]->getValue() == p2Before &&
+              std::fabs(after["multi"]["links"]["params"][info.links.params[0]].number(-1) - want) <= std::fabs(want) * 1e-4 + 1e-6 &&
+              std::fabs(after["multi"]["parts"][0]["patch"]["params"][info.links.params[0]].number(ls.def) - want) <= std::fabs(want) * 1e-4 + 1e-6,
+            "a linked control moved from the host sets the parts that follow it (not an unlinked one), and reaches the saved multi",
+            "host link didn't reach the parts or the multi: " + juce::String(after["multi"]["links"].dump(0)));
+    }
+
     // The shared bus (API.md §5b): its settings and each part's send are host
     // parameters, and saved with the multi.
     check(find("P1 Send") >= 0 && find("P" + juce::String(parts) + " Send") >= 0 && find("Room On") >= 0 && find("Room Space") >= 0 &&
@@ -325,7 +365,7 @@ int main(int argc, char** argv) {
       int mixN = 0;
       auto isMix = [&](int i) {
         const auto n = params[i]->getName(256);
-        return n.startsWith("Room ") || n.startsWith("Master ") || (n.startsWith("P") && (n.endsWith(" Mute") || n.endsWith(" Solo") || n.endsWith(" Send")));
+        return n.startsWith("Room ") || n.startsWith("Master ") || n.startsWith("Linked ") || (n.startsWith("P") && (n.endsWith(" Mute") || n.endsWith(" Solo") || n.endsWith(" Send")));
       };
       while (mix0 >= 0 && mix0 + mixN < params.size() && isMix(mix0 + mixN)) ++mixN;
       juce::MidiBuffer none;
