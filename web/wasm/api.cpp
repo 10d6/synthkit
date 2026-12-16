@@ -426,6 +426,12 @@ SK_EXPORT(sk_get_param_of) double sk_get_param_of(int part, int i) {
   return gMulti ? gMulti->part(part).params().get(i) : gEngine->params().get(i);
 }
 
+// A part's mod matrix routes (the Linked bar shows which voices modulate a linked control).
+SK_EXPORT(sk_get_mod_of) const char* sk_get_mod_of(int part) {
+  if (!gMulti || part < 0 || part >= gMulti->maxParts()) return ret(gEngine->modMatrix().dump(0));
+  return ret(gMulti->part(part).modMatrix().dump(0));
+}
+
 // The layout as JSON: {"parts":[{level, pan, mute, solo}…], "zones":[…]}.
 SK_EXPORT(sk_multi_layout) const char* sk_multi_layout() {
   return ret(gMulti ? gMulti->layoutJson().dump(0) : std::string("{}"));

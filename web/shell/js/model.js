@@ -333,6 +333,8 @@ class Model {
 
   // Modulation -------------------------------------------------------------
   routes() { return this.mod.slots ? this.w.json(this.x.sk_get_mod()) : []; }
+  // Another part's routes (a multi).
+  routesOf(part) { return !this.mod.slots ? [] : part === this.part || !this.multi ? this.routes() : this.w.json(this.x.sk_get_mod_of(part)); }
   setRoutes(routes) {
     const before = this.history ? this.routes() : null;
     const warnings = this.w.json(this.w.withStrings([JSON.stringify(routes)], (p) => this.x.sk_set_mod(p)));

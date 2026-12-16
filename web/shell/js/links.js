@@ -227,12 +227,15 @@ class LinkBar {
     this.root = h("section", { class: "link-bar", "aria-label": "Linked controls" },
       h("div", { class: "link-head" },
         h("h2", { class: "link-title" }, skIcon(SK_ICON.link, { size: 14 }), h("span", { text: "Linked" }),
-          skInfoButton("Each knob here sets that control in every voice that follows it: the filled dots, one per voice. Click a dot, or the cover on the voice's own control, to unlink that voice (it keeps its value); the badge on its control, or the dot again, links it back. × stops linking the control. Link on the multi's tab turns all of it off.", "Linked")),
-        h("p", { class: "link-note", text: "One knob for every voice that follows it." })),
+          skInfoButton("Each knob here sets that control in every voice that follows it: the filled dots, one per voice. Click a dot, or the cover on the voice's own control, to unlink that voice (it keeps its value); the badge on its control, or the dot again, links it back. × stops linking the control. Link on the multi's tab turns all of it off. A voice's own modulation (its mod matrix) still moves a linked control in that voice, on top of the shared value: its dot has a ring.", "Linked")),
+        h("p", { class: "link-note", text: "One knob for every voice that follows it. A ringed dot: that voice also modulates it." })),
       this.items, h("div", { class: "link-add-box" }, this.addSel));
     this.ctls = [];
     this.key = "";
-    this.unsub = this.model.onLayout(() => this.render());
+    // Routes in a voice's matrix to a linked control still move it there, on
+    // top of the shared value: its dot gets a ring.
+    const unsubs = [this.model.onLayout(() => this.render()), this.model.onMod(() => this.render()), this.model.onPart(() => this.render())];
+    this.unsub = () => unsubs.forEach((u) => u());
     this.render();
   }
 
@@ -241,7 +244,8 @@ class LinkBar {
     const l = this.model.layout(), ln = skLinkState(l), n = (l.parts || []).length;
     this.root.hidden = !ln.on;
     const ids = this.model.linkable.map((p) => p.id).filter((id) => id in ln.params);
-    const key = JSON.stringify([ln.on, ids, n, (l.parts || []).map((pt) => pt.unlinked || [])]);
+    const mods = ln.on ? this.modulation(n, ids) : [];
+    const key = JSON.stringify([ln.on, ids, n, (l.parts || []).map((pt) => pt.unlinked || []), mods]);
     if (key === this.key) return;
     this.key = key;
     for (const c of this.ctls) c.unsub();
@@ -254,9 +258,10 @@ class LinkBar {
       this.ctls.push(ctl);
       const dots = h("div", { class: "link-dots", role: "group", "aria-label": `Voices that follow ${p.name}` });
       for (let v = 0; v < n; v++) {
-        const follows = skFollows(l, v, id), name = this.model.nameOf(v) || `Voice ${v + 1}`;
-        const t = `${name} (voice ${v + 1}) ${follows ? "follows" : "doesn't follow"} ${p.name}. Click to ${follows ? "unlink" : "link"} it.`;
-        dots.append(h("button", { type: "button", class: "link-dot" + (follows ? " is-on" : ""), style: `--part:${skPartColor(v)}`, title: t, "aria-label": t,
+        const follows = skFollows(l, v, id), name = this.model.nameOf(v) || `Voice ${v + 1}`, by = (mods[v] || {})[id];
+        const t = `${name} (voice ${v + 1}) ${follows ? "follows" : "doesn't follow"} ${p.name}` +
+          (by ? `, and its own modulation moves it (${by.join(", ")})` : "") + `. Click to ${follows ? "unlink" : "link"} it.`;
+        dots.append(h("button", { type: "button", class: "link-dot" + (follows ? " is-on" : "") + (by ? " is-mod" : ""), style: `--part:${skPartColor(v)}`, title: t, "aria-label": t,
           "aria-pressed": String(follows), onclick: () => this.links.setFollows(v, id, !follows) }));
       }
       const rm = h("button", { type: "button", class: "btn btn-quiet btn-icon link-remove", title: `Stop linking ${p.name} (every voice keeps its value)`,
@@ -269,6 +274,21 @@ class LinkBar {
       ...rest.map((p) => h("option", { value: p.id, text: p.name })));
     this.addSel.value = "";
     this.addSel.disabled = !rest.length;
+  }
+  // Per voice: the linked controls its own routes reach, and from which sources.
+  modulation(n, ids) {
+    const m = this.model, want = new Set(ids), out = [];
+    const srcName = (id) => { const s = m.mod.sources.find((x) => x.id === id); return s ? s.name : id; };
+    for (let v = 0; v < n; v++) {
+      const o = {};
+      for (const r of m.routesOf(v)) {
+        if (!want.has(r.dst) || !r.amt) continue;
+        const name = srcName(r.src);
+        (o[r.dst] = o[r.dst] || []).includes(name) || o[r.dst].push(name);
+      }
+      out.push(o);
+    }
+    return out;
   }
   pickAdd() {
     const id = this.addSel.value;

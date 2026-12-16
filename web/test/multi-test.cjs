@@ -895,6 +895,15 @@ async function main() {
     check(await ev(() => document.querySelector('.panels .ctl[data-param="lfo1.rate"], .voice-page .ctl[data-param="lfo1.rate"]').classList.contains("is-linked") &&
       !!document.querySelector('.voice-page .ctl[data-param="lfo1.rate"] .link-cover') && !document.querySelector('.voice-page .ctl[data-param="filter.cutoff"] .link-cover')),
       "a linked control on the voice's page is under a cover; one that isn't linked has none");
+    // A voice's own modulation of a linked control: its dot is ringed, and the
+    // knob's live ring under the cover keeps its colour.
+    const modSrc = await ev(() => { const m = window.synthkit.model; const s = m.mod.sources.find((x) => x.id === "lfo2") || m.mod.sources[0]; m.setRoutes([...m.routes(), { src: s.id, dst: "lfo1.depth", amt: 0.5 }]); return s.name; });
+    const dotsMod = await ev(() => [...document.querySelectorAll('.link-item[data-link="lfo1.depth"] .link-dot')].map((d) => [d.classList.contains("is-mod"), d.title]));
+    check(!dotsMod[0][0] && dotsMod[1][0] && dotsMod[1][1].includes(modSrc), "a voice that modulates a linked control has a ringed dot, naming the source", dotsMod);
+    check(await ev(() => { const c = document.querySelector('.voice-page .ctl.is-linked[data-param="lfo1.depth"]'); return c && getComputedStyle(c.querySelector(".knob-mod")).opacity === "0.9" && getComputedStyle(c.querySelector(".knob-dial")).opacity === "1"; }),
+      "under the cover, the knob's modulation ring isn't greyed");
+    await ev(() => window.synthkit.model.history.undo());
+    check(await ev(() => !document.querySelector('.link-item[data-link="lfo1.depth"] .link-dot.is-mod')), "taking the route away takes the ring away");
     await page.screenshot({ path: path.join(outDir, "links-on.png") });
     // The shared knob moves every voice.
     await page.focus('.link-item[data-link="lfo1.rate"] .knob-dial');

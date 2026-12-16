@@ -1477,6 +1477,14 @@ plugin do). `linkCount()` and `linkParam(k)` give the parameters. Patches still
 store each part's real value, so a voice saved as a preset is what it sounds
 like.
 
+**Modulation is not a link change.** A link sets a control's value, as a knob
+or host automation would; the mod matrix (§6) never does: each part's own
+routes still add to that value as it plays. So a linked cutoff moves every
+voice's cutoff, and the pad's LFO and the bass's filter envelope still sweep
+it from there. A route's amount isn't a parameter, so it can't be linked:
+link the source's depth instead (`lfoN.depth`, `shapeN.depth`), which scales
+every route from it.
+
 In a saved multi (and `layoutJson()`), left out until linking is first used:
 
 ```json
@@ -1493,9 +1501,11 @@ it's on. Turning it on starts the shared values from **the selected voice**
 and every voice takes them (one undo step, with each value it changed). The
 **Linked bar** under the tab has a knob per linked control (the parameter's
 own range and text), a **dot per voice** in its colour (filled: it follows;
-click to unlink or link that voice), **×** to stop linking it, and **+ Link a
-control…** (the rest of `links`). On a voice's page, a linked control is
-greyed under a **cover**: clicking it unlinks that voice. An unlinked one is
+click to unlink or link that voice; **ringed** when that voice's own routes
+modulate the control, the sources in its tooltip), **×** to stop linking it,
+and **+ Link a control…** (the rest of `links`). On a voice's page, a linked control is
+greyed under a **cover** (the knob's live modulation ring keeps its colour):
+clicking it unlinks that voice. An unlinked one is
 live, with a small dashed **badge** in its corner: clicking it links the
 voice again (it takes the shared value). Right-click on a linkable control has
 *Unlink this voice*, *Link this voice again* or *Link across voices*. Each is

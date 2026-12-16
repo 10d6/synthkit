@@ -660,9 +660,14 @@ button, input, select { font: inherit; color: inherit; }
 .link-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 76px; }
 .link-dot { width: 12px; height: 12px; padding: 0; border: 2px solid var(--part); border-radius: 50%; background: transparent; cursor: pointer; }
 .link-dot.is-on { background: var(--part); }
+.link-dot.is-mod { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--part); margin: 0 2px; }
 .link-empty { margin: 10px 0; font-size: 12px; color: var(--ink-soft); }
 .link-add-box { align-self: center; }
-.ctl.is-linked > :not(.link-cover) { opacity: 0.42; filter: saturate(0); }
+/* Greyed, but a voice's own modulation (the knob's outer ring) keeps its colour: it still moves this voice. */
+.ctl.is-linked > :not(.link-cover):not(.knob-dial) { opacity: 0.42; filter: saturate(0); }
+.ctl.is-linked .knob-track, .ctl.is-linked .knob-cap, .ctl.is-linked .knob-pointer { opacity: 0.42; }
+.ctl.is-linked .knob-arc { stroke: var(--ink-soft); opacity: 0.42; }
+.ctl.is-linked .knob-mod { opacity: 0.9; }
 .link-cover { position: absolute; inset: -3px; z-index: 2; margin: 0; padding: 0; border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 10px;
   background: color-mix(in srgb, var(--ink) 4%, transparent); font: inherit; cursor: pointer; }
 .link-cover:hover, .link-cover:focus-visible { border-color: color-mix(in srgb, var(--ink) 50%, transparent); background: color-mix(in srgb, var(--ink) 8%, transparent); }
