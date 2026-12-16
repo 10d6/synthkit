@@ -266,7 +266,7 @@ class LinkBar {
       }
       const rm = h("button", { type: "button", class: "btn btn-quiet btn-icon link-remove", title: `Stop linking ${p.name} (every voice keeps its value)`,
         "aria-label": `Stop linking ${p.name}`, onclick: () => this.links.remove(id) }, skIcon(SK_ICON.close, { size: 12 }));
-      this.items.append(h("div", { class: "link-item", "data-link": id }, rm, ctl.root, dots));
+      this.items.append(h("div", { class: "link-item" + (ctl.kind() === "menu" ? " is-menu" : ""), "data-link": id }, rm, ctl.root, dots));
     }
     const rest = this.model.linkable.filter((p) => !(p.id in ln.params));
     this.addSel.textContent = "";

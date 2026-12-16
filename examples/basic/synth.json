@@ -8,7 +8,7 @@
   "patchVersion": 1,
   "categories": ["Pads", "Leads", "Bass", "Keys", "Plucks", "Sequences"],
   "links": {
-    "params": ["lfo1.depth", "lfo1.rate", "lfo2.depth", "lfo2.rate", "filter.cutoff", "filter.reso", "filter.drive", "filter.env",
+    "params": ["lfo1.depth", "lfo1.rate", "lfo1.shape", "lfo1.sync", "lfo2.depth", "lfo2.rate", "filter.cutoff", "filter.reso", "filter.drive", "filter.env",
                "env1.attack", "env1.release", "drift", "unisonDetune", "delay.mix", "reverb.mix"],
     "default": ["lfo1.depth", "lfo1.rate", "delay.mix"]
   },

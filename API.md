@@ -1499,8 +1499,9 @@ or a value it can't read, warns.
 On the page, the multi's tab has **Link** (beside Layers and FX), lit while
 it's on. Turning it on starts the shared values from **the selected voice**
 and every voice takes them (one undo step, with each value it changed). The
-**Linked bar** under the tab has a knob per linked control (the parameter's
-own range and text), a **dot per voice** in its colour (filled: it follows;
+**Linked bar** under the tab has a control per linked one (the parameter's
+own range and text: a knob, a switch for a toggle, a menu for a choice, even
+one the panel shows as buttons), a **dot per voice** in its colour (filled: it follows;
 click to unlink or link that voice; **ringed** when that voice's own routes
 modulate the control, the sources in its tooltip), **×** to stop linking it,
 and **+ Link a control…** (the rest of `links`). On a voice's page, a linked control is

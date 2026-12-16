@@ -270,6 +270,18 @@ int main(int argc, char** argv) {
       const int link = find(lname), last = find("Master EQ High Q");
       check(link > last && last >= 0 && find("Linked " + juce::String::fromUTF8(store.spec(store.find(info.links.params.back())).name.c_str())) >= link,
             "linked controls are host parameters (" + lname + "…), after every older one", "linked-control parameters missing or out of place");
+      // A linked menu or switch steps through its choices, by name.
+      for (const auto& id : info.links.params) {
+        const sk::ParamSpec& cs = store.spec(store.find(id));
+        if (cs.type == sk::ParamType::Float) continue;
+        const int ci = find("Linked " + juce::String::fromUTF8(cs.name.c_str()));
+        const auto* prm = ci >= 0 ? params[ci] : nullptr;
+        const bool named = cs.choices.empty() ||
+                           prm->getText(static_cast<float>(cs.toNorm(cs.max)), 64) == juce::String::fromUTF8(cs.choices.back().c_str());
+        check(prm != nullptr && prm->isDiscrete() && prm->getNumSteps() == static_cast<int>(cs.max - cs.min) + 1 && named,
+              "a linked " + juce::String(cs.type == sk::ParamType::Toggle ? "switch" : "menu") + " is a stepped host parameter (" + juce::String::fromUTF8(id.c_str()) + ")",
+              "linked " + juce::String::fromUTF8(id.c_str()) + " isn't stepped or named");
+      }
       sk::Json multi = factory;
       multi["links"] = sk::Json::object();
       multi["links"]["on"] = true;

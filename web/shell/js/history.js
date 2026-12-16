@@ -27,8 +27,17 @@ class SkHistory {
     this.uiState = null;          // () => ({ current, dirty }) (the preset bar)
     this.onRestore = null;        // (ui) after an undo or redo
     // A drag whose end was missed (the pointer left the window, say) mustn't
-    // swallow every later change into one step.
-    const settle = () => setTimeout(() => { if (this.gestures.size) { this.gestures.clear(); this.closeOpen(); } }, 0);
+    // swallow every later change into one step. Only the drags open at that
+    // moment: on a busy page the timeout can run after the next drag began.
+    const settle = () => {
+      const open = [...this.gestures];
+      if (!open.length) return;
+      setTimeout(() => {
+        let ended = false;
+        for (const t of open) ended = this.gestures.delete(t) || ended;
+        if (ended && !this.gestures.size && !this.batchDepth) this.closeOpen();
+      }, 0);
+    };
     window.addEventListener("pointerup", settle);
     window.addEventListener("pointercancel", settle);
     window.addEventListener("blur", settle);

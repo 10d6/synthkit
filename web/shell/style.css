@@ -651,13 +651,17 @@ button, input, select { font: inherit; color: inherit; }
 .link-head { flex: none; width: 150px; }
 .link-title { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 14px; font-weight: 700; }
 .link-note { margin: 4px 0 0; font-size: 11px; line-height: 1.4; color: var(--ink-soft); }
-.link-items { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; min-width: 0; }
-.link-item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 84px; padding: 6px 4px; border: 1px solid var(--edge); border-radius: 9px; background: var(--panel); }
+.link-items { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; min-width: 0; }
+/* × has its own strip at the top, so it never sits on a label */
+.link-item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 84px; padding: 16px 4px 6px; border: 1px solid var(--edge); border-radius: 9px; background: var(--panel); box-sizing: border-box; }
 .link-item .ctl { width: 76px; min-width: 0; }
-.link-item .ctl-label { max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 10.5px; }
-.link-item .menu-select { max-width: 76px; }
-.link-remove { position: absolute; top: 1px; right: 1px; z-index: 1; min-width: 20px; padding: 2px; border-color: transparent; color: var(--ink-soft); }
-.link-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 76px; }
+.link-item .ctl-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 10.5px; }
+/* a menu: as wide as its longest choice needs, up to a point */
+.link-item.is-menu { width: auto; min-width: 84px; max-width: 160px; }
+.link-item.is-menu .ctl { width: auto; align-items: center; }
+.link-item.is-menu .menu-select { max-width: 150px; }
+.link-remove { position: absolute; top: 0; right: 0; z-index: 1; min-width: 20px; padding: 2px; border-color: transparent; color: var(--ink-soft); }
+.link-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 76px; margin-top: auto; padding-top: 2px; }
 .link-dot { width: 12px; height: 12px; padding: 0; border: 2px solid var(--part); border-radius: 50%; background: transparent; cursor: pointer; }
 .link-dot.is-on { background: var(--part); }
 .link-dot.is-mod { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--part); margin: 0 2px; }
@@ -678,6 +682,9 @@ button, input, select { font: inherit; color: inherit; }
 .link-badge { position: absolute; top: -3px; right: -3px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
   border: 1px dashed var(--ink-soft); border-radius: 6px; background: var(--panel); color: var(--ink-soft); cursor: pointer; }
 .link-badge:hover, .link-badge:focus-visible { border-style: solid; background: var(--track); color: var(--ink); }
+/* A switch is small: its marks go in the bottom corner, clear of the switch. */
+.ctl-toggle .link-badge { top: auto; bottom: -4px; right: -12px; }
+.ctl-toggle .link-cover-icon { top: auto; bottom: 1px; right: -7px; }
 /* Popovers under the multi tab: floating, or pinned (docked at the top of the page) */
 .sound-pop-slot { position: relative; height: 0; z-index: 5; }
 .sound-pop {

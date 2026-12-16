@@ -950,6 +950,38 @@ async function main() {
     s1 = await st();
     check(!("filter.reso" in s1.links.params) && await ev((r) => [0, 1].every((p) => window.synthkit.model.getIn(p, "filter.reso") === r[p]), resoBefore),
       "× stops linking it, and every voice keeps its value", s1.links);
+    // Controls that aren't knobs: a menu (LFO 1 Shape) and a switch (LFO 1 Sync).
+    const both = (id) => ev((id) => [0, 1].map((p) => window.synthkit.model.getIn(p, id)), id);
+    const overlap = (a, b) => ev(([a, b]) => {
+      const r = document.querySelector(a).getBoundingClientRect(), q = document.querySelector(b).getBoundingClientRect();
+      return r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom;
+    }, [a, b]);
+    await page.selectOption(".link-add", "lfo1.shape");
+    await page.selectOption('.link-item[data-link="lfo1.shape"] select.menu-select', { index: 4 });
+    check(JSON.stringify(await both("lfo1.shape")) === "[4,4]", "a linked menu on the bar sets every voice", await both("lfo1.shape"));
+    check(!await overlap('.link-item[data-link="lfo1.shape"] .link-remove', '.link-item[data-link="lfo1.shape"] .ctl-label') &&
+      await ev(() => { const s = document.querySelector('.link-item[data-link="lfo1.shape"] select'); return s.scrollWidth <= s.clientWidth + 1; }),
+      "the bar's menu isn't covered by its × or cut short");
+    check(await ev(() => !!document.querySelector('.voice-page .ctl-menu.is-linked[data-param="lfo1.shape"] .link-cover')), "a voice's linked menu is under a cover");
+    await page.selectOption(".link-add", "lfo1.sync");
+    const sync0 = await both("lfo1.sync");
+    await page.click('.link-item[data-link="lfo1.sync"] .ctl .toggle');
+    const sync1 = await both("lfo1.sync");
+    check(sync1[0] === sync1[1] && sync1[0] !== sync0[0], "a linked switch on the bar sets every voice", { sync0, sync1 });
+    const sw = '.voice-page .ctl[data-param="lfo1.sync"]';
+    check(await ev((sw) => !!document.querySelector(sw + ".is-linked .link-cover"), sw) && !await overlap(sw + " .link-cover-icon", sw + " .toggle"),
+      "a voice's linked switch is under a cover, its link mark clear of the switch");
+    await page.click(sw + " .link-cover");
+    check(await ev((sw) => !!document.querySelector(sw + " .link-badge"), sw) && !await overlap(sw + " .link-badge", sw + " .toggle"),
+      "an unlinked switch's badge doesn't cover the switch");
+    await page.click(sw + " .toggle");
+    const own2 = await both("lfo1.sync");
+    check(own2[0] !== own2[1], "the unlinked switch moves its voice alone", own2);
+    await page.click(sw + " .link-badge");
+    check(JSON.stringify(await both("lfo1.sync")) === JSON.stringify(sync1), "its badge links it again, with the shared value");
+    await page.click('.link-item[data-link="lfo1.shape"] .link-remove');
+    await page.click('.link-item[data-link="lfo1.sync"] .link-remove');
+    await page.screenshot({ path: path.join(outDir, "links-kinds.png") });
     // Right-click on a voice's control.
     await page.click('.voice-page .ctl[data-param="filter.cutoff"] .knob-dial', { button: "right" });
     const items = await ev(() => [...document.querySelectorAll(".menu .menu-item")].map((b) => b.textContent));
