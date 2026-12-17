@@ -1470,15 +1470,16 @@ TEST(reverb_spaces_are_shared_and_render_the_same) {
     CHECK(reverbHash(c, type) != ha);
   }
 #if defined(__x86_64__) && defined(__linux__)
-  // Bit for bit what the reverb rendered when every Reverb built its own spaces (synthkit
-  // 40e6ea3): the same with GCC and Clang at any optimisation (x86-64 doesn't contract to FMA).
+  // Bit for bit what the reverb renders: the same with GCC and Clang at any optimisation (x86-64
+  // doesn't contract to FMA). Last changed when the convolver moved to real FFTs, half spectra
+  // and a contiguous head (rounding only: within -130 dB of the convolver before).
   uint64_t h = 1469598103934665603ull;
   for (int type = 0; type < dsp::kReverbSpaceCount; ++type) {
     dsp::Reverb rv;
     rv.prepare(48000.f);
     h = reverbHash(rv, type, h);
   }
-  CHECK(h == 0xf63fb669f649ebdcull);
+  CHECK(h == 0x71ef401305a2ef70ull);
 #endif
 }
 
@@ -1552,6 +1553,34 @@ TEST(wa_convolver_is_exact_convolution) {
     }
   }
   CHECK(worst < 1e-4);
+}
+
+TEST(wa_real_fft_matches_a_direct_dft) {
+  // The convolver's real FFT (bins 0..N/2) against the DFT summed directly, both ways.
+  dsp::Rng rng(3);
+  for (int n : {4, 8, 128, 1024}) {
+    wa::detail::RealFft f;
+    f.prepare(n);
+    const int bins = n / 2 + 1;
+    std::vector<float> x(n), re(bins), im(bins), back(n);
+    for (auto& v : x) v = rng.bipolar();
+    f.forward(x.data(), re.data(), im.data());
+    double worst = 0;
+    for (int k = 0; k < bins; ++k) {
+      double sr = 0, si = 0;
+      for (int t = 0; t < n; ++t) {
+        const double a = -2.0 * dsp::kPi * k * t / n;
+        sr += x[t] * std::cos(a);
+        si += x[t] * std::sin(a);
+      }
+      worst = std::max({worst, std::fabs(sr - re[k]), std::fabs(si - im[k])});
+    }
+    CHECK(worst < 1e-5 * n);
+    f.inverse(re.data(), im.data(), back.data());   // unscaled: n × the signal
+    worst = 0;
+    for (int t = 0; t < n; ++t) worst = std::max(worst, std::fabs(static_cast<double>(back[t]) / n - x[t]));
+    CHECK(worst < 1e-5);
+  }
 }
 
 TEST(wa_convolver_normalises_like_web_audio) {

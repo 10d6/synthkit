@@ -4,13 +4,18 @@
 // The response is split into a short head, convolved directly, and then
 // partitions of 64, 256, 1024 and 4096 samples convolved with FFTs. Work is
 // done one sample at a time, with an FFT step whenever a partition's worth of
-// input has arrived, so the most work in any one sample is a few 8192-point
-// FFTs (well under a millisecond) — fine on the audio thread.
+// input has arrived, so the most work in any one sample is one forward and one
+// inverse 8192-point real FFT (well under a millisecond) — fine on the audio thread.
+//
+// The signals are real, so spectra are kept as bins 0..N/2 only (RealFft): the
+// multiply-adds, the FFTs and the stored spectra are each half what a complex
+// FFT of the same block would need.
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -27,14 +32,20 @@ class PartitionedConvolver {
  public:
   void load(const float* h, int length, float scale) {
     auto imp = std::make_shared<Impulse>();
-    imp->head.assign(h, h + std::min(length, kHead));
-    for (float& v : imp->head) v *= scale;
+    // The head, oldest tap first (it meets the input history in time order),
+    // padded with zeros to kHead taps so the loop is always the same length.
+    if (length > 0) {
+      imp->head.assign(static_cast<std::size_t>(kHead), 0.f);
+      const int nh = std::min(length, kHead);
+      for (int k = 0; k < nh; ++k) imp->head[static_cast<std::size_t>(kHead - 1 - k)] = flushSubnormal(h[k] * scale);
+    }
     int offset = kHead;
     // Partition sizes and how far each level reaches (each starts at an
     // offset at least its own size, which hides its one-block latency).
     struct Plan { int n, upTo; };
     const Plan plans[] = {{64, 512}, {256, 2048}, {1024, 8192}, {4096, 1 << 30}};
     int ringNeed = 1;
+    std::vector<float> block;
     for (const Plan& p : plans) {
       if (offset >= length) break;
       const int end = std::min(length, p.upTo);
@@ -43,17 +54,25 @@ class PartitionedConvolver {
       lv.offset = offset;
       lv.parts = (end - offset + p.n - 1) / p.n;
       lv.fft.prepare(2 * p.n);
-      const std::size_t bins = static_cast<std::size_t>(2 * p.n);
+      const std::size_t bins = static_cast<std::size_t>(p.n + 1);
       lv.hre.assign(bins * static_cast<std::size_t>(lv.parts), 0.f);
       lv.him.assign(bins * static_cast<std::size_t>(lv.parts), 0.f);
+      block.assign(static_cast<std::size_t>(2 * p.n), 0.f);
       for (int m = 0; m < lv.parts; ++m) {
         float* re = lv.hre.data() + bins * static_cast<std::size_t>(m);
         float* im = lv.him.data() + bins * static_cast<std::size_t>(m);
         for (int i = 0; i < p.n; ++i) {
           const int t = offset + m * p.n + i;
-          re[i] = t < length ? h[t] * scale : 0.f;
+          block[static_cast<std::size_t>(i)] = t < length ? h[t] * scale : 0.f;
         }
-        lv.fft.transform(re, im, false);
+        lv.fft.forward(block.data(), re, im);
+        // A response's quiet stretches can leave subnormal bins, which make every multiply
+        // with them slow on many CPUs (and in the browser, which can't flush them). Below
+        // 1e-38 they're nothing to hear.
+        for (std::size_t k = 0; k < bins; ++k) {
+          re[k] = flushSubnormal(re[k]);
+          im[k] = flushSubnormal(im[k]);
+        }
       }
       ringNeed = std::max(ringNeed, offset + 2 * p.n + 1);
       imp->levels.push_back(std::move(lv));
@@ -74,18 +93,27 @@ class PartitionedConvolver {
     for (auto& lv : levels_) {
       std::fill(lv.xre.begin(), lv.xre.end(), 0.f);
       std::fill(lv.xim.begin(), lv.xim.end(), 0.f);
+      std::fill(lv.in.begin(), lv.in.end(), 0.f);
       lv.fill = 0;
       lv.slot = 0;
     }
   }
 
   float process(float x) {
-    // Direct head.
+    // Direct head: the history is kept twice over, back to back, so the last kHead
+    // inputs are always one contiguous run (oldest first) — a plain dot product.
     hist_[static_cast<std::size_t>(histPos_)] = x;
+    hist_[static_cast<std::size_t>(histPos_ + kHead)] = x;
     float y = 0;
     const std::vector<float>& head = imp_->head;
-    const int nh = static_cast<int>(head.size());
-    for (int k = 0, p = histPos_; k < nh; ++k, p = (p - 1) & (kHead - 1)) y += head[static_cast<std::size_t>(k)] * hist_[static_cast<std::size_t>(p)];
+    if (!head.empty()) {
+      const float* hp = head.data();
+      const float* xp = hist_.data() + histPos_ + 1;
+      float acc[8] = {};
+      for (int k = 0; k < kHead; k += 8)
+        for (int j = 0; j < 8; ++j) acc[j] += hp[k + j] * xp[k + j];
+      y = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
+    }
     histPos_ = (histPos_ + 1) & (kHead - 1);
 
     const std::size_t mask = static_cast<std::size_t>(imp_->ring - 1);
@@ -107,36 +135,41 @@ class PartitionedConvolver {
  private:
   static constexpr int kHead = 64;
 
+  static float flushSubnormal(float v) { return std::fabs(v) < std::numeric_limits<float>::min() ? 0.f : v; }
+
   struct LevelResponse {   // read-only once built
     int n = 0, offset = 0, parts = 0;
-    Fft fft;
-    std::vector<float> hre, him;   // partition spectra
+    RealFft fft;                   // 2n points
+    std::vector<float> hre, him;   // partition spectra, n + 1 bins each
   };
   struct Impulse {
-    std::vector<float> head;
+    std::vector<float> head;   // kHead taps, oldest first; empty for an empty response
     std::vector<LevelResponse> levels;
     int ring = 1;
   };
   struct Level {   // this convolver's state for one level
     int fill = 0, slot = 0;
     std::vector<float> xre, xim;   // recent input spectra (frequency-domain delay line)
-    std::vector<float> in, wre, wim;
+    std::vector<float> in;         // 2n: this block's input, then n zeros (never written)
+    std::vector<float> wre, wim;   // n + 1 bins: the summed products
+    std::vector<float> y;          // 2n: their inverse
   };
 
   void attach(std::shared_ptr<const Impulse> imp) {
     imp_ = std::move(imp);
     if (!imp_) imp_ = std::make_shared<const Impulse>();
-    hist_.assign(static_cast<std::size_t>(kHead), 0.f);
+    hist_.assign(static_cast<std::size_t>(2 * kHead), 0.f);
     histPos_ = 0;
     levels_.clear();
     for (const LevelResponse& r : imp_->levels) {
-      const std::size_t bins = static_cast<std::size_t>(2 * r.n);
+      const std::size_t bins = static_cast<std::size_t>(r.n + 1);
       Level lv;
       lv.xre.assign(bins * static_cast<std::size_t>(r.parts), 0.f);
       lv.xim.assign(bins * static_cast<std::size_t>(r.parts), 0.f);
-      lv.in.assign(static_cast<std::size_t>(r.n), 0.f);
+      lv.in.assign(static_cast<std::size_t>(2 * r.n), 0.f);
       lv.wre.assign(bins, 0.f);
       lv.wim.assign(bins, 0.f);
+      lv.y.assign(static_cast<std::size_t>(2 * r.n), 0.f);
       levels_.push_back(std::move(lv));
     }
     out_.assign(static_cast<std::size_t>(imp_->ring), 0.f);
@@ -146,17 +179,16 @@ class PartitionedConvolver {
   // A block of n inputs has arrived (the last at sample pos_). Its block
   // started at pos_ - n + 1; contributions start `offset` later.
   void runLevel(const LevelResponse& r, Level& lv, std::size_t mask) {
-    const std::size_t bins = static_cast<std::size_t>(2 * r.n);
+    const std::size_t bins = static_cast<std::size_t>(r.n + 1);
     lv.slot = (lv.slot + 1) % r.parts;
     float* xr = lv.xre.data() + bins * static_cast<std::size_t>(lv.slot);
     float* xi = lv.xim.data() + bins * static_cast<std::size_t>(lv.slot);
-    std::copy(lv.in.begin(), lv.in.end(), xr);
-    std::fill(xr + r.n, xr + bins, 0.f);
-    std::fill(xi, xi + bins, 0.f);
-    r.fft.transform(xr, xi, false);
+    r.fft.forward(lv.in.data(), xr, xi);
 
-    std::fill(lv.wre.begin(), lv.wre.end(), 0.f);
-    std::fill(lv.wim.begin(), lv.wim.end(), 0.f);
+    float* wr = lv.wre.data();
+    float* wi = lv.wim.data();
+    std::fill(wr, wr + bins, 0.f);
+    std::fill(wi, wi + bins, 0.f);
     for (int m = 0; m < r.parts; ++m) {
       const int s = (lv.slot - m + r.parts) % r.parts;
       const float* ar = lv.xre.data() + bins * static_cast<std::size_t>(s);
@@ -164,14 +196,15 @@ class PartitionedConvolver {
       const float* br = r.hre.data() + bins * static_cast<std::size_t>(m);
       const float* bi = r.him.data() + bins * static_cast<std::size_t>(m);
       for (std::size_t k = 0; k < bins; ++k) {
-        lv.wre[k] += ar[k] * br[k] - ai[k] * bi[k];
-        lv.wim[k] += ar[k] * bi[k] + ai[k] * br[k];
+        wr[k] += ar[k] * br[k] - ai[k] * bi[k];
+        wi[k] += ar[k] * bi[k] + ai[k] * br[k];
       }
     }
-    r.fft.transform(lv.wre.data(), lv.wim.data(), true);
-    const float inv = 1.f / static_cast<float>(bins);
+    r.fft.inverse(wr, wi, lv.y.data());
+    const std::size_t len = static_cast<std::size_t>(2 * r.n);
+    const float inv = 1.f / static_cast<float>(len);
     const long start = pos_ - r.n + 1 + r.offset;
-    for (std::size_t i = 0; i < bins; ++i) out_[static_cast<std::size_t>(start + static_cast<long>(i)) & mask] += lv.wre[i] * inv;
+    for (std::size_t i = 0; i < len; ++i) out_[static_cast<std::size_t>(start + static_cast<long>(i)) & mask] += lv.y[i] * inv;
   }
 
   std::shared_ptr<const Impulse> imp_;   // null until load() or share()
