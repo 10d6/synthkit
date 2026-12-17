@@ -11,6 +11,7 @@ class App {
     this.controls = [];
     this.widgets = new Map();
     this.enable = new SkEnable(this);   // greying out controls that do nothing right now (controls.js)
+    this.links = model.multi && model.linkable.length ? new SkLinks(this) : null;   // linked controls (links.js)
     model.history = new SkHistory(model);   // undo / redo (history.js)
     this.history = model.history;
     this.transport = skStore.get("synthkit:transport", { bpm: 120, playing: false, num: 4, den: 4 });
@@ -582,6 +583,7 @@ class App {
       // In the plugin, map controllers with the DAW's own MIDI mapping instead.
       this.host ? null : learning ? { label: "Stop MIDI learn", run: () => this.midi.cancelLearn() } : { label: "MIDI learn", run: () => this.midi.learn(ctl) },
       !this.host && cc !== null ? { label: `Forget CC ${cc}`, run: () => this.midi.forget(ctl.p.id) } : null,
+      ...(this.links && ctl.app === this ? this.links.menuItems(ctl) : []),
     ].filter(Boolean));
   }
 

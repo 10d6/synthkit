@@ -72,7 +72,8 @@ web/shell/               the page: template, style, js/ (model, audio, host
                          (the arp/sequencer piano roll and generator), presets,
                          rack (the sound's tab and page: a single voice,
                          a multi's voice tabs, Add voice, the Layers and FX
-                         popovers, meters), multi (Layers and splits), bus (the Room), eq (the
+                         popovers, meters), multi (Layers and splits), bus (the Room), links
+                         (Link, the Linked bar, covers on linked controls), eq (the
                          EQ's curve and knobs: a synth's panel and the FX popover), sound
                          (the sound menu: single/multi mode, Make Multi),
                          controllers (the keyboard's pedals and knobs), keyboard, midi, clock,

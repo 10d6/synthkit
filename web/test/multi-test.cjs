@@ -868,6 +868,154 @@ async function main() {
     await page.click(".pop-fx .pop-close");
   }
 
+  // ---- Linked controls (API.md §5b, links.js) ------------------------------------------------
+  // Link on the multi's tab; the Linked bar's knobs, dots and ×; covers and
+  // badges on a voice's own controls; undo; Add voice; saving; the audio thread.
+  {
+    await ev(() => window.synthkit.prefs.set({ warnUnsaved: false }));
+    await page.selectOption(".sound-select", "m:factory:multis/bass-and-pad.json");
+    await page.waitForTimeout(150);
+    const st = () => ev(() => {
+      const m = window.synthkit.model, l = m.layout();
+      return { links: l.links || null, unlinked: l.parts.map((p) => p.unlinked || []), parts: l.parts.length,
+        depth: [0, 1, 2].map((p) => m.getIn(p, "lfo1.depth")), rate: [0, 1, 2].map((p) => m.getIn(p, "lfo1.rate")), undo: m.history.undoLabel };
+    });
+    const before = await st();
+    check(!before.links && await ev(() => document.querySelector(".link-bar").hidden && !document.querySelector(".ctl.is-linked")),
+      "a factory multi starts with Link off: no Linked bar, no covers");
+    check(before.rate[0] !== before.rate[1], "the two voices start with different LFO 1 rates", before.rate);
+    await select(1);   // the shared values start from the selected voice: the pad
+    await page.click(".multi-tab .pop-toggle-link");
+    let s1 = await st();
+    check(s1.links && s1.links.on && Object.keys(s1.links.params).join() === "lfo1.depth,lfo1.rate,delay.mix" && s1.rate[0] === before.rate[1] && s1.rate[1] === before.rate[1],
+      "Link on: synth.json's default controls are linked, from the selected voice's values, in every voice", s1);
+    check(await ev(() => !document.querySelector(".link-bar").hidden && document.querySelectorAll(".link-item").length === 3 &&
+      document.querySelector(".multi-tab .pop-toggle-link").getAttribute("aria-pressed") === "true"),
+      "the Linked bar shows a knob per linked control, and Link is lit");
+    check(await ev(() => document.querySelector('.panels .ctl[data-param="lfo1.rate"], .voice-page .ctl[data-param="lfo1.rate"]').classList.contains("is-linked") &&
+      !!document.querySelector('.voice-page .ctl[data-param="lfo1.rate"] .link-cover') && !document.querySelector('.voice-page .ctl[data-param="filter.cutoff"] .link-cover')),
+      "a linked control on the voice's page is under a cover; one that isn't linked has none");
+    // A voice's own modulation of a linked control: its dot is ringed, and the
+    // knob's live ring under the cover keeps its colour.
+    const modSrc = await ev(() => { const m = window.synthkit.model; const s = m.mod.sources.find((x) => x.id === "lfo2") || m.mod.sources[0]; m.setRoutes([...m.routes(), { src: s.id, dst: "lfo1.depth", amt: 0.5 }]); return s.name; });
+    const dotsMod = await ev(() => [...document.querySelectorAll('.link-item[data-link="lfo1.depth"] .link-dot')].map((d) => [d.classList.contains("is-mod"), d.title]));
+    check(!dotsMod[0][0] && dotsMod[1][0] && dotsMod[1][1].includes(modSrc), "a voice that modulates a linked control has a ringed dot, naming the source", dotsMod);
+    check(await ev(() => { const c = document.querySelector('.voice-page .ctl.is-linked[data-param="lfo1.depth"]'); return c && getComputedStyle(c.querySelector(".knob-mod")).opacity === "0.9" && getComputedStyle(c.querySelector(".knob-dial")).opacity === "1"; }),
+      "under the cover, the knob's modulation ring isn't greyed");
+    await ev(() => window.synthkit.model.history.undo());
+    check(await ev(() => !document.querySelector('.link-item[data-link="lfo1.depth"] .link-dot.is-mod')), "taking the route away takes the ring away");
+    await page.screenshot({ path: path.join(outDir, "links-on.png") });
+    // The shared knob moves every voice.
+    await page.focus('.link-item[data-link="lfo1.rate"] .knob-dial');
+    for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowUp");
+    s1 = await st();
+    check(s1.rate[0] === s1.rate[1] && s1.rate[0] > before.rate[1] && Math.abs(s1.links.params["lfo1.rate"] - s1.rate[0]) < 1e-5,
+      "the shared knob sets the control in every voice", s1);
+    check(await ev(() => window.synthkit.model.dirtyParts[0] && window.synthkit.model.dirtyParts[1]), "the voices it moved show as changed");
+    // The cover: unlink this voice (it keeps its value); the badge links it again.
+    await page.click('.voice-page .ctl[data-param="lfo1.rate"] .link-cover');
+    s1 = await st();
+    check(s1.unlinked[1].includes("lfo1.rate") && await ev(() => !!document.querySelector('.voice-page .ctl[data-param="lfo1.rate"] .link-badge') &&
+      !document.querySelector('.voice-page .ctl[data-param="lfo1.rate"]').classList.contains("is-linked")),
+      "clicking the cover unlinks this voice: its control is live, with a badge", s1.unlinked);
+    await page.focus('.voice-page .ctl[data-param="lfo1.rate"] .knob-dial');
+    await page.keyboard.press("ArrowDown");
+    const own = (await st()).rate;
+    check(own[1] < own[0], "an unlinked voice's control moves that voice alone", own);
+    await page.focus('.link-item[data-link="lfo1.rate"] .knob-dial');
+    await page.keyboard.press("ArrowUp");
+    s1 = await st();
+    check(s1.rate[1] === own[1] && s1.rate[0] > own[0], "the shared knob leaves an unlinked voice alone", s1.rate);
+    check(await ev(() => !document.querySelectorAll('.link-item[data-link="lfo1.rate"] .link-dot')[1].classList.contains("is-on")), "its dot on the bar is hollow");
+    await page.click('.voice-page .ctl[data-param="lfo1.rate"] .link-badge');
+    s1 = await st();
+    check(!s1.unlinked[1].length && s1.rate[1] === s1.rate[0] && s1.undo.startsWith("linking LFO 1 Rate"),
+      "the badge links it again: it takes the shared value (one undo step)", s1);
+    await ev(() => window.synthkit.model.history.undo());
+    s1 = await st();
+    check(s1.unlinked[1].includes("lfo1.rate") && s1.rate[1] === own[1], "undo unlinks it again, with its own value back", s1);
+    await ev(() => window.synthkit.model.history.redo());
+    // The dots toggle a voice from the bar.
+    await page.locator('.link-item[data-link="lfo1.depth"] .link-dot').nth(0).click();
+    s1 = await st();
+    check(s1.unlinked[0].includes("lfo1.depth"), "a dot on the bar unlinks its voice", s1.unlinked);
+    await page.locator('.link-item[data-link="lfo1.depth"] .link-dot').nth(0).click();
+    // + Link a control, and ×.
+    await page.selectOption(".link-add", "filter.reso");
+    s1 = await st();
+    check(s1.links.params["filter.reso"] !== undefined && await ev(() => !!document.querySelector('.link-item[data-link="filter.reso"]')),
+      "+ Link a control adds one to the bar", s1.links);
+    const resoBefore = await ev(() => [0, 1].map((p) => window.synthkit.model.getIn(p, "filter.reso")));
+    await page.click('.link-item[data-link="filter.reso"] .link-remove');
+    s1 = await st();
+    check(!("filter.reso" in s1.links.params) && await ev((r) => [0, 1].every((p) => window.synthkit.model.getIn(p, "filter.reso") === r[p]), resoBefore),
+      "× stops linking it, and every voice keeps its value", s1.links);
+    // Controls that aren't knobs: a menu (LFO 1 Shape) and a switch (LFO 1 Sync).
+    const both = (id) => ev((id) => [0, 1].map((p) => window.synthkit.model.getIn(p, id)), id);
+    const overlap = (a, b) => ev(([a, b]) => {
+      const r = document.querySelector(a).getBoundingClientRect(), q = document.querySelector(b).getBoundingClientRect();
+      return r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom;
+    }, [a, b]);
+    await page.selectOption(".link-add", "lfo1.shape");
+    await page.selectOption('.link-item[data-link="lfo1.shape"] select.menu-select', { index: 4 });
+    check(JSON.stringify(await both("lfo1.shape")) === "[4,4]", "a linked menu on the bar sets every voice", await both("lfo1.shape"));
+    check(!await overlap('.link-item[data-link="lfo1.shape"] .link-remove', '.link-item[data-link="lfo1.shape"] .ctl-label') &&
+      await ev(() => { const s = document.querySelector('.link-item[data-link="lfo1.shape"] select'); return s.scrollWidth <= s.clientWidth + 1; }),
+      "the bar's menu isn't covered by its × or cut short");
+    check(await ev(() => !!document.querySelector('.voice-page .ctl-menu.is-linked[data-param="lfo1.shape"] .link-cover')), "a voice's linked menu is under a cover");
+    await page.selectOption(".link-add", "lfo1.sync");
+    const sync0 = await both("lfo1.sync");
+    await page.click('.link-item[data-link="lfo1.sync"] .ctl .toggle');
+    const sync1 = await both("lfo1.sync");
+    check(sync1[0] === sync1[1] && sync1[0] !== sync0[0], "a linked switch on the bar sets every voice", { sync0, sync1 });
+    const sw = '.voice-page .ctl[data-param="lfo1.sync"]';
+    check(await ev((sw) => !!document.querySelector(sw + ".is-linked .link-cover"), sw) && !await overlap(sw + " .link-cover-icon", sw + " .toggle"),
+      "a voice's linked switch is under a cover, its link mark clear of the switch");
+    await page.click(sw + " .link-cover");
+    check(await ev((sw) => !!document.querySelector(sw + " .link-badge"), sw) && !await overlap(sw + " .link-badge", sw + " .toggle"),
+      "an unlinked switch's badge doesn't cover the switch");
+    await page.click(sw + " .toggle");
+    const own2 = await both("lfo1.sync");
+    check(own2[0] !== own2[1], "the unlinked switch moves its voice alone", own2);
+    await page.click(sw + " .link-badge");
+    check(JSON.stringify(await both("lfo1.sync")) === JSON.stringify(sync1), "its badge links it again, with the shared value");
+    await page.click('.link-item[data-link="lfo1.shape"] .link-remove');
+    await page.click('.link-item[data-link="lfo1.sync"] .link-remove');
+    await page.screenshot({ path: path.join(outDir, "links-kinds.png") });
+    // Right-click on a voice's control.
+    await page.click('.voice-page .ctl[data-param="filter.cutoff"] .knob-dial', { button: "right" });
+    const items = await ev(() => [...document.querySelectorAll(".menu .menu-item")].map((b) => b.textContent));
+    check(items.includes("Link across voices"), "a linkable control's menu can link it", items);
+    await page.keyboard.press("Escape");
+    await ev(() => window.synthkit.app.closeMenu && window.synthkit.app.closeMenu());
+    // Add voice: the new voice joins the links, keeping the others' choices.
+    await page.locator('.link-item[data-link="lfo1.rate"] .link-dot').nth(1).click();   // the pad doesn't follow the rate
+    const shared = (await st()).links.params["lfo1.depth"];
+    const pluck = await ev(() => [...document.querySelector(".add-voice-select").options].find((o) => o.textContent === "Pluck").value);
+    await page.selectOption(".add-voice-select", pluck);
+    s1 = await st();
+    check(s1.parts === 3 && s1.depth[0] === shared && s1.depth[1] === shared && s1.unlinked[2].includes("lfo1.rate") && !s1.unlinked[0].length,
+      "Add voice: the new voice takes the shared values, and the others keep who follows what", s1);
+    // Saved and loaded again.
+    const saved = await ev(() => window.synthkit.model.multiSave("Linked"));
+    check(saved.links && saved.links.on && saved.parts[2].unlinked && saved.parts[2].unlinked[0] === "lfo1.rate", "a saved multi keeps its links", saved.links);
+    // The audio thread renders the same values (its own Multi applies the links).
+    const r = await ev(async (ms) => { const out = await window.synthkit.renderOffline({ multi: JSON.stringify(ms), seconds: 0.3, events: [{ t: 0, d: [0x90, 60, 100] }] }); return out.left.some((v) => v !== 0); }, saved);
+    check(r, "the linked multi renders in the worklet");
+    // Off: every voice keeps its values; on again remembers the bar.
+    const vals = (await st()).depth;
+    await page.click(".multi-tab .pop-toggle-link");
+    s1 = await st();
+    check(s1.links && !s1.links.on && JSON.stringify(s1.depth) === JSON.stringify(vals) && await ev(() => document.querySelector(".link-bar").hidden && !document.querySelector(".ctl.is-linked, .link-badge")),
+      "Link off: the bar and covers go, every voice keeps its values, the list is remembered", s1);
+    await page.selectOption(".add-voice-select", pluck);
+    s1 = await st();
+    const pluckRate = await ev(() => { const m = window.synthkit.model, e = m.info.presets.find((p) => p.patch && p.patch.name === "Pluck"); const v = e.patch.params["lfo1.rate"]; return v === undefined ? m.param("lfo1.rate").def : v; });
+    check(Math.abs(s1.rate[0] - pluckRate) < 1e-4 && s1.rate[0] !== s1.rate[1], "with Link off, a new voice keeps its preset's values", { rate: s1.rate, pluckRate });
+    await ev(() => { const m = window.synthkit.model; m.history.undo(); m.history.undo(); });
+    check((await st()).links.on, "undo turns Link back on");
+  }
+
   // A multi scenario (the render tool's format) through the worklet, written
   // for comparison with the native renderer.
   for (const [si, scenarioPath] of scenarioPaths.entries()) {

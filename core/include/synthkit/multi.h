@@ -7,6 +7,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -19,6 +20,7 @@ namespace sk {
 
 constexpr int kMaxParts = 8;
 constexpr int kMaxZones = 64;
+constexpr int kMaxLinks = 64;   // synth.json's "links" (API.md §5b, Linked controls)
 // The bus's wet gain at level 0 dB: a clear room (about 10 dB under the dry
 // sound for sustained notes at full send), with headroom up to +6 dB.
 constexpr float kBusWet = 0.25f;
@@ -49,6 +51,19 @@ struct PartSettings {
   bool mute = false, solo = false;
   float sendDb = 0;      // its send to the shared bus, post-fader (-120 = none … +6)
   bool ownFx = false;    // plays through its own effects only, never the bus
+  // Linked controls this part doesn't follow (bit k: info().links.params[k]).
+  uint64_t unlinked = 0;
+};
+
+// Linked controls (API.md §5b): one value for a control in every part that
+// follows it. Off by default. While on, each control on the Linked bar
+// (`active`) sets that parameter in every part in use whose `unlinked` bit
+// for it is clear, whenever the link changes and after a part's patch loads
+// (Multi::applyLinks). Bit k is info().links.params[k].
+struct LinkSettings {
+  bool on = false;
+  uint64_t active = 0;                       // the controls on the Linked bar
+  std::array<double, kMaxLinks> value{};     // each one's value, real units
 };
 
 // The multi's shared effects bus: one dsp::Reverb (API.md §8b) that every
@@ -106,6 +121,7 @@ struct MultiLayout {
   BusSettings bus;
   MasterEqSettings eq;
   MasterSettings master;
+  LinkSettings links;
 };
 
 // What a part playing in the bus is told about it (GlobalContext::bus()).
@@ -148,6 +164,15 @@ class Multi {
   // Returns warnings for what had to be corrected.
   std::vector<std::string> setLayout(const MultiLayout& layout);
   const MultiLayout& layout() const;
+
+  // Linked controls (API.md §5b): how many the synth has (synth.json
+  // "links"), and the k-th one's index in a part's ParamStore.
+  int linkCount() const;
+  int linkParam(int k) const;
+  // Sets part's linked controls to their shared values: call after loading a
+  // patch into a part (Engine::loadPatch) while linking may be on. load()
+  // and setLayout() do this themselves. Returns whether anything changed.
+  bool applyLinks(int part);
 
   // Presets named in a multi's parts ("preset": "pads/warm") come from here.
   void setPresetResolver(PresetResolver r);

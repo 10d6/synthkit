@@ -211,6 +211,29 @@ SynthInfo SynthInfo::fromJson(const Json& j) {
     s.defaultZone = z;
   }
 
+  // Linked controls (API.md §5b): {"params": [ids], "default": [ids]}. The
+  // IDs are checked against the parameters when a Multi is made.
+  if (j.contains("links")) {
+    const Json& l = j["links"];
+    if (!l.isObject() || !l["params"].isArray())
+      fail("synth.json: \"links\" needs \"params\", a list of parameter IDs");
+    for (const auto& id : l["params"].items()) {
+      const std::string v = id.string();
+      if (v.empty()) fail("synth.json: \"links\".\"params\" entries must be parameter IDs");
+      if (std::find(s.links.params.begin(), s.links.params.end(), v) != s.links.params.end())
+        fail("synth.json: \"links\" lists \"" + v + "\" twice");
+      s.links.params.push_back(v);
+    }
+    if (s.links.params.size() > 64) fail("synth.json: \"links\" can list at most 64 parameters");
+    if (l.contains("default") && !l["default"].isArray()) fail("synth.json: \"links\".\"default\" must be a list of parameter IDs");
+    for (const auto& id : l["default"].items()) {
+      const std::string v = id.string();
+      if (std::find(s.links.params.begin(), s.links.params.end(), v) == s.links.params.end())
+        fail("synth.json: \"links\".\"default\" has \"" + v + "\", which isn't in \"links\".\"params\"");
+      if (std::find(s.links.defaults.begin(), s.links.defaults.end(), v) == s.links.defaults.end()) s.links.defaults.push_back(v);
+    }
+  }
+
   const Json& f = j["features"];
   auto& o = s.features;
   o.voices = std::clamp(static_cast<int>(f["voices"].number(o.voices)), 1, 128);
@@ -235,6 +258,7 @@ SynthInfo SynthInfo::fromJson(const Json& j) {
   o.fxBypass = f["fxBypass"].boolean(false);
   o.arp = f["arp"].boolean(false);
   o.multi = f["multi"].boolean(false);
+  if (!s.links.params.empty() && !o.multi) fail("synth.json: \"links\" needs features.multi");
   return s;
 }
 

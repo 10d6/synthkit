@@ -131,6 +131,13 @@ check the synth against it.
 - `defaultZone` (optional): the keys a voice covers when it's added to a
   multi, `{ "key": [55, 103] }` (with `vel`, `keyFade`, `velFade` too, as a
   multi's zone). A preset's own `"zone"` comes first (§5, §5b).
+- `links` (optional, needs `features.multi`): the controls a multi can link
+  across its voices, one knob for all of them, `{ "params": ["lfo1.depth",
+  "filter.cutoff", …], "default": ["lfo1.depth"] }` (parameter IDs, at most
+  64; `default` is on the Linked bar when Link is first turned on). The list's
+  order is the bar's, and each entry is a host parameter in the plugin, so
+  add to the end and don't remove one once released. See *Linked controls*
+  in §5b.
 
 | Feature | Default | Meaning |
 |---|---|---|
@@ -1233,7 +1240,8 @@ a multi of yours where it's kept, any other until it's saved), a meter, the
 master's *Volume*, *Pan* and *Tune* and its **Key** (*The master*, *The key*,
 below), and two buttons: **Layers** opens
 *Layers and splits* and **FX** opens the **Room** and the multi's **EQ**, each
-as a popover under the tab (FX is lit while the Room or the EQ is on). One floats at a time and closes on a
+as a popover under the tab (FX is lit while the Room or the EQ is on). A
+synth with `links` (§2) has a third, **Link** (*Linked controls*, below). One floats at a time and closes on a
 click elsewhere or Escape; its **pin** docks it at the top of the page, where
 it stays open and moves the page down instead of covering it, and both can be
 pinned. Pinned or not is saved with the multi (`ui.layersPinned`,
@@ -1438,6 +1446,81 @@ host parameter in the plugin; it's saved with the project.
 In the plugin the master's level, pan and tune are `mix.master.level` (−60…+12 dB, off at the
 bottom), `mix.master.pan` and `mix.master.tune` ("Master Level"…), listed
 after the bus's.
+
+**Linked controls.** One knob for a control in every voice: LFO 1's depth on
+all of them at once, say. Linking is **absolute**: a voice that follows a
+linked control has its value, the same as every other voice that follows it
+(like linked faders on a desk, or Kontakt editing all groups; not a macro
+with a range per target). It's **off by default** and per multi. The controls
+that can be linked are the synth's choice, `synth.json`'s `links` (§2), so a
+synth lists the ones that make sense across patches and leaves out the ones
+that don't (a filter type, an oscillator's wave). Every part is the same
+synth, so a control means the same in every voice.
+
+`MultiLayout::links` (`LinkSettings`) holds `on`, `active` (bit k: the k-th
+entry of `info().links.params` is on the Linked bar) and `value` (each one's
+shared value, real units); `PartSettings::unlinked` has a bit per control the
+part doesn't follow. While `on`, `setLayout()` sets each active control's
+value in every part in use that follows it, **only when something about the
+link changed**: its value, whether it's on the bar, whether that part
+follows it, linking turning on, the part coming into use. So the last change
+wins: a part's own value set afterwards (a mapped MIDI controller, host
+automation of that part's parameter, a synth's `ctx.setParam`) stays until the
+link itself changes; editing zones doesn't put it back. Unlinking a part
+keeps the value it has; linking it again sets the shared value; turning
+linking off, or taking a control off the bar, leaves every part as it is (the
+bar and who follows what are kept for when it's turned on again). `load()`
+sets every following part, whatever its patch says, and after loading a
+patch into one part (`Engine::loadPatch`) an adapter calls
+`multi->applyLinks(part)` so it keeps the shared values (the kit's page and
+plugin do). `linkCount()` and `linkParam(k)` give the parameters. Patches still
+store each part's real value, so a voice saved as a preset is what it sounds
+like.
+
+**Modulation is not a link change.** A link sets a control's value, as a knob
+or host automation would; the mod matrix (§6) never does: each part's own
+routes still add to that value as it plays. So a linked cutoff moves every
+voice's cutoff, and the pad's LFO and the bass's filter envelope still sweep
+it from there. A route's amount isn't a parameter, so it can't be linked:
+link the source's depth instead (`lfoN.depth`, `shapeN.depth`), which scales
+every route from it.
+
+In a saved multi (and `layoutJson()`), left out until linking is first used:
+
+```json
+"links": { "on": true, "params": { "lfo1.depth": 0.6, "lfo1.rate": "2 Hz" } },
+"parts": [ { "preset": "Pads/warm-pad", "unlinked": ["lfo1.rate"] }, { "preset": "Bass/mono-bass" } ]
+```
+
+`params` are the controls on the bar with their shared values (a number in
+real units, or text as the parameter shows it); an ID that isn't in `links`,
+or a value it can't read, warns.
+
+On the page, the multi's tab has **Link** (beside Layers and FX), lit while
+it's on. Turning it on starts the shared values from **the selected voice**
+and every voice takes them (one undo step, with each value it changed). The
+**Linked bar** under the tab has a control per linked one (the parameter's
+own range and text: a knob, a switch for a toggle, a menu for a choice, even
+one the panel shows as buttons), a **dot per voice** in its colour (filled: it follows;
+click to unlink or link that voice; **ringed** when that voice's own routes
+modulate the control, the sources in its tooltip), **×** to stop linking it,
+and **+ Link a control…** (the rest of `links`). On a voice's page, a linked control is
+greyed under a **cover** (the knob's live modulation ring keeps its colour):
+clicking it unlinks that voice. An unlinked one is
+live, with a small dashed **badge** in its corner: clicking it links the
+voice again (it takes the shared value). Right-click on a linkable control has
+*Unlink this voice*, *Link this voice again* or *Link across voices*. Each is
+one undo step. A voice added with *Add voice* (or swapped for another preset)
+joins the links and takes the shared values while Link is on, and keeps its
+preset's values while it's off. A single voice shows none of this. A synth's
+own page (§9a) gets the covers on the kit's controls it mounts.
+
+In the plugin each entry of `links` is a host parameter, `mix.link.<id>`
+(`mix.link.lfo1.depth`), named "Linked " + the parameter's name, with its
+range, listed after the master EQ's. Moving it sets the parts that follow it
+at once and the layout on the window's next tick; it does nothing while the
+control isn't linked, or Link is off. Link itself, and who follows what, are
+saved with the project, not automatable.
 
 **Meters.** `takePartPeaks(peaks, count)` gives each part's loudest sample
 since the last call (linear, 1 is 0 dBFS), after its mute and solo, before

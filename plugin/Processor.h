@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -83,6 +84,37 @@ class MixParameter : public juce::AudioProcessorParameterWithID {
   std::atomic<float> norm_{0};
   int part_;
   Kind kind_;
+};
+
+// A linked control's shared value in a multi (API.md §5b, Linked controls):
+// "mix.link.<id>", named "Linked <name>", with the parameter's own range. One
+// per entry in synth.json's "links", whether or not it's on the Linked bar
+// (it does nothing while it isn't, or while linking is off). A move sets the
+// parts that follow it at once (onSet), and the layout on the next tick.
+class LinkParameter : public juce::AudioProcessorParameterWithID {
+ public:
+  LinkParameter(const sk::ParamSpec& spec, int link);
+
+  float getValue() const override { return norm_.load(std::memory_order_relaxed); }
+  void setValue(float norm) override;
+  float getDefaultValue() const override { return static_cast<float>(spec_.toNorm(spec_.def)); }
+  juce::String getText(float norm, int maxLen) const override;
+  float getValueForText(const juce::String& text) const override;
+  int getNumSteps() const override;
+  bool isDiscrete() const override { return spec_.type != sk::ParamType::Float; }
+  bool isBoolean() const override { return spec_.type == sk::ParamType::Toggle; }
+  juce::StringArray getAllValueStrings() const override;
+
+  int link() const { return link_; }
+  const sk::ParamSpec& spec() const { return spec_; }
+  // Sets the value without onSet (the layout already has it).
+  void seed(float norm) { norm_.store(juce::jlimit(0.f, 1.f, norm), std::memory_order_relaxed); }
+  std::function<void(int link, double value)> onSet;   // any thread, the audio thread too
+
+ private:
+  sk::ParamSpec spec_;
+  int link_;
+  std::atomic<float> norm_{0};
 };
 
 // What the editor shows in its meters. Written on the audio thread.
@@ -178,6 +210,11 @@ class Processor : public juce::AudioProcessor, private juce::Timer {
 
   void syncMix();
   void seedMix();   // the mix parameters from the layout, after a load
+  // Linked controls (API.md §5b): which parts follow each one, from the layout
+  // (for LinkParameter::onSet), and the host told that those parts' own
+  // parameters may have moved.
+  void refreshLinksLocked();
+  void notifyLinkedParams();
   // With engineMutex_ held: the layout takes the host's mix values that moved
   // since they last agreed (true if any did), and the reverse after a load.
   bool pullHostMixLocked();
@@ -193,6 +230,9 @@ class Processor : public juce::AudioProcessor, private juce::Timer {
   int perPart_ = 0;
   std::vector<MixParameter*> mix_;       // part * kinds + kind
   std::vector<float> mixAgreed_;         // what the host's parameter and the layout last agreed on
+  std::vector<LinkParameter*> links_;    // one per linkable control
+  std::vector<float> linkAgreed_;
+  std::array<std::atomic<uint32_t>, sk::kMaxLinks> linkFollow_{};   // bit p: part p follows link k
   std::atomic<uint32_t> layoutSerial_{0};
   std::vector<std::atomic<bool>> inGesture_;
   mutable std::mutex engineMutex_;   // non-audio engine calls (patches, mod, custom)

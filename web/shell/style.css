@@ -643,6 +643,48 @@ button, input, select { font: inherit; color: inherit; }
 .pop-toggle:hover { border-color: var(--ink-soft); }
 .pop-toggle.is-open { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--field)); color: var(--accent); }
 .pop-toggle-fx.is-active:not(.is-open) .sk-icon { color: var(--accent); }
+/* Linked controls (API.md §5b, links.js): Link on the multi's tab, the Linked bar, and covers on the voices' controls */
+.pop-toggle-link.is-on { background: var(--ink); border-color: var(--ink); color: var(--panel); font-weight: 650; }
+.link-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; padding: 12px 16px 14px; border-bottom: 1px solid var(--edge);
+  background: color-mix(in srgb, var(--field) 55%, var(--panel)); border-radius: 0 12px 0 0; }
+.link-bar[hidden] { display: none; }
+.link-head { flex: none; width: 150px; }
+.link-title { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 14px; font-weight: 700; }
+.link-note { margin: 4px 0 0; font-size: 11px; line-height: 1.4; color: var(--ink-soft); }
+.link-items { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; min-width: 0; }
+/* × has its own strip at the top, so it never sits on a label */
+.link-item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 84px; padding: 16px 4px 6px; border: 1px solid var(--edge); border-radius: 9px; background: var(--panel); box-sizing: border-box; }
+.link-item .ctl { width: 76px; min-width: 0; }
+.link-item .ctl-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 10.5px; }
+/* a menu: as wide as its longest choice needs, up to a point */
+.link-item.is-menu { width: auto; min-width: 84px; max-width: 160px; }
+.link-item.is-menu .ctl { width: auto; align-items: center; }
+.link-item.is-menu .menu-select { max-width: 150px; }
+.link-remove { position: absolute; top: 0; right: 0; z-index: 1; min-width: 20px; padding: 2px; border-color: transparent; color: var(--ink-soft); }
+.link-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 76px; margin-top: auto; padding-top: 2px; }
+.link-dot { width: 12px; height: 12px; padding: 0; border: 2px solid var(--part); border-radius: 50%; background: transparent; cursor: pointer; }
+.link-dot.is-on { background: var(--part); }
+.link-dot.is-mod { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--part); margin: 0 2px; }
+.link-empty { margin: 10px 0; font-size: 12px; color: var(--ink-soft); }
+.link-add-box { align-self: center; }
+/* Greyed, but a voice's own modulation (the knob's outer ring) keeps its colour: it still moves this voice. */
+.ctl.is-linked > :not(.link-cover):not(.knob-dial) { opacity: 0.42; filter: saturate(0); }
+.ctl.is-linked .knob-track, .ctl.is-linked .knob-cap, .ctl.is-linked .knob-pointer { opacity: 0.42; }
+.ctl.is-linked .knob-arc { stroke: var(--ink-soft); opacity: 0.42; }
+.ctl.is-linked .knob-mod { opacity: 0.9; }
+.link-cover { position: absolute; inset: -3px; z-index: 2; margin: 0; padding: 0; border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent); font: inherit; cursor: pointer; }
+.link-cover:hover, .link-cover:focus-visible { border-color: color-mix(in srgb, var(--ink) 50%, transparent); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.link-cover-icon { position: absolute; top: 3px; right: 3px; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; background: var(--track); color: var(--ink); }
+.link-tip { position: absolute; left: 50%; bottom: -22px; z-index: 3; transform: translateX(-50%); padding: 3px 7px; border-radius: 5px; background: var(--ink); color: var(--panel);
+  font-size: 10.5px; font-weight: 600; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.link-cover:hover .link-tip, .link-cover:focus-visible .link-tip { opacity: 1; }
+.link-badge { position: absolute; top: -3px; right: -3px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+  border: 1px dashed var(--ink-soft); border-radius: 6px; background: var(--panel); color: var(--ink-soft); cursor: pointer; }
+.link-badge:hover, .link-badge:focus-visible { border-style: solid; background: var(--track); color: var(--ink); }
+/* A switch is small: its marks go in the bottom corner, clear of the switch. */
+.ctl-toggle .link-badge { top: auto; bottom: -4px; right: -12px; }
+.ctl-toggle .link-cover-icon { top: auto; bottom: 1px; right: -7px; }
 /* Popovers under the multi tab: floating, or pinned (docked at the top of the page) */
 .sound-pop-slot { position: relative; height: 0; z-index: 5; }
 .sound-pop {

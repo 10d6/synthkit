@@ -141,6 +141,7 @@ function skLayoutApp(app, lm) {
   const a = Object.create(app);
   a.model = lm;
   a.enable = null;
+  a.links = null;
   a.paramMenu = () => {};
   a.paramInfo = Object.fromEntries(lm.params.filter((p) => p.info).map((p) => [p.id, p.info]));
   return a;

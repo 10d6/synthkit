@@ -133,6 +133,14 @@ SK_EXPORT(sk_info) const char* sk_info() {
     s["keyswitches"] = ks;
   }
   if (info.defaultZone.isObject()) s["defaultZone"] = info.defaultZone;
+  // Linked controls (API.md §5b): the ones a multi can link, and those on the
+  // Linked bar when linking is first turned on.
+  if (!info.links.params.empty()) {
+    sk::Json ln = sk::Json::object();
+    ln["params"] = sk::Json(info.links.params);
+    ln["default"] = sk::Json(info.links.defaults);
+    s["links"] = ln;
+  }
   j["synth"] = s;
   sk::Json params = sk::Json::array();
   auto& ps = gEngine->params();
@@ -257,6 +265,7 @@ SK_EXPORT(sk_load_patch) const char* sk_load_patch(const char* text) {
     return ret(r.dump(0));
   }
   auto res = gEngine->loadPatch(patch);
+  if (res.ok && gMulti) gMulti->applyLinks(gPart);   // a linked control keeps its shared value (API.md §5b)
   r["ok"] = res.ok;
   if (!res.ok) r["error"] = res.error;
   r["warnings"] = sk::Json(res.warnings);
@@ -415,6 +424,12 @@ SK_EXPORT(sk_get_part) int sk_get_part() { return gPart; }
 // A parameter of any part, for values the engine moved.
 SK_EXPORT(sk_get_param_of) double sk_get_param_of(int part, int i) {
   return gMulti ? gMulti->part(part).params().get(i) : gEngine->params().get(i);
+}
+
+// A part's mod matrix routes (the Linked bar shows which voices modulate a linked control).
+SK_EXPORT(sk_get_mod_of) const char* sk_get_mod_of(int part) {
+  if (!gMulti || part < 0 || part >= gMulti->maxParts()) return ret(gEngine->modMatrix().dump(0));
+  return ret(gMulti->part(part).modMatrix().dump(0));
 }
 
 // The layout as JSON: {"parts":[{level, pan, mute, solo}…], "zones":[…]}.

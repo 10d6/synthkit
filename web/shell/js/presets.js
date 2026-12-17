@@ -45,6 +45,8 @@ const SK_ICON = {
   pencil: "M10.5 2.5 13.5 5.5 5.5 13.5 2 14 2.5 10.5Z M9 4 12 7",
   close: "M4 4 12 12 M12 4 4 12",
   ok: "M3 8.5 6.5 12 13 4.5",
+  link: "M6.2 9.8 9.8 6.2M7.3 4.4l1.1-1.1a2.6 2.6 0 0 1 3.7 3.7L11 8.1M8.7 11.6l-1.1 1.1a2.6 2.6 0 0 1-3.7-3.7L5 7.9",
+  unlink: "M7.3 4.4l1.1-1.1a2.6 2.6 0 0 1 3.7 3.7L11 8.1M8.7 11.6l-1.1 1.1a2.6 2.6 0 0 1-3.7-3.7L5 7.9M2.5 2.5l2 2M11.5 11.5l2 2",
 };
 function skIcon(d, { size = 16, cls = "" } = {}) {
   const s = svg("svg", { viewBox: "0 0 16 16", width: size, height: size, "aria-hidden": "true", class: "sk-icon " + cls });

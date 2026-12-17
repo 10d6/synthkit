@@ -150,6 +150,7 @@ class Control {
     this.root.addEventListener("contextmenu", (e) => { e.preventDefault(); app.paramMenu(this, e.clientX, e.clientY); });
     this.update(this.model.get(param.index));
     if (app.enable) app.enable.attach(this);
+    if (app.links) app.links.attach(this);   // linked across a multi's voices (links.js)
   }
   // Greyed out while the parameter has no effect (SkEnable, below). It stays
   // adjustable, so it can be set up before it's needed.

@@ -39,6 +39,11 @@ class Model {
     this.layoutListeners = new Set();  // (layout) after the layout changed
     this.patchListeners = new Set();   // after any patch load
     this.history = null;               // SkHistory (history.js), set by the app
+    // Linked controls (API.md §5b): the parameters a multi can link across its
+    // voices, in the Linked bar's order, and those on it when first turned on.
+    const ln = this.info.synth.links || {};
+    this.linkable = (ln.params || []).map((id) => this.byId.get(id)).filter(Boolean);
+    this.linkDefaults = (ln.default || []).filter((id) => this.byId.has(id));
   }
 
   get dirty() { return !!this.dirtyParts[this.part]; }
@@ -256,11 +261,26 @@ class Model {
   // Sets the layout (see Multi::layoutJson in the API). Returns what was dropped.
   // record: false leaves it out of undo and doesn't mark the multi changed
   // (the page's own "ui" state, like whether Layers and splits is open).
-  setLayout(layout, { fromHost = false, record = true } = {}) {
+  // label: the undo step's name.
+  setLayout(layout, { fromHost = false, record = true, label = "" } = {}) {
     const before = this.history && !fromHost && record ? this.layout() : null;
+    const linkedBefore = this.linkValues();
     const warnings = this.w.json(this.w.withStrings([JSON.stringify(layout)], (p) => this.x.sk_set_multi_layout(p)));
     const after = this.layout();
-    if (before && JSON.stringify(before) !== JSON.stringify(after)) this.history.record("layout", before, after);
+    // Linked controls the layout set in the parts (API.md §5b): one undo step
+    // with the layout, and the page's controls follow.
+    const moved = this.linkMoves(linkedBefore);
+    if (before && (JSON.stringify(before) !== JSON.stringify(after) || moved.length)) {
+      const rec = () => {
+        this.history.record("layout", before, after, label ? { label } : {});
+        for (const c of moved) this.history.record("p", c.from, c.to, { i: c.i, part: c.part, strip: true });
+      };
+      if (moved.length) this.history.batch(label || "linked controls", rec); else rec();
+    }
+    for (const c of moved) {
+      this.dirtyParts[c.part] = true;
+      if (c.part === this.part) this.emit(c.i, c.to, "link"); else this.emitIn(c.part, c.i, c.to, "link");
+    }
     if (!fromHost) { if (record) this.multiDirty = true; if (this.sink && this.sink.layout) this.sink.layout(JSON.stringify(after)); }
     // A selected part that's no longer in use.
     if (this.part >= after.parts.length) this.selectPart(after.parts.length - 1);
@@ -268,6 +288,22 @@ class Model {
     return warnings;
   }
   onLayout(fn) { this.layoutListeners.add(fn); return () => this.layoutListeners.delete(fn); }
+
+  // Every part's linkable parameters, to see what a layout change set.
+  linkValues() {
+    if (!this.multi || !this.linkable.length) return null;
+    const n = this.maxParts;
+    const out = [];
+    for (let part = 0; part < n; part++) out.push(this.linkable.map((p) => this.x.sk_get_param_of(part, p.index)));
+    return out;
+  }
+  linkMoves(before) {
+    if (!before) return [];
+    const now = this.linkValues(), moved = [];
+    for (let part = 0; part < Math.min(before.length, now.length); part++)
+      this.linkable.forEach((p, k) => { if (now[part][k] !== before[part][k]) moved.push({ part, i: p.index, from: before[part][k], to: now[part][k] }); });
+    return moved;
+  }
 
   multiSave(name = "") { return JSON.parse(this.w.str(this.w.withStrings([name], (p) => this.x.sk_multi_save(p)))); }
   // Loads a whole multi: every part's patch and the layout.
@@ -297,6 +333,8 @@ class Model {
 
   // Modulation -------------------------------------------------------------
   routes() { return this.mod.slots ? this.w.json(this.x.sk_get_mod()) : []; }
+  // Another part's routes (a multi).
+  routesOf(part) { return !this.mod.slots ? [] : part === this.part || !this.multi ? this.routes() : this.w.json(this.x.sk_get_mod_of(part)); }
   setRoutes(routes) {
     const before = this.history ? this.routes() : null;
     const warnings = this.w.json(this.w.withStrings([JSON.stringify(routes)], (p) => this.x.sk_set_mod(p)));

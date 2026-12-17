@@ -219,6 +219,8 @@ class Rack {
       this.room = new RoomPanel(app, { popover: true });
       this.eq = new MultiEqPanel(app);
       this.addVoice = new AddVoice(this);
+      // Linked controls (links.js): the bar under the multi's tab.
+      this.linkBar = app.links ? new LinkBar(this) : null;
       this.pops = {
         layers: this.popover("layers", "Layers and splits", this.layers.root,
           "Which keys and velocities play which voice. Overlapping zones layer; side by side they split the keyboard. Set up… arranges every voice at once."),
@@ -263,6 +265,7 @@ class Rack {
   // ---- building ----------------------------------------------------------------------
 
   build() {
+    if (this.app.links) this.app.links.queue();   // the covers on linked controls: only in a multi
     for (const u of this.unsubs) u();
     this.unsubs = [];
     for (const t of this.tabs) t.destroy();
@@ -292,6 +295,7 @@ class Rack {
       this.tabs.push(t);
       this.navList.append(t.root);
     }
+    if (this.linkBar) this.body.append(this.linkBar.root);
     this.body.append(this.dock, this.popSlot, this.row);
     this.addVoice.refresh();
     this.showPops();
@@ -629,6 +633,7 @@ function skPartApp(app, part) {
   const papp = Object.create(app);
   papp.model = pm;
   papp.enable = null;
+  papp.links = null;
   papp.paramMenu = () => {};
   return { papp, pm };
 }
@@ -807,13 +812,18 @@ class MultiTab {
       onclick: () => rack.togglePop(id) }, skIcon(d, { size: 18 }), h("span", { text: id === "fx" ? "FX" : "Layers" }));
     this.btns = { layers: popBtn("layers", "Layers and splits", SK_ICON.layers), fx: popBtn("fx", "FX: the Room and EQ", SK_ICON.fx) };
     this.key = this.keyField(rack.model);
+    // Link (API.md §5b, links.js): one knob for a control in every voice.
+    const links = app.links;
+    this.linkBtn = links ? h("button", { type: "button", class: "pop-toggle pop-toggle-link", "aria-pressed": "false",
+      onclick: () => links.setOn(!links.isOn()) }, skIcon(SK_ICON.link, { size: 18 }), h("span", { text: "Link" })) : null;
+    if (links) this.unsubLink = rack.model.onLayout(() => this.show());
     this.root = h("div", { class: "tab-ctls multi-tab" },
       h("div", { class: "tab-id" }, this.kicker, this.name.root),
       this.meter.root,
       h("div", { class: "tab-knobs" }, knob("level", "Volume"), knob("pan", "Pan"), knob("tune", "Tune")),
       this.key.root,
       h("span", { class: "tab-sep", "aria-hidden": "true" }),
-      this.btns.layers, this.btns.fx);
+      this.btns.layers, this.btns.fx, this.linkBtn);
     this.unsub = sound ? (() => { const fn = () => this.show(); sound.listeners.add(fn); return () => sound.listeners.delete(fn); })() : () => {};
     this.show();
   }
@@ -854,13 +864,20 @@ class MultiTab {
     this.btns.fx.classList.toggle("is-active", !!b.on || eqOn);
     const on = [b.on ? `Room: ${b.space}` : "", eqOn ? "EQ" : ""].filter(Boolean);
     this.btns.fx.title = `FX: the Room and EQ (${on.length ? on.join(", ") : "off"})`;
+    if (this.linkBtn) {
+      const lo = this.rack.app.links.isOn();
+      this.linkBtn.classList.toggle("is-on", lo);
+      this.linkBtn.setAttribute("aria-pressed", String(lo));
+      this.linkBtn.title = lo ? "Link is on: the Linked bar sets its controls in every voice that follows them. Click to turn it off (every voice keeps its values)."
+        : "Link: one knob for a control in every voice (LFO depth, say). Turning it on starts from this voice's values.";
+    }
   }
   showPop(id, open) {
     const b = this.btns[id];
     b.classList.toggle("is-open", open);
     b.setAttribute("aria-expanded", String(open));
   }
-  destroy() { this.unsub(); this.key.unsub(); if (this.lm.destroy) this.lm.destroy(); }
+  destroy() { this.unsub(); this.key.unsub(); if (this.unsubLink) this.unsubLink(); if (this.lm.destroy) this.lm.destroy(); }
 }
 
 // A voice's tab in a multi: its name (select it), mute, solo, volume, pan,
