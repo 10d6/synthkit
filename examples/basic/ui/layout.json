@@ -42,9 +42,36 @@
           "param": "drift",
           "label": "Drift",
           "info": "Slow random pitch wander per voice, like an analogue oscillator warming up."
+        },
+        {
+          "param": "fm.amount",
+          "label": "FM",
+          "info": "Osc 2 bends the phase of Osc 1's Sine wave: from a soft bell to a bright, glassy tone. Osc 2's pitch sets the timbre (the same pitch for an electric piano, higher for bells). Route an envelope or velocity to it in the mod matrix so notes start bright and mellow out."
         }
       ],
-      "info": "Two oscillators plus a sub an octave below and noise. Osc 2 can be detuned against Osc 1 for a thicker sound."
+      "info": "Two oscillators plus a sub an octave below and noise. Osc 2 can be detuned against Osc 1 for a thicker sound, or modulate it (FM). Osc 1's Organ wave is a tonewheel organ: set its drawbars in the Organ panel."
+    },
+    {
+      "title": "Organ",
+      "controls": [
+        {
+          "param": "organ.drawbars",
+          "type": "menu",
+          "label": "Drawbars",
+          "info": "The registration: nine drawbars, from 16' (an octave below) to 1' (three octaves above), each 0 to 8. Jazz and Gospel are the classic tonewheel sounds; Flute is the 8' alone; Full pulls them all."
+        },
+        {
+          "param": "organ.perc",
+          "label": "Percussion",
+          "info": "A short ping on the 4' (2nd) or 2 2/3' (3rd) harmonic at the start of each note, as on a tonewheel organ."
+        },
+        {
+          "param": "organ.click",
+          "label": "Key click",
+          "info": "The tick of the key contacts at the start of each note."
+        }
+      ],
+      "info": "Osc 1's Organ wave: a tonewheel organ. Pair it with the Rotary speaker."
     },
     {
       "title": "Filter",
@@ -94,8 +121,59 @@
       "title": "EQ",
       "power": "eq.on",
       "wide": true,
-      "controls": [{ "type": "eq", "prefix": "eq." }],
+      "controls": [
+        {
+          "type": "eq",
+          "prefix": "eq."
+        }
+      ],
       "info": "Shapes the tone before the delay and reverb: a high-pass and a low-pass to trim the ends, and three bells to boost or cut a range. Drag a point on the curve (across is frequency, up and down is gain), scroll on it to change its width (Q) or a cut's slope, and double-click it to put it back."
+    },
+    {
+      "title": "Chorus",
+      "power": "chorus.on",
+      "controls": [
+        {
+          "param": "chorus.mode",
+          "label": "Mode",
+          "info": "Chorus: two sweeping copies, for width and shimmer. Ensemble: three, with a faster shimmer on top: the lush sound of a 1970s string machine."
+        },
+        {
+          "param": "chorus.rate",
+          "label": "Rate"
+        },
+        {
+          "param": "chorus.depth",
+          "label": "Depth"
+        },
+        {
+          "param": "chorus.mix",
+          "label": "Mix"
+        }
+      ],
+      "info": "Copies of the sound with slowly moving delays, after the EQ. Ensemble turns saw waves into string-machine strings."
+    },
+    {
+      "title": "Rotary",
+      "power": "rotary.on",
+      "controls": [
+        {
+          "param": "rotary.speed",
+          "label": "Speed",
+          "info": "Slow (chorale) or Fast (tremolo). The horn gets up to speed in about a second and the heavier drum takes longer, so switching speed sweeps: MIDI-learn it (right-click) to a pedal or button."
+        },
+        {
+          "param": "rotary.drive",
+          "label": "Drive",
+          "info": "The speaker's amplifier, pushed: from clean to a growl as you play harder and more notes."
+        },
+        {
+          "param": "rotary.spread",
+          "label": "Spread",
+          "info": "How far apart the two microphones are in the stereo field."
+        }
+      ],
+      "info": "A rotating speaker, as used with tonewheel organs: a spinning horn for the highs and a drum for the lows, after the chorus."
     },
     {
       "title": "Delay",
@@ -196,12 +274,46 @@
     {
       "kit": "modMatrix",
       "wide": true,
-      "info": "Each route sends a source (LFO, envelope, velocity, mod wheel\u2026) to a parameter. Right-click any knob and choose Modulate\u2026 to add one."
+      "info": "Each route sends a source (LFO, envelope, velocity, mod wheel…) to a parameter. Right-click any knob and choose Modulate… to add one."
     }
   ],
   "keyboard": true,
   "enabledWhen": {
-    "osc1.pw": { "when": { "param": "osc1.wave", "is": "Square" }, "why": "Pulse width shapes the Square wave." }
+    "osc1.pw": {
+      "when": {
+        "param": "osc1.wave",
+        "is": "Square"
+      },
+      "why": "Pulse width shapes the Square wave."
+    },
+    "fm.amount": {
+      "when": {
+        "param": "osc1.wave",
+        "is": "Sine"
+      },
+      "why": "FM bends Osc 1's Sine wave: choose Sine for Osc 1."
+    },
+    "organ.drawbars": {
+      "when": {
+        "param": "osc1.wave",
+        "is": "Organ"
+      },
+      "why": "Choose Organ for Osc 1 to hear the drawbars."
+    },
+    "organ.perc": {
+      "when": {
+        "param": "osc1.wave",
+        "is": "Organ"
+      },
+      "why": "Choose Organ for Osc 1 to hear the drawbars."
+    },
+    "organ.click": {
+      "when": {
+        "param": "osc1.wave",
+        "is": "Organ"
+      },
+      "why": "Choose Organ for Osc 1 to hear the drawbars."
+    }
   },
   "paramInfo": {
     "sk.a4": "Concert pitch: the frequency of the A above middle C.",

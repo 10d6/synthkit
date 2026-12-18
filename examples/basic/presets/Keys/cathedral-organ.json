@@ -1,0 +1,39 @@
+{
+  "synthkit": 1,
+  "synth": "sk-basic",
+  "patchVersion": 1,
+  "name": "Cathedral Organ",
+  "author": "synthkit",
+  "tags": [
+    "keys",
+    "organ",
+    "church"
+  ],
+  "params": {
+    "delay.on": 0,
+    "drift": 0,
+    "osc2.level": 0,
+    "sub.level": 0,
+    "noise.level": 0,
+    "filter.type": 1,
+    "filter.reso": 0,
+    "filter.env": 0,
+    "filter.velocity": 0,
+    "osc1.wave": 4,
+    "filter.cutoff": 6500,
+    "filter.keytrack": 0,
+    "env1.attack": 0.04,
+    "env1.decay": 0.1,
+    "env1.sustain": 1,
+    "env1.release": 0.25,
+    "env1.velocity": 0,
+    "rotary.on": 0,
+    "rotary.spread": 0.8,
+    "reverb.space": 3,
+    "organ.drawbars": 5,
+    "organ.perc": 0,
+    "organ.click": 0.1,
+    "reverb.mix": 45,
+    "reverb.decay": 1.2
+  }
+}
