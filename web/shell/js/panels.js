@@ -9,7 +9,7 @@ const KIT_PANELS = {
   master: { title: "Output", controls: [["master", "Level"], ["sk.pan", "Pan"], ["sk.transpose", "Transpose"],
     ["sk.scale", "Scale", "Keeps the keys you play in a scale: a key outside it plays the nearest note of the scale (ties go down). The sequencer's own notes follow its own scale."],
     ["sk.scaleKey", "Key"], ["sk.interval", "Interval", "Moves every note this many steps along the Scale (2 is a 3rd above, major or minor as the scale has it there). With Chromatic, a step is a semitone. In a multi, a Chromatic voice counts in the multi's key."],
-    ["sk.counter", "Counter", "Plays a second line against your keys instead of the keys themselves: a 3rd, 5th, 6th, octave or 10th above or below each one, moving the other way when it can (up when you go down), holding its note, or by step. It counts in the Scale, else the multi's key. Follows one line best; layer it over another voice in a multi to hear both."],
+    ["sk.counter", "Counter", "Plays a second line against your keys instead of the keys themselves, always in tune with them (3rds, 5ths, 6ths, octaves, 10ths) and never in parallel 5ths or octaves. Below plays as a bass: it brings phrases home to the key's root and favours I, IV and V on strong beats. Above plays as a voice over the tune, mostly in 3rds and 6ths. It counts in the Scale, else the multi's key. Follows one line best; layer it over another voice in a multi to hear both."],
     ["sk.a4", "A4"],
     ["sk.echo", "Echo", "Plays your keys again this long after, in time with the tempo. Without Dry only the echoes play."],
     ["sk.echoRepeats", "Repeats"], ["sk.echoDecay", "Decay", "Each repeat this much quieter than the one before."],

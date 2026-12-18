@@ -1187,7 +1187,7 @@ struct Core {
       e.note = note;
       return true;
     }
-    const int note = counterOn() ? counterNote(e.note) : mapNote(e.note);
+    const int note = counterOn() ? counterNote(e.note, strongBeat(e.beat)) : mapNote(e.note);
     if (kn >= 0) {
       // The same key again before its note-off: the engine deals with that
       // (a re-press, or the same press arriving twice), as without a map.
@@ -1241,13 +1241,25 @@ struct Core {
   bool counterOn() const { return std::lround(values[static_cast<std::size_t>(pCounter)]) > 0; }
   // The note a key plays as the counter-voice: after the transpose and scale,
   // against that note, in the patch's scale, else the Multi's key.
-  int counterNote(int key) {
+  // A key on a strong beat (for sk.counter): within a 32nd note of the bar's
+  // downbeat, or of its middle in an even meter (beat 3 of 4/4, the second
+  // dotted quarter of 6/8), on the host's clock or the page's.
+  bool strongBeat(Beats beat) const {
+    const double bar = transport.beatsPerBar();
+    if (!(bar > 0)) return false;
+    auto near = [&](double at) {
+      const double d = std::fmod(beat - at + 1000 * bar, bar);
+      return d < 0.125 || d > bar - 0.125;
+    };
+    return near(0) || (transport.timeSigNum % 2 == 0 && near(bar / 2));
+  }
+  int counterNote(int key, bool strong) {
     int note = std::clamp(key + static_cast<int>(std::lround(values[static_cast<std::size_t>(pTranspose)])), 0, 127);
     const int sc = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScale)]));
     const int sk = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScaleKey)]));
     if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, sk), 0, 127);
     const int side = std::lround(values[static_cast<std::size_t>(pCounter)]) == 2 ? -1 : 1;
-    return sc > 0 ? counterStep(note, side, sc, sk, counter) : counterStep(note, side, multiScale, multiScaleKey, counter);
+    return sc > 0 ? counterStep(note, side, sc, sk, counter, strong) : counterStep(note, side, multiScale, multiScaleKey, counter, strong);
   }
   // `steps` along the patch's scale, else the Multi's key (sk.interval).
   int stepInKey(int note, int steps) const {

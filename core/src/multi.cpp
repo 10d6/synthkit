@@ -222,45 +222,107 @@ int counterKind(int semis) {
     default: return 8;
   }
 }
+
+// How the chooser weighs a candidate. The two sets were tuned against Bach's
+// chorales (364 four-part settings, music21's corpus), on half of them, and
+// checked on the other half: Below against his bass under each tune, Above
+// against his soprano over the alto. See API.md §4 *Counter*.
+struct CounterWeights {
+  double imperfect;            // a 3rd or 6th rather than a 5th or octave
+  int homeCenter;              // the distance it likes to keep, in semitones
+  double homePull;             // … and how much, per semitone away
+  double hold, oblique, contrary;   // the motion: the key repeats and it holds; it holds; it moves the other way
+  double hidden;               // similar motion into a 5th or octave (unless the key moves by step)
+  int parFrom; double parPen;  // parallel 3rds/6ths in a row from parFrom on, each one more
+  double step, leap57, leap812, leapBig, awkward, octaveLeap;   // its own moves
+  double tonicBelow, dominantBelow, dimBass, strongBass;        // Below: the bass's harmony
+  double tonicAbove, thirdAbove, leadingAbove;                  // Above: the cadence
+  double openPerfect, openTonic;                                // the first note
+  double recover;              // after a leap of a 4th or more, step back the other way
+};
+constexpr CounterWeights kCounterBelow{1, 10, 0.188, 0, 0, 4, 3, 2, 9, 1, 2, 1.875, 10, 3.75, 1,
+                                       12, 3.75, 2, 2, 4, 2, 3, 4.688, 4, 8};
+constexpr CounterWeights kCounterAbove{4, 9, 0.375, 0, 0.75, 4, 0, 5, 2, 2, 1.125, 1.406, 10, 3.75, 0,
+                                       8, 3, 2, 1, 5, 0, 0, 6, 4, 4};
+
+// `note`'s degree in a seven-note scale (0 is the key), or -1: outside it, or no such scale.
+int counterDegree(int note, const ArpScale* sc, int key) {
+  if (!sc) return -1;
+  const int pc = (((note - key) % 12) + 12) % 12;
+  for (int i = 0; i < sc->n; ++i)
+    if (sc->steps[i] == pc) return i;
+  return -1;
+}
+// A degree whose triad has a diminished 5th (vii° in major; ii° and vii° in harmonic minor).
+bool counterDiminished(int deg, const ArpScale* sc) {
+  return sc && deg >= 0 && ((sc->steps[(deg + 4) % 7] - sc->steps[deg]) % 12 + 12) % 12 == 6;
+}
 }  // namespace
 
-int counterStep(int melody, int side, int scale, int scaleKey, CounterState& st) {
+int counterStep(int melody, int side, int scale, int scaleKey, CounterState& st, bool strong) {
   side = side < 0 ? -1 : 1;
+  const CounterWeights& W = side < 0 ? kCounterBelow : kCounterAbove;
   const bool inScale = scale > 0 && scale < arpScaleCount();
+  // The rules about degrees (the cadence, the bass's harmony) need a key with seven notes.
+  const ArpScale* sc7 = inScale && arpScale(scale).n == 7 ? &arpScale(scale) : nullptr;
+  const int key = ((scaleKey % 12) + 12) % 12;
   const bool hasPrev = st.melody >= 0 && st.counter >= 0;
   const int m = hasPrev ? melody - st.melody : 0;             // how the melody moved
   const int prevSemis = hasPrev ? std::abs(st.counter - st.melody) : 0;
+  const int mdeg = counterDegree(melody, sc7, key);
   int best = -1, bestParallels = 0;
   double bestScore = -1e9;
   for (int d : kCounterIntervals) {
     const int x = melody + side * d;
     if (x < 0 || x > 127) continue;
     if (inScale && multiScaleSnap(x, scale, scaleKey) != x) continue;
-    double s = counterPerfect(d) ? 0 : 2;                       // imperfect consonances sound fuller
-    s -= std::abs(d - 9) * 0.25;                                // and a 6th or so apart is home
+    double s = counterPerfect(d) ? 0 : W.imperfect;
+    s -= std::abs(d - W.homeCenter) * W.homePull;
     int parallels = 0;
+    int c = 0;
     if (hasPrev) {
-      const int c = x - st.counter;                             // how the counter-voice moves
+      c = x - st.counter;                                       // how the counter-voice moves
       const int leap = std::abs(c);
       const bool similar = m != 0 && c != 0 && (m > 0) == (c > 0);
-      if (m == 0) s += c == 0 ? 3 : 0;                          // the melody holds: so does it, if it can
-      else if (c == 0) s += 2;                                  // oblique
-      else if (!similar) s += 4;                                // contrary
+      if (m == 0) s += c == 0 ? W.hold : 0;
+      else if (c == 0) s += W.oblique;
+      else if (!similar) s += W.contrary;
       if (similar && counterPerfect(d)) {
-        // Parallel 5ths and octaves are out; reaching one by similar motion (hidden) nearly so.
-        s -= counterKind(d) == counterKind(prevSemis) ? 1000 : 6;
+        // Parallel 5ths and octaves are out. Reaching one by similar motion is
+        // fine when the melody moves by step (as at a cadence), else penalised.
+        if (counterKind(d) == counterKind(prevSemis)) s -= 1000;
+        else if (std::abs(m) > 2) s -= W.hidden;
       }
       if (similar && counterKind(d) == counterKind(prevSemis)) {
         parallels = st.parallels + 1;
-        if (parallels >= 3) s -= 3.0 * (parallels - 2);         // a run of parallel 3rds or 6ths: break it
+        if (parallels >= W.parFrom) s -= W.parPen * (parallels - W.parFrom + 1);
       }
-      // Steps before leaps; never a tritone or a 7th, nor more than an octave.
-      if (leap >= 1 && leap <= 2) s += 1;
-      else if (leap >= 5 && leap <= 7) s -= 2;
-      else if (leap >= 8 && leap <= 12) s -= 5;
-      else if (leap > 12) s -= 10;
-      if (leap == 6 || leap == 10 || leap == 11) s -= 3;
+      if (leap >= 1 && leap <= 2) s += W.step;
+      else if (leap >= 5 && leap <= 7) s -= W.leap57;
+      else if (leap >= 8 && leap <= 12) s -= W.leap812;
+      else if (leap > 12) s -= W.leapBig;
+      if (leap == 6 || leap == 10 || leap == 11) s -= W.awkward;   // a tritone or a 7th
+      if (leap == 12) s -= W.octaveLeap;
       s -= leap * 0.01;                                         // ties: the smaller move
+    }
+    const int xdeg = counterDegree(x, sc7, key);
+    if (side < 0) {
+      if (mdeg == 0 && xdeg == 0) s += W.tonicBelow;                      // the tonic under the tonic
+      if ((mdeg == 1 || mdeg == 6) && xdeg == 4) s += W.dominantBelow;    // V under the 2nd or 7th: V-I
+      if (counterDiminished(xdeg, sc7)) s -= W.dimBass;
+      if (strong && (xdeg == 0 || xdeg == 3 || xdeg == 4)) s += W.strongBass;   // I, IV, V on strong beats
+    } else {
+      if (mdeg == 0 && xdeg == 0) s += W.tonicAbove;
+      if (mdeg == 0 && xdeg == 2) s += W.thirdAbove;
+      if (mdeg == 1 && xdeg == 6) s += W.leadingAbove;                    // the leading tone over the 2nd
+    }
+    if (!hasPrev) {
+      if (counterPerfect(d)) s += W.openPerfect;
+      if (side < 0 && (mdeg == 0 || mdeg == 2 || mdeg == 4) && xdeg == 0) s += W.openTonic;
+    } else if (std::abs(st.lastMove) >= 5 && c != 0 && !(side < 0 && (std::abs(st.lastMove) == 5 || std::abs(st.lastMove) == 7))) {
+      // After a leap (a bass's 4th or 5th excepted), step back the other way.
+      if (std::abs(c) <= 2 && (c > 0) != (st.lastMove > 0)) s += W.recover;
+      else if ((c > 0) == (st.lastMove > 0)) s -= W.recover;
     }
     if (s > bestScore) { bestScore = s; best = x; bestParallels = parallels; }
   }
@@ -269,6 +331,7 @@ int counterStep(int melody, int side, int scale, int scaleKey, CounterState& st)
     best = melody + side * 12;
     if (best < 0 || best > 127) best = melody;
   }
+  st.lastMove = hasPrev ? best - st.counter : 0;
   st.melody = melody;
   st.counter = best;
   st.parallels = bestParallels;

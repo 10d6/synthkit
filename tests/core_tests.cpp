@@ -2902,7 +2902,23 @@ TEST(counter_step_rules) {
     CounterState st;
     std::vector<int> line;
     for (int k : {60, 62, 64, 65, 67, 69, 71, 72}) line.push_back(counterStep(k, -1, major, 0, st));
-    CHECK((line == std::vector<int>{52, 50, 48, 50, 52, 53, 62, 60}));   // E D C D E F D C
+    CHECK((line == std::vector<int>{48, 47, 48, 57, 55, 53, 55, 60}));   // C B C A G F G C: the tonic first and last
+  }
+  // A bass's cadence: the 2nd degree over V, then the tonic over I (the
+  // Walk, as the Pluck counterpoint multi plays it, an octave down).
+  {
+    CounterState st;
+    std::vector<int> line;
+    for (int k : {64, 67, 69, 67, 64, 62, 60, 62, 64, 64, 65, 67, 69, 67, 65, 64, 72, 71, 69, 67, 69, 65, 64, 62, 64, 67, 65, 62, 60})
+      line.push_back(counterStep(k - 12, -1, major, 0, st));
+    CHECK(line[line.size() - 2] == 43 && line.back() == 36);   // G2 under D, C2 under C
+  }
+  // Above: over the tonic it takes the tonic (an octave) when it can.
+  {
+    CounterState st;
+    int last = 0;
+    for (int k : {64, 65, 67, 65, 64, 62, 60}) last = counterStep(k, 1, major, 0, st);
+    CHECK(last == 72);
   }
   // Random melodies (steps and leaps), above and below, in three keys.
   uint32_t seed = 12345;
@@ -2953,7 +2969,7 @@ TEST(counter_in_multi) {
   for (int k : {60, 62, 64, 65}) { r.run(4000, {{0, on(k)}}); r.run(4000, {{0, off(k)}}); }
   std::vector<int> part1;
   for (auto& st : gLog.starts) if (st.note < 60) part1.push_back(st.note);
-  CHECK((part1 == std::vector<int>{52, 50, 48, 50}));   // E D C D below C D E F
+  CHECK((part1 == std::vector<int>{48, 47, 48, 57}));   // C B C A below C D E F
   r.run(96000);
   CHECK(r.active(0) == 0 && r.active(1) == 0);
   // Held keys over each other, and all notes off starts a new line.
@@ -2964,7 +2980,7 @@ TEST(counter_in_multi) {
   gLog.starts.clear();
   r.run(4000, {{0, on(60)}});
   bool fresh = false;
-  for (auto& st : gLog.starts) fresh |= st.note == 52;   // the same first note as before
+  for (auto& st : gLog.starts) fresh |= st.note == 48;   // the same first note as before
   CHECK(fresh);
   r.run(96000, {{0, off(60)}});
   CHECK(r.active(1) == 0);

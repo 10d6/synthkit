@@ -720,7 +720,7 @@ function skPlayFields(rack, part, unsubs, inMulti = false) {
   const cp = m.param(SK_STRIP.counter);
   if (cp) {
     const sel = h("select", { class: "voice-sel voice-counter", "aria-label": "Counter-voice: off, above or below the keys",
-      title: "Counter: plays a second line against your keys instead of the keys: a 3rd, 5th, 6th, octave or 10th above or below each one, moving the other way when it can. It counts in the voice's scale, else the multi's key, and replaces the Interval. Layer it over another voice to hear both lines.",
+      title: "Counter: plays a second line against your keys instead of the keys. Below plays as a bass that brings phrases home to the key's root; Above plays as a voice over the tune, mostly in 3rds and 6ths. It counts in the voice's scale, else the multi's key, and replaces the Interval. Layer it over another voice to hear both lines.",
       onchange: () => pm.set(cp.index, Number(sel.value), "ui") }, ...(cp.choices || []).map((c, i) => h("option", { value: cp.min + i, text: c })));
     sel.addEventListener("keydown", (e) => e.stopPropagation());
     const show = () => {

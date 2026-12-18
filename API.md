@@ -468,26 +468,38 @@ size (the kit checks this, §10).
   interval. Like transpose, it acts on keys as they arrive, and a key's
   note-off finds the note it started. At 0 nothing changes.
 - **Counter.** With `sk.counter` on (Above or Below), each key plays a
-  counter-voice instead: a note chosen against it by first-species
-  counterpoint rules, as a second line that moves against the keys. It counts
-  in the same scale as `sk.interval` (the patch's, else the Multi's key, else
-  every note) and replaces the interval, which it ignores. Against each key,
-  after its transpose and scale, it plays a consonance on its side: a 3rd,
-  5th, 6th, octave or 10th, never further than a 10th, and in the scale.
-  Among those it prefers contrary motion (the keys go up, it goes down), then
-  oblique (it holds its note; a repeated key keeps it), then similar; steps
-  before leaps, avoiding leaps of a tritone or 7th; 3rds and 6ths over 5ths
-  and octaves.
-  It never moves in parallel 5ths or octaves, avoids reaching one by similar
-  motion, and breaks up more than three parallel 3rds or 6ths in a row. It
-  remembers the last key and its own last note, so it follows one line best:
-  every key of a chord counts as the next note. It can't see ahead, so it
-  chooses one note at a time. The same keys from the same start always give
-  the same line, and *All notes off* (CC123), CC120 and *Stop all sound*
-  start a new one. In a multi, layer it over another voice
-  (§5b) to hear both lines; with `sk.echo` it answers the keys later.
-  `sk::counterStep(note, side, scale, scaleKey, state)` computes it. Like the
-  interval, a key's note-off finds the note it started. Off, nothing changes.
+  counter-voice instead: a second line chosen note by note against the keys.
+  It counts in the same scale as `sk.interval` (the patch's, else the Multi's
+  key, else every note) and replaces the interval, which it ignores. Against
+  each key, after its transpose and scale, it plays a consonance on its side:
+  a 3rd, 5th, 6th, octave or 10th, never further than a 10th, and in the
+  scale. It never moves in parallel 5ths or octaves. Among the rest it weighs
+  its motion (against the keys, holding, or with them), its own steps and
+  leaps (stepping back after a leap; no tritone or 7th leaps, and rarely an
+  octave), runs of parallel 3rds or 6ths, and, in a scale of seven notes, the
+  key's degrees:
+  - **Below** plays as a bass: the tonic under the tonic (so phrases close
+    on I, approached from V under the 2nd or 7th degree), I, IV or V on
+    strong beats, not the degree whose chord is diminished, and the tonic
+    to start. A bass's leaps of a 4th or 5th need no stepping back.
+  - **Above** plays as a voice over the tune, mostly in 3rds and 6ths, and
+    takes the tonic over the tonic.
+
+  A strong beat is a key within a 32nd note of the bar's downbeat, or of
+  its middle in an even meter, on the host's clock or the page's (§7). The
+  weights were tuned against Bach's four-part chorales: Below against his
+  bass under each tune, Above against his soprano over the alto. (Tuned on
+  half of them and checked on the other half, Below ends a phrase where Bach
+  does 59% of the time, and closes on the tonic 91%.) It remembers the last
+  key, its own last note and move, so it follows one line best: every key of
+  a chord counts as the next note. It can't see ahead, so it chooses one note
+  at a time. The same keys from the same start always give the same line,
+  and *All notes off* (CC123), CC120 and *Stop all sound* start a new one. In
+  a multi, layer it over another voice (§5b) to hear both lines; with
+  `sk.echo` it answers the keys later.
+  `sk::counterStep(note, side, scale, scaleKey, state, strong)` computes it.
+  Like the interval, a key's note-off finds the note it started. Off,
+  nothing changes.
 - **Echo.** With `sk.echo` set to a time, the patch plays each key again that
   long after, `sk.echoRepeats` times, as if the key had been pressed again
   then: each echo is a note of its own, as long as the key was held, and
