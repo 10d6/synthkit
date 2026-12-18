@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "synthkit/synth.h"
+#include "synthkit/metronome.h"
 
 namespace sk {
 
@@ -106,6 +107,11 @@ class Engine {
   // in effect from the next block. Not a parameter: not saved, not undone.
   void setFxBypass(bool on);
   bool fxBypass() const;
+  // The metronome (API.md §7): clicks on the beat while the transport plays,
+  // into this engine's output. Any thread; not saved with the patch. Off by
+  // default; a Multi's parts leave it off (the Multi has its own).
+  void setMetronome(const MetronomeSettings& settings);
+  MetronomeSettings metronome() const;
   void process(float* const* outs, int numOutputs, int frames,
                const MidiEvent* events, int numEvents, const HostTransport& transport,
                float* const* sends);

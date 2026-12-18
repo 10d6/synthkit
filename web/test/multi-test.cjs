@@ -61,6 +61,37 @@ async function main() {
       window.synthkit.model.get("delay.on") === 1 && window.synthkit.model.history.undoStack.length) === depth, "Bypass FX is a listening switch: lit, nothing saved, no undo step");
     await page.click(".bypass-btn");
     check(await ev(() => window.synthkit.app.fxBypass === false && document.querySelector(".bypass-btn").getAttribute("aria-pressed") === "false"), "and clicks back off");
+    // The metronome (API.md §7): beside Play; on starts the clock; its sound,
+    // volume and accent reach the engine and are kept as a page setting.
+    await ev(() => {
+      const a = window.synthkit.app.audio;
+      a.sentLog = [];
+      const send = a.send.bind(a);
+      a.send = (m) => { a.sentLog.push(m); return send(m); };
+      if (window.synthkit.app.transport.playing) window.synthkit.app.togglePlay();
+    });
+    const lastMetro = () => ev(() => [...window.synthkit.app.audio.sentLog].reverse().find((m) => m.t === "metronome") || null);
+    check(await ev(() => !!document.querySelector(".tempo .metro-btn") && !!document.querySelector(".tempo .metro-more")), "the tempo bar has the metronome and its menu");
+    await page.click(".metro-btn");
+    let mt = await lastMetro();
+    check(mt && mt.on === true && await ev(() => window.synthkit.app.transport.playing === true &&
+      document.querySelector(".metro-btn").getAttribute("aria-pressed") === "true"), "turning it on sends it to the engine and starts the clock", JSON.stringify(mt));
+    await page.click(".metro-more");
+    check(await ev(() => !!document.querySelector(".metro-pop select.metro-sound")), "▾ opens its sound, volume and accent");
+    await page.selectOption(".metro-pop select.metro-sound", { label: "Woodblock" });
+    await ev(() => { const v = document.querySelector(".metro-pop .metro-volume"); v.value = "-18"; v.dispatchEvent(new Event("input", { bubbles: true })); });
+    await page.click(".metro-pop .metro-accent");
+    mt = await lastMetro();
+    check(mt && mt.sound === 1 && mt.volume === -18 && mt.accent === false, "sound, volume and accent reach the engine", JSON.stringify(mt));
+    check(await ev(() => { const s = JSON.parse(localStorage.getItem("synthkit:metronome") || "{}"); return s.on === true && s.sound === 1 && s.volume === -18 && s.accent === false; }),
+      "and are kept as a page setting (not in the sound)");
+    check(await ev(() => window.synthkit.model.history.undoStack.length) === depth, "no undo step, nothing marked edited");
+    await page.keyboard.press("Escape");
+    check(await ev(() => !document.querySelector(".metro-pop")), "Escape closes its menu");
+    await page.click(".metro-btn");
+    mt = await lastMetro();
+    check(mt && mt.on === false && await ev(() => window.synthkit.app.transport.playing === true), "off again (the clock keeps playing)");
+    await ev(() => { if (window.synthkit.app.transport.playing) window.synthkit.app.togglePlay(); });
   }
 
   // ---- the rack: a single voice ------------------------------------------------------------

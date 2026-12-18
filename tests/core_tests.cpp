@@ -2893,6 +2893,115 @@ TEST(multi_scale_snaps_to_nearest) {
   CHECK(r.active(0) == 0);
 }
 
+// The metronome (API.md §7): clicks exactly on the meter's beats while the
+// transport plays, the bar's first accented; nothing when stopped or off; the
+// same at any block size; a Multi clicks once, not once per part.
+static std::vector<long> clickOnsets(const std::vector<float>& x) {
+  std::vector<long> on;
+  long last = -100000;
+  for (long i = 0; i < static_cast<long>(x.size()); ++i)
+    if (std::fabs(x[static_cast<std::size_t>(i)]) > 1e-4f) {
+      if (i - last > 2000) on.push_back(i);
+      last = i;
+    }
+  return on;
+}
+static float peakAround(const std::vector<float>& x, long at) {
+  float p = 0;
+  for (long i = at; i < std::min<long>(at + 3000, static_cast<long>(x.size())); ++i) p = std::max(p, std::fabs(x[static_cast<std::size_t>(i)]));
+  return p;
+}
+TEST(metronome_clicks_on_the_beat) {
+  for (int block : {256, 37}) {
+    Harness h(256);
+    MetronomeSettings ms;
+    ms.on = true;
+    ms.sound = 1;   // Woodblock
+    h.eng->setMetronome(ms);
+    h.ht.playing = true;
+    h.ht.bpm = 120;
+    const auto x = h.run(48000 * 4 + 1000, {}, block);
+    const auto on = clickOnsets(x);
+    CHECK(on.size() == 9);
+    for (std::size_t k = 0; k < on.size(); ++k) CHECK(std::labs(on[k] - static_cast<long>(k) * 24000) <= 1);
+    CHECK(peakAround(x, on[0]) > peakAround(x, on[1]) * 1.3f);   // the bar's first beat, accented
+    CHECK(peakAround(x, on[4]) > peakAround(x, on[3]) * 1.3f);
+  }
+  // 6/8: every eighth, accented every sixth.
+  {
+    Harness h(256);
+    MetronomeSettings ms;
+    ms.on = true;
+    h.eng->setMetronome(ms);
+    h.ht.playing = true;
+    h.ht.timeSigNum = 6;
+    h.ht.timeSigDen = 8;
+    const auto on = clickOnsets(h.run(48000 * 3 + 1000));
+    CHECK(on.size() == 13);
+    for (std::size_t k = 0; k < on.size(); ++k) CHECK(std::labs(on[k] - static_cast<long>(k) * 12000) <= 1);
+  }
+  // Stopped, or off: silent.
+  {
+    Harness h(256);
+    MetronomeSettings ms;
+    ms.on = true;
+    h.eng->setMetronome(ms);
+    h.ht.playing = false;
+    CHECK(clickOnsets(h.run(48000 * 2)).empty());
+    ms.on = false;
+    h.eng->setMetronome(ms);
+    h.ht.playing = true;
+    CHECK(clickOnsets(h.run(48000 * 2)).empty());
+  }
+  // Its own volume: -20 dB is a tenth of 0 dB.
+  {
+    float at[2];
+    int i = 0;
+    for (float db : {0.f, -20.f}) {
+      Harness h(256);
+      MetronomeSettings ms;
+      ms.on = true;
+      ms.volumeDb = db;
+      ms.accent = false;
+      h.eng->setMetronome(ms);
+      h.ht.playing = true;
+      const auto x = h.run(30000);
+      at[i++] = peakAround(x, clickOnsets(x)[0]);
+    }
+    CHECK(std::fabs(at[1] / at[0] - 0.1f) < 0.005f);
+  }
+}
+
+TEST(metronome_in_multi_clicks_once) {
+  MultiRig r(2);
+  MultiLayout l;
+  l.parts = 2;
+  l.zones = {zone(0, 0, 127), zone(1, 0, 127)};
+  r.m->setLayout(l);
+  MetronomeSettings ms;
+  ms.on = true;
+  r.m->setMetronome(ms);
+  r.ht.playing = true;
+  r.ht.bpm = 120;
+  // MultiRig holds the beat still; a playing host moves it, block by block.
+  std::vector<float> x;
+  for (long at = 0; at < 48000 * 2 + 1000; at += 256) {
+    r.ht.beat = at / 48000.0 * 2.0;
+    const auto part = r.run(256);
+    x.insert(x.end(), part.begin(), part.end());
+  }
+  const auto on = clickOnsets(x);
+  CHECK(on.size() == 5);
+  for (std::size_t k = 0; k < on.size(); ++k) CHECK(std::labs(on[k] - static_cast<long>(k) * 24000) <= 1);
+  // One click's level, the same as a single engine's (not one per part).
+  Harness h(256);
+  h.eng->setMetronome(ms);
+  h.ht.playing = true;
+  const auto y = h.run(30000);
+  CHECK(std::fabs(peakAround(x, on[1]) - peakAround(y, clickOnsets(y)[1])) < 0.01f);
+  CHECK(!r.m->part(0).metronome().on && !r.m->part(1).metronome().on);
+}
+
 // sk.counter's chooser: consonances on its side, in the key, no parallel 5ths
 // or octaves, and mostly contrary or oblique motion against a moving line.
 TEST(counter_step_rules) {

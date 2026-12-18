@@ -925,3 +925,15 @@ button, input, select { font: inherit; color: inherit; }
 
 /* A voice's Interval while its Counter plays instead (sk.counter). */
 .play-field.is-overridden { opacity: 0.45; }
+
+/* The metronome (API.md §7), beside Play. */
+.metro { display: inline-flex; align-items: center; gap: 2px; }
+.metro-btn { display: inline-flex; align-items: center; gap: 5px; }
+.metro-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.metro-pop { padding: 10px 12px; min-width: 250px; display: flex; flex-direction: column; gap: 9px; }
+.metro-row { display: flex; align-items: center; gap: 8px; }
+.metro-label { width: 52px; color: var(--ink-soft); font-size: 13px; }
+.metro-sound { flex: 1; }
+.metro-volume { flex: 1; accent-color: var(--accent); }
+.metro-db { width: 46px; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--ink-soft); }
+.metro-hint { color: var(--ink-soft); font-size: 12px; }

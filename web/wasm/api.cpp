@@ -120,6 +120,11 @@ SK_EXPORT(sk_info) const char* sk_info() {
   s["maxParts"] = gMulti ? gMulti->maxParts() : 1;
   s["tempoInPatch"] = info.features.tempoInPatch;
   s["fxBypass"] = info.features.fxBypass;
+  {
+    sk::Json snd = sk::Json::array();
+    for (const char* name : sk::kMetronomeSounds) snd.push(sk::Json(std::string(name)));
+    s["metronomeSounds"] = snd;   // the metronome (API.md §7): the page's sound menu
+  }
   s["categories"] = sk::Json(info.categories);
   // Keyswitches (API.md §4) and the zone a voice gets in a multi (§5b), for the
   // keyboard, the zone editor and Add voice.
@@ -397,6 +402,16 @@ SK_EXPORT(sk_all_notes_off) void sk_all_notes_off() { if (gMulti) gMulti->allNot
 SK_EXPORT(sk_panic) void sk_panic() { if (gMulti) gMulti->panic(); else gEngine->panic(); }
 // The A/B bypass (API.md §8): every effect off while listening; not saved.
 SK_EXPORT(sk_set_fx_bypass) void sk_set_fx_bypass(int on) { if (gMulti) gMulti->setFxBypass(on != 0); else gEngine->setFxBypass(on != 0); }
+// The metronome (API.md §7), on whatever makes the output: the Multi, else the engine.
+SK_EXPORT(sk_set_metronome) void sk_set_metronome(int on, int sound, float volumeDb, int accent) {
+  sk::MetronomeSettings m;
+  m.on = on != 0;
+  m.sound = sound;
+  m.volumeDb = volumeDb;
+  m.accent = accent != 0;
+  if (gMulti) gMulti->setMetronome(m);
+  else gEngine->setMetronome(m);
+}
 
 // Diagnostics (API.md §10a): the engine's recent events and counts, as JSON.
 // A Multi's is {"parts": [...]}; a plain engine's is put in the same form.

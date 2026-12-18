@@ -22,6 +22,9 @@ class SynthkitProcessor extends AudioWorkletProcessor {
     this.part = this.x.sk_select_part(o.part || 0);   // the part edits go to (a multi's selected part)
     this.block = 128;
     this.x.sk_prepare(sampleRate, this.block);
+    // The metronome (API.md §7), for offline renders; live, the page sends it.
+    const mt = o.metronome;
+    if (mt) this.x.sk_set_metronome(mt.on === false ? 0 : 1, mt.sound | 0, Number.isFinite(mt.volume) ? mt.volume : -6, mt.accent === false ? 0 : 1);
     this.meterCount = this.x.sk_mod_meter_count();
     this.clockCorr = 0;  // beats still to absorb when following MIDI clock
 
@@ -86,6 +89,7 @@ class SynthkitProcessor extends AudioWorkletProcessor {
       case "allOff": x.sk_all_notes_off(); break;
       case "panic": x.sk_panic(); break;
       case "fxBypass": x.sk_set_fx_bypass(m.on ? 1 : 0); break;
+      case "metronome": x.sk_set_metronome(m.on ? 1 : 0, m.sound | 0, +m.volume || 0, m.accent ? 1 : 0); break;
       // Diagnostics (API.md §10a): between blocks, so the engine is idle.
       case "diag": this.port.postMessage({ t: "diag", id: m.id, json: this.w.str(x.sk_diagnostics()) }); break;
     }

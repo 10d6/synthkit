@@ -14,6 +14,7 @@
 
 #include "arp.h"
 #include "eventlog.h"
+#include "metronome.h"
 #include "seq.h"
 #include "modulation.h"
 #include <unordered_set>
@@ -453,6 +454,9 @@ struct Core {
 
   dsp::Limiter limiter;
   std::atomic<bool> limiterOn{true};
+  // The metronome (API.md §7): off unless an adapter turns it on for this engine.
+  Metronome metronome;
+  std::vector<float> clickL, clickR;
   std::atomic<bool> ksMark{true};   // mark keyswitch keys as they come in (a Multi's router does it instead)
   std::vector<MidiEvent> ksEv;      // keyswitches set aside while the arpeggiator runs
   bool isKeyswitch(const MidiEvent& e) const {
@@ -661,6 +665,9 @@ struct Core {
       smoothers[i].reset(static_cast<float>(sp.toNorm(v)));
     }
     mixL.assign(static_cast<std::size_t>(maxBlock), 0);
+    clickL.assign(static_cast<std::size_t>(maxBlock), 0);
+    clickR.assign(static_cast<std::size_t>(maxBlock), 0);
+    metronome.prepare(sr);
     mixR.assign(static_cast<std::size_t>(maxBlock), 0);
     sendL.assign(static_cast<std::size_t>(maxBlock), 0);
     sendR.assign(static_cast<std::size_t>(maxBlock), 0);
@@ -1117,6 +1124,7 @@ struct Core {
     Ramp panL{side(pan0, false), side(pan1, false), len}, panR{side(pan0, true), side(pan1, true), len};
     float peak = 0;
     const bool limit = limiterOn.load(std::memory_order_relaxed);
+    const bool clicks = metronome.render(clickL.data(), clickR.data(), len, transport, spb);
     if (sendOut) {
       // The part's send (API.md §5b): the synth's own (ctx.send()) or its
       // output, through the same master and pan, so the send is post-fader.
@@ -1135,6 +1143,10 @@ struct Core {
       if (!std::isfinite(l)) l = 0;
       if (!std::isfinite(r)) r = 0;
       peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+      if (clicks) {   // after the master and the level meter, before the limiter: it can't clip
+        l += clickL[static_cast<std::size_t>(i)];
+        r += clickR[static_cast<std::size_t>(i)];
+      }
       if (limit) limiter.process(l, r);
       io.left[i] = l;
       io.right[i] = r;
@@ -2098,6 +2110,8 @@ bool Engine::fxBypass() const { return core_->fxBypass.load(std::memory_order_re
 void Engine::setTuneOffset(float cents) { core_->tuneOffset = static_cast<double>(cents) / 100.0; }
 void Engine::setMultiKey(int scale, int scaleKey) { core_->multiScale = scale; core_->multiScaleKey = scaleKey; }
 void Engine::allNotesOff() { core_->reqAllOff.store(1); }
+void Engine::setMetronome(const MetronomeSettings& s) { core_->metronome.set(s); }
+MetronomeSettings Engine::metronome() const { return core_->metronome.get(); }
 void Engine::setLimiterEnabled(bool on) { core_->limiterOn.store(on, std::memory_order_relaxed); }
 void Engine::setKeyswitchMarking(bool on) { core_->ksMark.store(on, std::memory_order_relaxed); }
 void Engine::advanceClock(int frames, const HostTransport& transport) { core_->advanceClock(frames, transport); }

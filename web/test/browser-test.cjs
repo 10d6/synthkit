@@ -1139,7 +1139,15 @@ async function main() {
         return { t, d };
       });
       const seconds = sc.lengthBeats ? (sc.lengthBeats * 60) / bpm : sc.length ?? 2;
-      const r = await sk.renderOffline({ events, seconds, sampleRate,
+      // The metronome (API.md §7), as the native render tool reads "metronome".
+      let metronome;
+      if (sc.metronome) {
+        const names = m.info.synth.metronomeSounds || [];
+        const sound = names.indexOf(sc.metronome.sound || "Click");
+        if (sound < 0) throw new Error(`unknown metronome sound '${sc.metronome.sound}'`);
+        metronome = { on: sc.metronome.on !== false, sound, volume: sc.metronome.volume ?? -6, accent: sc.metronome.accent !== false };
+      }
+      const r = await sk.renderOffline({ events, seconds, sampleRate, metronome,
         transport: { bpm, playing: !!tr.playing, num: (tr.timeSig || [pt ? pt.num : 4])[0], den: (tr.timeSig || [4, pt ? pt.den : 4])[1] } });
       return { left: Array.from(r.left), right: Array.from(r.right) };
     }, { sc, patchFile, multi });

@@ -1771,6 +1771,22 @@ in the patch (`"tempo"`, §5), restored when it loads, and changing them marks
 the patch edited. In a DAW the song's tempo rules; the patch's tempo is kept
 with it, and used only when the host gives none (`Own`).
 
+**Metronome.** The kit has one, for playing in time: clicks on the meter's
+beats while the transport plays (each quarter in x/4, each eighth in x/8),
+the bar's first beat accented, made in the engine so they land on the beat to
+the sample. It isn't part of any sound or synth: nothing in a patch, nothing
+to write in a synth. `sk::MetronomeSettings { on, sound, volumeDb, accent }`
+(`#include <synthkit/metronome.h>`; sounds `sk::kMetronomeSounds`: Click,
+Woodblock, Beep, Hi-hat; volume −40…0 dB, default −6) is set by the adapter on
+whatever makes the output, `Engine::setMetronome` or `Multi::setMetronome`
+(any thread; a Multi's parts never click). The click is added after the
+master and the level meters and before the safety limiter, so it can't clip
+and the meters show the sound alone. On the page it's beside Play: *Click*
+turns it on (and starts the clock, which it needs), ▾ sets its sound, volume
+and accent. It's kept like the theme (this browser, or the plugin's settings
+file). In the plugin it follows the DAW's transport and clicks only while
+the window is open. A render scenario turns it on with `"metronome"` (§10).
+
 Synced values use `sk::Division`: `Division::Whole`, `Half`, `Quarter`,
 `Eighth`, `Sixteenth`, `ThirtySecond` and `Bar`, with `.triplet()` and
 `.dotted()`. `d.length(transport)` gives beats. `Division::parse("1/8T", d)`
@@ -2468,6 +2484,7 @@ Scenarios in `tests/*.json` render offline and are checked in CI:
 | `patch` | preset name (`"init"`), a path in the synth repo, or an inline patch object |
 | `params`, `custom` | overrides applied after the patch |
 | `transport` | `bpm` (120), `timeSig` (`[4, 4]`), `playing` (false) |
+| `metronome` | the metronome (§7) on: `{ "sound": "Woodblock", "volume": -6, "accent": true }` (each optional: Click, −6 dB, accented); it clicks while `transport.playing` |
 | `sampleRate` | default 48000 |
 | `length` / `lengthBeats` | how long to render |
 | `events` | time in seconds (`t`) or beats (`beat`); `on`/`off` (+`vel` 0–127, `ch`; an `off`'s `vel` is the key-up velocity, default 64), `cc` + `value` (0–127), `bend` (−1…1), `at` (0–127), `msg` + `values` (a message from the page, §9b; the render splits its block there, so the result doesn't depend on block size), or `fxBypass` (`true`/`false`: the A/B bypass, §8, applied there the same way) |
