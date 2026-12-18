@@ -206,6 +206,75 @@ int multiScaleStep(int note, int steps, int scale, int scaleKey) {
   return note + (detail::arpScalePitch(on, steps, scale, key) - on);
 }
 
+namespace {
+// The consonances a counter-voice may stand at, in semitones from the key:
+// 3rds, 5th, 6ths, octave, 10ths. (Unisons would hide it; a 4th counts as a
+// dissonance against the bass in two-part writing.)
+constexpr int kCounterIntervals[] = {3, 4, 7, 8, 9, 12, 15, 16};
+bool counterPerfect(int semis) { return semis % 12 == 7 || semis % 12 == 0; }
+// The kind of interval, for parallels: major and minor 3rds and 10ths are
+// all 3rds (3), both 6ths are 6ths (6), then the 5th (5) and octave (8).
+int counterKind(int semis) {
+  switch (semis % 12) {
+    case 3: case 4: return 3;
+    case 8: case 9: return 6;
+    case 7: return 5;
+    default: return 8;
+  }
+}
+}  // namespace
+
+int counterStep(int melody, int side, int scale, int scaleKey, CounterState& st) {
+  side = side < 0 ? -1 : 1;
+  const bool inScale = scale > 0 && scale < arpScaleCount();
+  const bool hasPrev = st.melody >= 0 && st.counter >= 0;
+  const int m = hasPrev ? melody - st.melody : 0;             // how the melody moved
+  const int prevSemis = hasPrev ? std::abs(st.counter - st.melody) : 0;
+  int best = -1, bestParallels = 0;
+  double bestScore = -1e9;
+  for (int d : kCounterIntervals) {
+    const int x = melody + side * d;
+    if (x < 0 || x > 127) continue;
+    if (inScale && multiScaleSnap(x, scale, scaleKey) != x) continue;
+    double s = counterPerfect(d) ? 0 : 2;                       // imperfect consonances sound fuller
+    s -= std::abs(d - 9) * 0.25;                                // and a 6th or so apart is home
+    int parallels = 0;
+    if (hasPrev) {
+      const int c = x - st.counter;                             // how the counter-voice moves
+      const int leap = std::abs(c);
+      const bool similar = m != 0 && c != 0 && (m > 0) == (c > 0);
+      if (m == 0) s += c == 0 ? 3 : 0;                          // the melody holds: so does it, if it can
+      else if (c == 0) s += 2;                                  // oblique
+      else if (!similar) s += 4;                                // contrary
+      if (similar && counterPerfect(d)) {
+        // Parallel 5ths and octaves are out; reaching one by similar motion (hidden) nearly so.
+        s -= counterKind(d) == counterKind(prevSemis) ? 1000 : 6;
+      }
+      if (similar && counterKind(d) == counterKind(prevSemis)) {
+        parallels = st.parallels + 1;
+        if (parallels >= 3) s -= 3.0 * (parallels - 2);         // a run of parallel 3rds or 6ths: break it
+      }
+      // Steps before leaps; never a tritone or a 7th, nor more than an octave.
+      if (leap >= 1 && leap <= 2) s += 1;
+      else if (leap >= 5 && leap <= 7) s -= 2;
+      else if (leap >= 8 && leap <= 12) s -= 5;
+      else if (leap > 12) s -= 10;
+      if (leap == 6 || leap == 10 || leap == 11) s -= 3;
+      s -= leap * 0.01;                                         // ties: the smaller move
+    }
+    if (s > bestScore) { bestScore = s; best = x; bestParallels = parallels; }
+  }
+  if (best < 0) {
+    // A scale with no consonance there (or the edge of the keyboard): an octave, else the key itself.
+    best = melody + side * 12;
+    if (best < 0 || best > 127) best = melody;
+  }
+  st.melody = melody;
+  st.counter = best;
+  st.parallels = bestParallels;
+  return best;
+}
+
 float zoneFade(int pos, int lo, int hi, int in, int out, bool linear) {
   if (pos < lo || pos > hi) return 0.f;
   float t = 1.f;

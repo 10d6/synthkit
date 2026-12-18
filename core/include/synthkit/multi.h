@@ -113,6 +113,22 @@ int multiScaleSnap(int note, int scale, int scaleKey);
 // stays outside. In Chromatic (scale 0) a step is a semitone. Not clamped.
 int multiScaleStep(int note, int steps, int scale, int scaleKey);
 
+// Counterpoint (sk.counter, API.md §4 *Counter*): a second line against the
+// keys, chosen note by note by first-species rules. What it remembers of the
+// line so far: the last key and the note played against it (-1: none yet),
+// and how many 3rds or 6ths in a row moved in parallel.
+struct CounterState {
+  int melody = -1, counter = -1;
+  int parallels = 0;
+};
+// The note to play against `melody`, above it (`side` +1) or below (-1), in
+// that scale and key (scale 0: any note), and the state moved on to it. Only
+// consonances (3rds, 6ths, 5ths, octaves, 10ths, at most a 10th away); no
+// parallel 5ths or octaves; contrary motion first, then oblique (holding
+// the note), then similar; steps before leaps; no more than three 3rds or
+// 6ths in a row in parallel. The same state and keys always give the same notes.
+int counterStep(int melody, int side, int scale, int scaleKey, CounterState& state);
+
 // Everything about a multi except the patches themselves.
 struct MultiLayout {
   int parts = 1;                      // parts in use, 1…maxParts (the rest are idle)

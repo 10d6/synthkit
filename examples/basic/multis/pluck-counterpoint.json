@@ -1,0 +1,15 @@
+{
+  "format": "sk.multi",
+  "version": 1,
+  "synth": "sk-basic",
+  "name": "Pluck counterpoint",
+  "master": { "scale": "Major", "key": 0 },
+  "parts": [
+    { "preset": "Plucks/pluck", "pan": -0.3 },
+    { "preset": "Plucks/pluck", "pan": 0.3, "level": -3, "transpose": -12, "params": { "sk.counter": "Below" } }
+  ],
+  "zones": [
+    { "part": 0 },
+    { "part": 1 }
+  ]
+}

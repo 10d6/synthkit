@@ -922,3 +922,6 @@ button, input, select { font: inherit; color: inherit; }
 .fx-sub-title .ctl-toggle { flex-direction: row; gap: 6px; margin-left: 10px; text-transform: none; letter-spacing: 0; font-weight: 400; }
 .sound-pop.is-pinned .eq-graph { height: 140px; }
 @media (max-width: 720px) { .eq-graph { height: 140px; } .eq-ctls { gap: 8px 14px; } }
+
+/* A voice's Interval while its Counter plays instead (sk.counter). */
+.play-field.is-overridden { opacity: 0.45; }
