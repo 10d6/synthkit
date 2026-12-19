@@ -1,0 +1,75 @@
+{
+ "patch": "pluck",
+ "params": {
+  "delay.on": 0
+ },
+ "transport": {
+  "bpm": 100,
+  "timeSig": [
+   3,
+   4
+  ],
+  "playing": true
+ },
+ "metronome": {
+  "sound": "Woodblock",
+  "volume": -6
+ },
+ "lengthBeats": 9,
+ "events": [
+  {
+   "beat": 0,
+   "on": 60,
+   "vel": 90
+  },
+  {
+   "beat": 0.8,
+   "off": 60
+  },
+  {
+   "beat": 1,
+   "on": 64,
+   "vel": 90
+  },
+  {
+   "beat": 1.8,
+   "off": 64
+  },
+  {
+   "beat": 2,
+   "on": 67,
+   "vel": 90
+  },
+  {
+   "beat": 2.8,
+   "off": 67
+  },
+  {
+   "beat": 3,
+   "on": 72,
+   "vel": 90
+  },
+  {
+   "beat": 3.8,
+   "off": 72
+  }
+ ],
+ "expect": {
+  "soundBy": 0.02,
+  "limiterBelow": 1,
+  "levelAt": [
+   {
+    "beat": 6.02,
+    "above": -45
+   },
+   {
+    "beat": 7.02,
+    "above": -45
+   },
+   {
+    "beat": 6.5,
+    "below": -60
+   }
+  ]
+ }
+}

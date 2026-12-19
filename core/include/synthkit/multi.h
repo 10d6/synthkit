@@ -175,6 +175,10 @@ class Multi {
   // off, so the whole sound is dry. Any thread; not saved.
   void setFxBypass(bool on);
   bool fxBypass() const;
+  // The metronome (API.md §7), one for the whole multi, into its output.
+  // Any thread; not saved with the multi. Off by default.
+  void setMetronome(const MetronomeSettings& settings);
+  MetronomeSettings metronome() const;
 
   // The layout. Safe to change while playing: the audio thread picks the new
   // one up at the next block. A note keeps going to the parts it started on

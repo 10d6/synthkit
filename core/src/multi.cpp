@@ -19,6 +19,7 @@ using sk::detail::arpScale;
 using sk::detail::arpScaleCount;
 
 #include "eventlog.h"
+#include "metronome.h"
 
 namespace sk {
 
@@ -389,6 +390,9 @@ struct Multi::Impl {
   dsp::Reverb reverb;
   bool busRinging = false;    // the reverb is still sounding (it returned true last time)
   dsp::Limiter limiter;
+  // The metronome (API.md §7): the multi's own; its parts never click.
+  Metronome metronome;
+  std::vector<float> clickL, clickR;
   // The multi's EQ, on the mix (parts and bus) before the master level: an
   // insert, faded in and out (its power and the A/B bypass).
   dsp::Eq eq;
@@ -713,6 +717,8 @@ void Multi::prepare(double sampleRate, int maxBlock) {
   m.partL.assign(n, 0.f);
   m.partR.assign(n, 0.f);
   m.mixL.assign(n, 0.f);
+  m.clickL.assign(n, 0.f);
+  m.clickR.assign(n, 0.f);
   m.mixR.assign(n, 0.f);
   m.sendL.assign(n, 0.f);
   m.sendR.assign(n, 0.f);
@@ -722,6 +728,7 @@ void Multi::prepare(double sampleRate, int maxBlock) {
   m.busRinging = false;
   for (auto& v : m.events) { v.clear(); v.reserve(kEventsPerPart); }
   m.limiter.prepare(static_cast<float>(sampleRate));
+  m.metronome.prepare(sampleRate);
   m.eq.prepare(static_cast<float>(sampleRate));
   m.eqFx.prepare(static_cast<float>(sampleRate));
   m.eqFx.reset(m.rt->eq.on);
@@ -859,6 +866,17 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
     const float ml0 = m.prevMasterL, mr0 = m.prevMasterR, ml1 = m.rt->masterL, mr1 = m.rt->masterR;
     const bool masterRamp = ml0 != ml1 || mr0 != mr1, masterUnity = !masterRamp && ml1 == 1.f && mr1 == 1.f;
     const float minv = 1.f / static_cast<float>(n);
+    // On the beat as the parts count it: the host's position at this chunk's start
+    // (the metronome only clicks while the transport plays, when the host gives one).
+    Transport tp;
+    tp.playing = t.valid && t.playing;
+    tp.bpm = bpm;
+    tp.timeSigNum = std::max(1, t.timeSigNum);
+    tp.timeSigDen = std::max(1, t.timeSigDen);
+    tp.beat = t.beat;
+    const double bpb = tp.beatsPerBar();
+    tp.barStart = t.barStart + std::floor((t.beat - t.barStart) / bpb + 1e-9) * bpb;
+    const bool clicks = m.metronome.render(m.clickL.data(), m.clickR.data(), n, tp, m.sr * 60.0 / bpm);
     for (int i = 0; i < n; ++i) {
       float l = m.mixL[static_cast<std::size_t>(i)], r = m.mixR[static_cast<std::size_t>(i)];
       if (!masterUnity) {
@@ -869,6 +887,10 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
       if (!std::isfinite(l)) l = 0;
       if (!std::isfinite(r)) r = 0;
       peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+      if (clicks) {   // after the master and the level meter, before the limiter: it can't clip
+        l += m.clickL[static_cast<std::size_t>(i)];
+        r += m.clickR[static_cast<std::size_t>(i)];
+      }
       m.limiter.process(l, r);
       if (nOut >= 2) {
         outs[0][done + i] = l;
@@ -888,6 +910,9 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
   atomicMax(m.statLimDb, m.limiter.takeMaxReductionDb());
   for (int p = 0; p < kMaxParts; ++p) atomicMax(m.statPartPeak[static_cast<std::size_t>(p)], partPeak[static_cast<std::size_t>(p)]);
 }
+
+void Multi::setMetronome(const MetronomeSettings& s) { impl_->metronome.set(s); }
+MetronomeSettings Multi::metronome() const { return impl_->metronome.get(); }
 
 void Multi::takePartPeaks(float* peaks, int count) {
   Impl& m = *impl_;

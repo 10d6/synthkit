@@ -97,8 +97,11 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
 
   ~WebEditor() override {
     // The A/B bypass is for listening with the window open: closing it never
-    // leaves the sound dry (in a mixdown, say).
+    // leaves the sound dry (in a mixdown, say). The metronome too: it clicks
+    // while the window is open (the page sends it when it starts), never in a
+    // mixdown.
     setFxBypass(false);
+    setMetronome(sk::MetronomeSettings{});
     settings_->removeListener(settingsToken_);
     for (int part = 0; part < proc_.partCount(); ++part)
       for (int i = 0; i < proc_.paramsPerPart(); ++i) proc_.gesture(part, i, false);
@@ -107,6 +110,10 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
   void setFxBypass(bool on) {
     if (proc_.isMulti()) proc_.multi()->setFxBypass(on);
     else proc_.engine().setFxBypass(on);
+  }
+  void setMetronome(const sk::MetronomeSettings& ms) {
+    if (proc_.isMulti()) proc_.multi()->setMetronome(ms);
+    else proc_.engine().setMetronome(ms);
   }
 
   void resized() override {
@@ -242,6 +249,13 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
         for (int p = 0; p < (proc_.isMulti() ? proc_.multi()->layout().parts : 1); ++p) proc_.engine(p).sendMessage(i, v, n);
     } else if (t == "fxBypass") {
       setFxBypass(static_cast<bool>(m["on"]));
+    } else if (t == "metronome") {
+      sk::MetronomeSettings ms;
+      ms.on = static_cast<bool>(m["on"]);
+      ms.sound = static_cast<int>(m["sound"]);
+      ms.volumeDb = static_cast<float>(static_cast<double>(m["volume"]));
+      ms.accent = static_cast<bool>(m["accent"]);
+      setMetronome(ms);
     } else if (t == "panic") {
       if (proc_.isMulti()) proc_.multi()->panic();
       else engine.panic();

@@ -52,7 +52,8 @@ core/include/synthkit/   public headers: synth.h (what synths use), engine.h
 core/src/                engine.cpp (voices, events, transport), multi.cpp (a Multi:
                          parts, zones, router, mix; API.md §5b), eventlog.h (the
                          diagnostics log, API.md §10a), modulation.cpp
-                         (sources, matrix, LFOs, shapes), arp.cpp (arpeggiator,
+                         (sources, matrix, LFOs, shapes), metronome.h (the
+                         metronome's sounds and timing, API.md §7), arp.cpp (arpeggiator,
                          pattern banks, scales), seq.cpp (step sequencer: a lane
                          per key), arpgen.cpp (pattern generator, Evolve),
                          params, json
@@ -78,7 +79,8 @@ web/shell/               the page: template, style, js/ (model, audio, host
                          (the sound menu: single/multi mode, Make Multi),
                          controllers (the keyboard's pedals and knobs), keyboard, midi, clock,
                          diagnostics (the report beside Stop all sound, API.md §10a),
-                         spectrum (the header's spectrum analyser), app; app.js also holds the
+                         spectrum (the header's spectrum analyser), metronome (the tempo
+                         bar's Click and its menu, API.md §7), app; app.js also holds the
                          bridge for a synth's own page), worklet.js
 web/pack.py              inlines everything into one <synth>.html (and joins a
                          synth's ui/page.js modules into one scope)

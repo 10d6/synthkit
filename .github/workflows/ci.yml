@@ -105,8 +105,8 @@ jobs:
           ./build/examples/basic/basic_render examples/basic/tests/demo-pump.json --block 128 --out web-test/native.wav
           python3 web/test/compare.py web-test/web-render.f32 web-test/native.wav
           # Scenarios the browser test must read as the render tool does:
-          # the FX bypass, a multi with notes on several channels, and the EQ.
-          for t in fx-bypass multi-channels eq; do
+          # the FX bypass, a multi with notes on several channels, the EQ, and the metronome.
+          for t in fx-bypass multi-channels eq metronome; do
             node web/test/browser-test.cjs build-web/web/basic.html web-test/$t examples/basic/tests/$t.json
             ./build/examples/basic/basic_render examples/basic/tests/$t.json --block 128 --out web-test/$t/native.wav
             python3 web/test/compare.py web-test/$t/web-render.f32 web-test/$t/native.wav

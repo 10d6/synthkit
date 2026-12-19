@@ -119,7 +119,7 @@ class Audio {
 
   // Render offline through the same worklet (used by tests, and handy for
   // bouncing a phrase). events: [{t: seconds, d: [status, d1, d2]}].
-  static async renderOffline(wasmBytes, { patch, custom, multi, events = [], seconds = 2, sampleRate = 48000, transport }) {
+  static async renderOffline(wasmBytes, { patch, custom, multi, events = [], seconds = 2, sampleRate = 48000, transport, metronome }) {
     const len = Math.ceil(seconds * sampleRate);
     const ctx = new OfflineAudioContext(2, len, sampleRate);
     await ctx.audioWorklet.addModule(skWorkletUrl());
@@ -135,7 +135,7 @@ class Audio {
       numberOfInputs: 0,
       numberOfOutputs: 1,
       outputChannelCount: [2],
-      processorOptions: { wasm: wasmBytes.slice().buffer, patch, custom, multi, schedule, transport, meters: false },
+      processorOptions: { wasm: wasmBytes.slice().buffer, patch, custom, multi, schedule, transport, metronome, meters: false },
     });
     node.connect(ctx.destination);
     const buf = await ctx.startRendering();

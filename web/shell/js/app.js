@@ -238,6 +238,7 @@ class App {
       this.banner.hidden = true;
       this.sendTransport();
       if (this.fxBypass) this.audio.send({ t: "fxBypass", on: true });
+      if (this.metronome) this.metronome.send();
     } catch (err) {
       console.error(err);
       this.toast(`Audio couldn't start: ${err.message}`, "error");
@@ -342,6 +343,7 @@ class App {
     });
     this.beats = h("div", { class: "beats", "aria-hidden": "true" });
     this.buildBeats();
+    this.metronome = new Metronome(this);   // beside Play (API.md §7)
 
     this.scope = h("canvas", { class: "scope", width: 240, height: 64, "aria-label": "Output waveform", role: "img" });
     this.levelFill = h("div", { class: "level-fill" });
@@ -375,8 +377,8 @@ class App {
   // plugin, a readout of the DAW's tempo.
   tempoEl() {
     this.tempoShown = true;
-    if (this.host) return h("div", { class: "tempo is-host", title: "Tempo and time signature come from your DAW" }, this.tempoReadout, this.beats);
-    return h("div", { class: "tempo" }, this.play, h("label", { class: "bpm" }, this.bpm, h("span", { text: "BPM" })), this.sig, this.clockSel, this.beats);
+    if (this.host) return h("div", { class: "tempo is-host", title: "Tempo and time signature come from your DAW" }, this.tempoReadout, this.beats, this.metronome.el);
+    return h("div", { class: "tempo" }, this.play, h("label", { class: "bpm" }, this.bpm, h("span", { text: "BPM" })), this.sig, this.clockSel, this.beats, this.metronome.el);
   }
 
   panic() { this.audio.send({ t: "panic" }); this.keyboard.clearLights(); this.diag.panicked(); }

@@ -105,6 +105,7 @@ struct Scenario {
   double length = 2;
   std::vector<TimedEvent> events;
   Json expect = Json::object();
+  sk::MetronomeSettings metronome;   // "metronome": { "sound", "volume", "accent" } turns it on
 };
 
 // "presets/keys/init.json" -> "keys/init"
@@ -169,6 +170,17 @@ Scenario parseScenario(const Json& j, const std::string& name, const fs::path& s
     s.sigDen = static_cast<int>(sig[1].number(4));
   }
   s.playing = t["playing"].boolean(false);
+  if (j["metronome"].isObject()) {
+    const Json& mj = j["metronome"];
+    s.metronome.on = mj["on"].boolean(true);
+    s.metronome.volumeDb = static_cast<float>(mj["volume"].number(-6));
+    s.metronome.accent = mj["accent"].boolean(true);
+    const std::string snd = mj["sound"].string("Click");
+    s.metronome.sound = -1;
+    for (int k = 0; k < sk::kMetronomeSoundCount; ++k)
+      if (snd == sk::kMetronomeSounds[k]) s.metronome.sound = k;
+    if (s.metronome.sound < 0) throw std::runtime_error(name + ": unknown metronome sound '" + snd + "'");
+  }
   s.sampleRate = j["sampleRate"].number(48000);
   if (j.contains("lengthBeats")) s.length = j["lengthBeats"].number() * 60.0 / s.bpm;
   else s.length = j["length"].number(2);
@@ -244,6 +256,7 @@ struct Proc {
   std::function<void()> drainParamChanges;
   std::function<sk::EngineStats()> takeStats;
   std::function<void(bool)> setFxBypass;
+  std::function<void(const sk::MetronomeSettings&)> setMetronome;
 };
 
 Proc procOf(sk::Engine& e) {
@@ -255,6 +268,7 @@ Proc procOf(sk::Engine& e) {
   p.drainParamChanges = [&e] { for (int moved; e.takeParamChange(moved);) {} };
   p.takeStats = [&e] { return e.takeStats(); };
   p.setFxBypass = [&e](bool on) { e.setFxBypass(on); };
+  p.setMetronome = [&e](const sk::MetronomeSettings& m) { e.setMetronome(m); };
   return p;
 }
 
@@ -267,6 +281,7 @@ Proc procOf(sk::Multi& m) {
   p.drainParamChanges = [&m] { for (int i = 0; i < m.maxParts(); ++i) for (int moved; m.part(i).takeParamChange(moved);) {} };
   p.takeStats = [&m] { return m.takeStats(); };
   p.setFxBypass = [&m](bool on) { m.setFxBypass(on); };
+  p.setMetronome = [&m](const sk::MetronomeSettings& ms) { m.setMetronome(ms); };
   return p;
 }
 
@@ -275,6 +290,7 @@ Render render(Proc eng, const Scenario& s, const RenderOpts& o) {
   out.sr = s.sampleRate;
   int block = std::max(1, o.block);
   eng.prepare(s.sampleRate, block);
+  eng.setMetronome(s.metronome);
   double len = o.maxLength > 0 ? o.maxLength : s.length;
   long total = static_cast<long>(std::ceil(len * s.sampleRate));
 
