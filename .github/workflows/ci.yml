@@ -57,6 +57,9 @@ jobs:
           python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 sk.transpose=9 --out stuck
           python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 sk.counter=2 sk.scale=1 --out stuck
           python3 tools/stress.py build/examples/basic/basic_render 40 --multi examples/basic/multis/pluck-counterpoint.json delay.mix=0 --tail 4 --out stuck
+          python3 tools/stress.py build/examples/basic/basic_render 40 delay.mix=0 osc1.wave=4 rotary.on=1 rotary.speed=1 chorus.on=1 chorus.mode=1 --out stuck
+          python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 osc1.wave=3 fm.amount=0.8 --out stuck
+          python3 tools/stress.py build/examples/basic/basic_render 30 --multi examples/basic/multis/organ-chorale.json delay.mix=0 --tail 8 --out stuck
           python3 tools/stress.py build/examples/reed/reed_render 30 --out stuck
       - name: Upload renders
         if: matrix.renders && always()

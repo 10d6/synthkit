@@ -776,7 +776,7 @@ async function main() {
           await page.locator(".menu .menu-item").filter({ hasText: new RegExp(`^\u2713?${label} \\(\\d+\\)$`) }).click();
         };
         const cats = await catMenu();
-        const want = ["All", "Pads", "Leads", "Bass", "Keys", "Plucks", "Sequences", "Other"];
+        const want = ["All", "Pads", "Leads", "Bass", "Keys", "Strings", "Plucks", "Sequences", "Other"];
         if (JSON.stringify(cats) !== JSON.stringify(want)) fail(`category filter offers ${JSON.stringify(cats)}`);
         else pass("category filter: synth.json's order, a preset's own \"category\", and Other for the rest");
         await pickCat("Pads");

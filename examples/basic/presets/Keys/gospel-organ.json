@@ -1,0 +1,41 @@
+{
+  "synthkit": 1,
+  "synth": "sk-basic",
+  "patchVersion": 1,
+  "name": "Gospel Organ",
+  "author": "synthkit",
+  "tags": [
+    "keys",
+    "organ",
+    "gospel"
+  ],
+  "params": {
+    "delay.on": 0,
+    "drift": 0,
+    "osc2.level": 0,
+    "sub.level": 0,
+    "noise.level": 0,
+    "filter.type": 1,
+    "filter.reso": 0,
+    "filter.env": 0,
+    "filter.velocity": 0,
+    "osc1.wave": 4,
+    "filter.cutoff": 18000,
+    "filter.keytrack": 0,
+    "env1.attack": 0.004,
+    "env1.decay": 0.1,
+    "env1.sustain": 1,
+    "env1.release": 0.05,
+    "env1.velocity": 0,
+    "rotary.on": 1,
+    "rotary.spread": 0.8,
+    "reverb.space": 0,
+    "organ.drawbars": 1,
+    "organ.perc": 1,
+    "organ.click": 0.5,
+    "rotary.speed": 1,
+    "rotary.drive": 0.55,
+    "reverb.mix": 12,
+    "master": -2
+  }
+}

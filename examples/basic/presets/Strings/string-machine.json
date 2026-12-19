@@ -1,0 +1,39 @@
+{
+  "synthkit": 1,
+  "synth": "sk-basic",
+  "patchVersion": 1,
+  "name": "String Machine",
+  "author": "synthkit",
+  "tags": [
+    "strings",
+    "ensemble",
+    "70s"
+  ],
+  "params": {
+    "delay.on": 0,
+    "osc1.wave": 0,
+    "osc2.wave": 0,
+    "osc2.semi": 0,
+    "osc2.fine": 7,
+    "osc2.level": 0.8,
+    "filter.type": 0,
+    "filter.reso": 0.1,
+    "filter.env": 0,
+    "filter.velocity": 0,
+    "filter.keytrack": 0.4,
+    "env1.decay": 1,
+    "env1.sustain": 1,
+    "env1.velocity": 0.2,
+    "chorus.on": 1,
+    "chorus.mode": 1,
+    "chorus.rate": 0.6,
+    "reverb.space": 2,
+    "drift": 0.3,
+    "filter.cutoff": 4200,
+    "env1.attack": 0.25,
+    "env1.release": 0.9,
+    "chorus.depth": 0.7,
+    "chorus.mix": 0.9,
+    "reverb.mix": 25
+  }
+}
