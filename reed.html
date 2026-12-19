@@ -259,6 +259,40 @@ button, input, select { font: inherit; color: inherit; }
 .reset-arc { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .reset-btn:hover:not(.is-idle) { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .reset-btn.is-idle { opacity: 0.3; cursor: default; }
+
+/* A panel's Advanced switch ("advanced" in layout.json, panels.js), before
+   its \0021ba, and the row of controls it shows. */
+.adv-btn {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  margin: -4px 0 -4px auto; padding: 3px 4px; border: 0; border-radius: 6px; background: none; cursor: pointer;
+  font: inherit; font-size: 11px; font-weight: 600; color: var(--ink-soft);
+}
+.adv-btn + .reset-btn { margin-left: 2px; }
+.adv-btn:hover { color: var(--ink); }
+.adv-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.adv-track {
+  position: relative; width: 26px; height: 15px; border-radius: 8px; flex: none;
+  background: color-mix(in srgb, var(--ink-soft) 50%, var(--track)); transition: background 0.15s;
+}
+.adv-thumb {
+  position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: left 0.15s;
+}
+.adv-btn[aria-checked="true"] .adv-track { background: var(--accent); }
+.adv-btn[aria-checked="true"] .adv-thumb { left: 13px; }
+/* A hidden control differs from the preset (or the defaults). */
+.adv-dot {
+  display: none; position: absolute; top: -3px; right: -3px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--accent); border: 1.5px solid var(--panel);
+}
+.adv-btn.has-changes .adv-dot { display: block; }
+.panel-advanced-rule {
+  display: flex; align-items: center; gap: 8px; margin: 14px 0 10px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft);
+}
+.panel-advanced-rule::after { content: ""; flex: 1; height: 1px; background: var(--edge); }
+.panel-advanced:first-child .panel-advanced-rule, .panel-title + .panel-advanced .panel-advanced-rule { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .adv-track, .adv-thumb { transition: none; } }
 .info-pop {
   position: fixed; z-index: 25; max-width: min(280px, calc(100vw - 16px)); padding: 8px 11px;
   border-radius: 8px; background: var(--cap); color: #f1f3ef; font-size: 12px; line-height: 1.4;
@@ -3198,6 +3232,7 @@ class Panels {
     this.problems = [];
     this.placed = new Set();
     this.ids = 0;
+    this.advSwitches = [];   // every panel's Advanced switch (Alt-click flips them all)
     this.root = h("div", { class: "panels" });
   }
 
@@ -3292,11 +3327,12 @@ class Panels {
       sec.skReveal = () => { if (body.hidden) sec.skOpen(true, true); };
       btn.addEventListener("click", () => sec.skOpen(body.hidden, true));
       // The whole title row folds it (the button is there for the keyboard).
-      title.addEventListener("click", (e) => { if (!e.target.closest(".panel-toggle, .info-btn, .reset-btn")) sec.skOpen(body.hidden, true); });
+      title.addEventListener("click", (e) => { if (!e.target.closest(".panel-toggle, .info-btn, .reset-btn, .adv-btn")) sec.skOpen(body.hidden, true); });
       sec.skOpen(typeof this.ui[key] === "boolean" ? this.ui[key] : spec.collapsed !== true, false);
     }
     if (spec.info) title.append(skInfoButton(spec.info, text));
     if (spec.power !== undefined) this.power(sec, title, spec.power, text);
+    if (spec.advanced !== undefined) this.advanced(sec, title, spec, text);
     // A button that puts the panel's controls back (reset.js); "reset": false leaves it out.
     if (spec.reset !== false && this.app.resets) {
       const g = this.groupOf(sec);
@@ -3326,6 +3362,85 @@ class Panels {
     };
     this.model.on(p.id, show);
     show();
+  }
+
+  // "advanced": parameters of the panel that stay out of sight until its
+  // Advanced switch is on (API.md \u00a79). They move to a row of their own under
+  // the others, in the panel's order, so the basic controls never shift. The
+  // switch shows a dot while a hidden one differs from where \u21ba would take it.
+  advanced(sec, title, spec, text) {
+    const where = `the "${text || spec.kit}" panel's "advanced"`;
+    const list = spec.advanced;
+    if (!Array.isArray(list) || list.some((id) => typeof id !== "string")) { this.problems.push(`layout.json: ${where} should be a list of parameter IDs.`); return; }
+    if (!list.length) return;
+    const want = new Set(list), found = new Set(), moved = [];
+    let first = null;
+    for (const el of sec.querySelectorAll(".controls > [data-param], .controls > [data-params]")) {
+      const ids = el.dataset.param ? [el.dataset.param] : el.dataset.params.split(" ");
+      if (!ids.some((id) => want.has(id))) continue;
+      for (const id of ids) found.add(id);
+      first = first || el.parentElement;
+      moved.push(el);
+    }
+    for (const id of want) {
+      if (found.has(id)) continue;
+      if (id === spec.power) this.problems.push(`layout.json: ${where} lists "${id}", its power switch, which stays in the title.`);
+      else if (this.model.param(id)) this.problems.push(`layout.json: ${where} lists "${id}", which isn't a control in that panel.`);
+      // Kit params only exist for some feature combinations; skip those quietly.
+      else if (!/^(voiceMode|glide|unison|unisonDetune|unisonSpread)$/.test(id)) this.problems.push(`layout.json: ${where} lists "${id}", which isn't a parameter.`);
+    }
+    if (!moved.length) return;
+    if (!first.children.length) this.problems.push(`layout.json: every control in ${where.replace(/'s "advanced"$/, "")} is advanced, so it shows none until its switch is on.`);
+    const row = h("div", { class: "controls" });
+    row.append(...moved);
+    const wrap = h("div", { class: "panel-advanced", id: `sk-adv-${++this.ids}` },
+      h("div", { class: "panel-advanced-rule", "aria-hidden": "true" }, h("span", { text: "Advanced" })), row);
+    if (first.children.length) first.after(wrap); else first.replaceWith(wrap);
+    const dot = h("span", { class: "adv-dot" });
+    const btn = h("button", { type: "button", class: "adv-btn", role: "switch", "aria-controls": wrap.id },
+      h("span", { class: "adv-label", text: "Advanced" }), h("span", { class: "adv-track", "aria-hidden": "true" }, h("span", { class: "adv-thumb" }), dot));
+    title.append(btn);
+    const name = text || "this panel";
+    const ids = [...found].filter((id) => this.model.param(id));
+    const labelOf = (id) => {
+      const el = moved.find((m) => m.dataset.param === id);
+      const l = el && el.querySelector(".ctl-label");
+      return (l && l.textContent.trim()) || this.model.param(id).name;
+    };
+    const key = "adv:" + (spec.id || spec.kit || text);
+    let open = this.ui[key] === true;
+    const show = () => {
+      wrap.hidden = !open;
+      btn.setAttribute("aria-checked", String(open));
+      sec.classList.toggle("is-advanced", open);
+      const changed = open || !this.app.resets ? [] : this.app.resets.changedParams(ids);
+      btn.classList.toggle("has-changes", changed.length > 0);
+      const n = moved.length;
+      btn.title = changed.length
+        ? `${changed.length === 1 ? "A hidden control differs" : `${changed.length} hidden controls differ`} from ${this.app.resets.savedState() ? "the preset" : "the defaults"}: ${changed.map(labelOf).join(", ")}`
+        : open ? `Hide ${name}'s advanced controls` : `Show ${n} more control${n === 1 ? "" : "s"} in ${name}`;
+      btn.setAttribute("aria-label", `${name}: advanced controls`);
+    };
+    const set = (v, save) => { open = v; show(); if (save) this.remember(key, v); };
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      // Alt-click: every panel's switch the same way as this one now goes.
+      const to = !open;
+      if (e.altKey) for (const s of this.advSwitches) s(to);
+      else set(!open, true);
+    });
+    // Letters and Space on the switch aren't notes; Ctrl/\u2318 shortcuts still work.
+    btn.addEventListener("keydown", (e) => { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); });
+    this.advSwitches.push((v) => set(v, true));
+    // Opened by whatever needs to show a control in it (skReveal).
+    wrap.skReveal = () => { if (!open) set(true, true); };
+    show();
+    if (this.app.resets) this.app.resets.watch(() => {
+      if (!btn.isConnected && btn.skMounted) return false;
+      if (btn.isConnected) btn.skMounted = true;
+      show();
+      return true;
+    });
   }
 
   // What a panel's reset button covers: the parameters of its controls, and
@@ -3450,7 +3565,7 @@ class Panels {
       // Controls that only apply in some modes come and go with them.
       const update = () => {
         for (const [id, fn] of Object.entries(s.show)) {
-          const el = id === "envPreview" ? preview : controls.querySelector(`[data-param="${id}"]`);
+          const el = id === "envPreview" ? preview : sec.querySelector(`.controls [data-param="${id}"]`);
           if (el) el.hidden = !fn(this.model);
         }
       };
@@ -3525,6 +3640,7 @@ class SkResets {
     this.savedKey = undefined;
     this.saved = null;
     this.buttons = new Set();
+    this.watchers = new Set();   // called after each refresh (a panel's Advanced switch)
     this.queued = false;
     Model.create(app.wasm, { quiet: true }).then((s) => {
       this.scratch = s;
@@ -3607,6 +3723,17 @@ class SkResets {
     if (m.history) m.history.batch(label, run); else run();
   }
 
+  // Which of these parameters differ from where a reset would take them:
+  // the loaded preset, or the defaults when the sound isn't one of them.
+  changedParams(ids) {
+    if (!this.defaults) return [];
+    const st = this.savedState() || this.defaults;
+    return ids.filter((id) => this.differs({ params: [id] }, st));
+  }
+
+  // fn() runs after every refresh, while it returns true (false drops it).
+  watch(fn) { this.watchers.add(fn); fn(); }
+
   presetName() { const c = this.app.presets && this.app.presets.current; return c ? c.name : ""; }
 
   // The button for one group; title is the panel's name. group.custom may be
@@ -3668,6 +3795,7 @@ class SkResets {
       if (b.isConnected) b.skMounted = true;
       this.update(b);
     }
+    for (const fn of this.watchers) if (fn() === false) this.watchers.delete(fn);
   }
 }
 
