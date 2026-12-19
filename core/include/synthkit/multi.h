@@ -116,20 +116,29 @@ int multiScaleStep(int note, int steps, int scale, int scaleKey);
 
 // Counterpoint (sk.counter, API.md §4 *Counter*): a second line against the
 // keys, chosen note by note. What it remembers of the line so far: the last
-// key and the note played against it (-1: none yet), how many 3rds or 6ths
-// in a row moved in parallel, and its own last move.
+// key and the note played against it (-1: none yet), the note it played
+// before that, how many 3rds or 6ths in a row moved in parallel, and its own
+// last move.
 struct CounterState {
   int melody = -1, counter = -1;
+  int before = -1;
   int parallels = 0;
   int lastMove = 0;
 };
-// The note to play against `melody`, above it (`side` +1) or below (-1), in
-// that scale and key (scale 0: any note), and the state moved on to it.
-// `strong`: the key falls on a strong beat. Only consonances (3rds, 6ths,
-// 5ths, octaves, 10ths, at most a 10th away) and never parallel 5ths or
-// octaves; the rest is weighed (motion, leaps, the cadence, and Below the
-// bass's harmony) with weights tuned against Bach's chorales. The same state
-// and keys always give the same notes.
+// The counter-voices, numbered as sk.counter's choices (0 is Off): Above, a
+// voice over the tune; Below, a bass under it; Melody, a tune over the keys
+// played as a bass.
+enum class CounterMode { Above = 1, Below = 2, Melody = 3 };
+// The note to play against `melody` as that counter-voice (Above and Melody
+// above it, Below below), in that scale and key (scale 0: any note), and the
+// state moved on to it. `strong`: the key falls on a strong beat. Only
+// consonances (3rds, 6ths, 5ths, octaves, 10ths, at most a 10th away) and
+// never parallel 5ths or octaves; the rest is weighed (motion, leaps, the
+// cadence, Below the bass's harmony, Melody the shape of a tune) with weights
+// tuned against Bach's chorales. The same state and keys always give the
+// same notes.
+int counterStep(int melody, CounterMode mode, int scale, int scaleKey, CounterState& state, bool strong = false);
+// The same, by side: +1 is Above, -1 Below.
 int counterStep(int melody, int side, int scale, int scaleKey, CounterState& state, bool strong = false);
 
 // Everything about a multi except the patches themselves.

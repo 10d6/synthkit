@@ -109,7 +109,7 @@ async function main() {
   check(!rs.multi && rs.mode === "single" && rs.tabs === 0 && await ev(() => !document.querySelector(".add-voice") || document.querySelector(".add-voice").offsetParent === null) &&
     await ev(() => !!document.querySelector(".rack .sound-body .panels")),
     "a single voice: its tab and the synth's panels, no voice tabs or Add voice", rs);
-  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 9, "factory multis are embedded in the page");
+  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 10, "factory multis are embedded in the page");
   check(await ev(() => !!document.querySelector("header.top .sound-menu .sound") && !!document.querySelector("header.top .sound-menu .undo") &&
     !document.querySelector(".rack .sound") && !document.querySelector(".rack .undo")),
     "the sound menu and undo are in the page's header, beside the synth's name");

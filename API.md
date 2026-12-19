@@ -253,7 +253,7 @@ element.
 | `sk.echoDry` | always | toggle: the key plays at once too | off |
 | `sk.echoClimb` | always | toggle: each echo `sk.interval` steps further than the one before | off |
 | `sk.interval` | always | −14…+14 steps, integer: moves every key that many steps along `sk.scale`, else a Multi's key (§5b), else semitones (below) | 0 |
-| `sk.counter` | always | choices: Off, Above, Below: plays a counter-voice to the keys, above or below them, in place of `sk.interval` (below) | 0 (Off) |
+| `sk.counter` | always | choices: Off, Above, Below, Melody: plays a counter-voice to the keys, above or below them, or a melody over them as a bass, in place of `sk.interval` (below) | 0 (Off) |
 | `envN.attack` | per standard envelope | 0.0005…10 s | 0.005 (amp env), 0.01 |
 | `envN.decay` | | 0.001…20 s | 0.3 (amp env), 0.5 |
 | `envN.sustain` | | 0…1 | 0.8 (amp env), 0.3 |
@@ -467,7 +467,7 @@ size (the kit checks this, §10).
   `sk::multiScaleNotes(scale)` gives a scale's notes, for a page to name the
   interval. Like transpose, it acts on keys as they arrive, and a key's
   note-off finds the note it started. At 0 nothing changes.
-- **Counter.** With `sk.counter` on (Above or Below), each key plays a
+- **Counter.** With `sk.counter` on (Above, Below or Melody), each key plays a
   counter-voice instead: a second line chosen note by note against the keys.
   It counts in the same scale as `sk.interval` (the patch's, else the Multi's
   key, else every note) and replaces the interval, which it ignores. Against
@@ -484,20 +484,38 @@ size (the kit checks this, §10).
     to start. A bass's leaps of a 4th or 5th need no stepping back.
   - **Above** plays as a voice over the tune, mostly in 3rds and 6ths, and
     takes the tonic over the tonic.
+  - **Melody** turns it round: the keys are a bass and it plays a tune over
+    them, above like Above but weighed as a tune: more 5ths and octaves
+    over the bass, holding while the bass moves, runs of steps the same way
+    to a high point, rarely back to the note before last, and the tonic over
+    a bass that goes from the 5th to the tonic. It aims about a 5th over
+    what it hears, so give the voice `sk.transpose` +12 to put it where a
+    melody sits over a bass (Bach's soprano is about a 12th over his bass).
+    It plays one note per key, so a repeated bass note gets the tune's note
+    again.
 
   A strong beat is a key within a 32nd note of the bar's downbeat, or of
   its middle in an even meter, on the host's clock or the page's (§7). The
   weights were tuned against Bach's four-part chorales: Below against his
-  bass under each tune, Above against his soprano over the alto. (Tuned on
-  half of them and checked on the other half, Below ends a phrase where Bach
-  does 59% of the time, and closes on the tonic 91%.) It remembers the last
-  key, its own last note and move, so it follows one line best: every key of
+  bass under each tune, Above against his soprano over the alto, Melody
+  against his soprano over his bass, with guardrails on the shape of a tune.
+  (Tuned on half of them and checked on the other half, Below ends a phrase
+  where Bach does 59% of the time, and closes on the tonic 91%. Melody closes
+  on the tonic 72% (Bach 79%), goes back to the note before last on 8% of its
+  moves (Bach 12%) and moves in runs as often as he does.) The research, and
+  the Python it must match note for note, is in 10d6/instrument-research
+  (`docs/accompaniment/`). It remembers the last key, its own last two notes
+  and its last move, so it follows one line best: every key of
   a chord counts as the next note. It can't see ahead, so it chooses one note
   at a time. The same keys from the same start always give the same line,
   and *All notes off* (CC123), CC120 and *Stop all sound* start a new one. In
   a multi, layer it over another voice (§5b) to hear both lines; with
   `sk.echo` it answers the keys later.
-  `sk::counterStep(note, side, scale, scaleKey, state, strong)` computes it.
+  `sk::counterStep(note, mode, scale, scaleKey, state, strong)` computes it
+  (`sk::CounterMode::Above`, `Below` or `Melody`, numbered as the choices; the
+  older form takes a side, +1 Above or −1 Below). The basic example's *Melody
+  over bass* multi plays it: a bass on the keys, a pluck an octave up playing
+  the melody.
   Like the interval, a key's note-off finds the note it started. Off,
   nothing changes.
 - **Echo.** With `sk.echo` set to a time, the patch plays each key again that

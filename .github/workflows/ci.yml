@@ -113,7 +113,7 @@ jobs:
           done
       - name: Multis in the page (parts, zones, saved multis), compared with native
         run: |
-          node web/test/multi-test.cjs build-web/web/basic.html web-test/multi examples/basic/tests/multi-split.json examples/basic/tests/multi-hall.json examples/basic/tests/multi-echo.json examples/basic/tests/multi-eq.json examples/basic/tests/multi-linked.json
+          node web/test/multi-test.cjs build-web/web/basic.html web-test/multi examples/basic/tests/multi-split.json examples/basic/tests/multi-hall.json examples/basic/tests/multi-echo.json examples/basic/tests/multi-eq.json examples/basic/tests/multi-linked.json examples/basic/tests/multi-melody.json
           ./build/examples/basic/basic_render examples/basic/tests/multi-split.json --block 128 --out web-test/multi/native.wav
           python3 web/test/compare.py web-test/multi/web-render.f32 web-test/multi/native.wav
           ./build/examples/basic/basic_render examples/basic/tests/multi-hall.json --block 128 --out web-test/multi/native-hall.wav
@@ -124,6 +124,8 @@ jobs:
           python3 web/test/compare.py web-test/multi/web-render-multi-eq.f32 web-test/multi/native-eq.wav
           ./build/examples/basic/basic_render examples/basic/tests/multi-linked.json --block 128 --out web-test/multi/native-linked.wav
           python3 web/test/compare.py web-test/multi/web-render-multi-linked.f32 web-test/multi/native-linked.wav
+          ./build/examples/basic/basic_render examples/basic/tests/multi-melody.json --block 128 --out web-test/multi/native-melody.wav
+          python3 web/test/compare.py web-test/multi/web-render-multi-melody.f32 web-test/multi/native-melody.wav
       - name: A synth's own page (examples/reed), compared with native
         run: |
           node web/test/page-test.cjs build-web/web/reed.html web-test/reed
