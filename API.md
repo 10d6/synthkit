@@ -1256,8 +1256,8 @@ category (factory ones from `multis/*.json`, built into the page, then yours,
 kept in this browser like presets). The sound is in one of two **modes**:
 
 - **A single voice**: one part, saved as a preset. Picking a preset gives a
-  single voice playing it across the keyboard. Its tab (§9) has the voice's
-  controls and its page is the synth's panels; there are no zones, Room or
+  single voice playing it across the keyboard. Its page (§9) has the voice's
+  controls in its first row and the synth's panels under them; there are no zones, Room or
   *Add voice* to see.
 - **A multi**: saved as a multi, whatever it holds (one voice too). Picking
   a multi loads every part and the zones. **Make Multi…** (first in *More*,
@@ -2081,16 +2081,17 @@ pinned or not is a preference (`synthkit:spectrumPinned`), not part of the
 sound. In the browser it reads 8192 samples of the output; in the plugin,
 the meter frames' 1024-sample scope trace, so low notes are less finely
 resolved there. The kit's EQ curves (§8c) draw the same spectrum behind
-them. Under it, the sound has a **tab** that joins its page below it.
+them. Under it is the sound's **page**.
 For a **single voice** (a synth
-without multis, or a multi synth in single mode, §5b) the tab has the voice's
+without multis, or a multi synth in single mode, §5b) there's no tab: the
+page's first row, as wide as the panels, has the voice's
 name (its patch's), with a pencil that turns it into a field with ✓ and ✗
 (Enter and Escape too); a **meter**; M (mute, multi synths only); *Volume*,
 *Pan* and *Tune* (cents from A4 = 440 Hz); *Transpose* (semitones, with − and
 +), *Scale* (with its key once it isn't Chromatic), *Interval* (steps
 along the scale, §4) and *Echo* (§4). These are the patch's
 `master`, `sk.pan`, `sk.a4`, `sk.transpose`, `sk.scale`, `sk.scaleKey`, `sk.interval` and `sk.echo…`
-(§3), so they're saved with the patch. The page is the panels below. The tab
+(§3), so they're saved with the patch. The panels are below that row, which
 takes the place of the Output panel (`{ "kit": "master" }` is left out of
 the page). A **multi** (§5b) has the multi's tab, a tab per voice down the
 left and the selected voice's page on the right. **Meters** are kept simple:

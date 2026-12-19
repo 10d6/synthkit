@@ -3,8 +3,9 @@
 // app.js.)
 //
 // A single voice (SoundBar.mode "single", and every synth without multis):
-// the tab has the voice's name (with a pencil to rename it), a meter, mute,
-// volume, pan, tune, transpose and scale; the page is the synth's panels.
+// no tab: the page's first row has the voice's name (with a pencil to rename
+// it), a meter, mute, volume, pan, tune, transpose and scale, and the synth's
+// panels are under it.
 //
 // A multi: the tab has the multi's name, a meter, its master volume, pan and
 // tune, and buttons for Layers and splits (multi.js) and FX (the Room,
@@ -327,8 +328,10 @@ class Rack {
     if (!multi) {
       this.floating = null;
       if (this.multi && this.model.part !== 0) { this.busy = true; this.model.selectPart(0); this.busy = false; }
+      // A single voice has no tab: its controls are the page's first row,
+      // as wide as the panels under them.
       this.singleTab = new SingleTab(this);
-      this.tabSlot.append(this.singleTab.root);
+      this.body.append(h("div", { class: "single-head" }, this.singleTab.root));
       if (this.panels) this.body.append(this.panels);
       return;
     }
@@ -889,7 +892,7 @@ function skPartKnob(rack, papp, part, key, label, unsubs, extra = {}) {
 const skFlagBtn = (text, title, onclick, cls = "") => h("button", { type: "button", class: "voice-flag " + cls, title, "aria-label": title, "aria-pressed": "false", onclick }, text);
 const skShowFlag = (b, on) => { b.classList.toggle("is-on", on); b.setAttribute("aria-pressed", String(on)); };
 
-// The single voice's tab: its name, meter, mute, volume, pan, tune, transpose and scale.
+// The single voice's row, at the top of its page: its name, meter, mute, volume, pan, tune, transpose and scale.
 class SingleTab {
   constructor(rack) {
     this.rack = rack;
