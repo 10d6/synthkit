@@ -2180,6 +2180,7 @@ For now: *Warn before leaving unsaved changes* (on by default). *Cancel* or
 | `info` | text for an ⓘ icon beside the panel's title (kit panels too) |
 | `collapsed` | makes the panel fold at its title: `true` starts folded, `false` starts open |
 | `reset` | `false` leaves out the panel's reset button (below) |
+| `advanced` | parameter IDs of the panel's controls that stay out of sight until its **Advanced** switch is on (below); kit panels too |
 | `power` | a toggle parameter that turns the panel's effect on and off (§8, *Effects*): a ⏻ before the title; while it's off the panel's controls are greyed out (*Turn on Delay to use this.*) and the title dims. The parameter counts as placed (not in *More*), and the panel's ↺ covers it |
 
 **Grouping panels.** Besides panels, `sections` (and the lists inside these)
@@ -2311,6 +2312,34 @@ would change nothing, but still takes a right-click; each reset is one undo
 step. `"reset": false` on a section leaves the button out. The saved and
 default values come from a second, silent copy of the synth, so they are
 exactly what loading the preset gives (`migratePatch` included).
+
+**Advanced controls.** A panel can keep some of its controls out of the way
+for people who don't need them. `"advanced"` lists them, by parameter ID; it
+works on kit panels too, which have no control list in the layout:
+
+```json
+{ "title": "Filter", "controls": [ … ], "advanced": ["filter.drive", "filter.keytrack"] },
+{ "kit": "voices", "advanced": ["unisonDetune", "unisonSpread", "bendRange", "sk.halfPedal"] }
+```
+
+- A panel with a list gets an **Advanced** switch in its title, before its
+  ↺. A panel without one has no switch, and shows every control as before.
+- The listed controls move to a row of their own under the others, below a
+  thin *Advanced* rule, in the panel's own order. The other controls stay
+  where they are when the switch flips.
+- While they're hidden, the switch has a dot when one of them differs from
+  where ↺ would take it (the preset that's loaded, or the defaults), and its
+  hover text names them. ↺ always covers the whole panel, shown or not.
+- The page remembers each panel's switch per synth, like folded panels (a
+  panel is known by its `title`, `kit` or `id`). They all start off.
+  Alt-click (Option-click) on any switch turns every panel's the same way.
+- Whatever reveals a hidden control (as *Modulate…* opens the matrix's tab)
+  turns the switch on.
+- A control with two parameters (`xy`, a widget with `params`) moves if any
+  of them is listed. Listing something that isn't a control in that panel,
+  or the panel's `power`, is a layout warning, as is a list that takes every
+  control in the panel. Kit parameters a synth doesn't have (`glide` without
+  voice modes, say) are skipped quietly, as in `controls`.
 
 **Custom widgets** (`ui/custom.js`): a plain script with no imports that
 defines `register`:

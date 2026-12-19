@@ -150,6 +150,9 @@ async function main() {
           if (!pt || !pt.toggle || !/Sequencer pattern/.test(pt.text)) fail(`pattern panel title after switching to the sequencer: ${JSON.stringify(pt)}`);
           else pass("the pattern panel keeps its fold toggle when it renames itself");
           // Info icons: on a control, a kit control (paramInfo) and a panel.
+          // (Drive is one of the Filter's advanced controls: show them first.)
+          const advFilter = page.locator('.adv-btn[aria-label="Filter: advanced controls"]');
+          await advFilter.click();
           await page.click('[data-param="filter.drive"] .info-btn');
           const pop = await page.evaluate(() => { const p = document.querySelector(".info-pop"); return p && !p.hidden ? p.textContent : null; });
           await page.click(".synth-name");
@@ -164,6 +167,7 @@ async function main() {
           await page.mouse.move(2, 2);
           const unhov = await page.evaluate(() => document.querySelector(".info-pop").hidden);
           if (!hov || !unhov) fail(`info on hover: shows ${hov}, hides ${unhov}`); else pass("info shows on hover");
+          await advFilter.click();
         }
         // Add a point in the first shape editor.
         const pts = await page.evaluate(() => window.synthkit.model.shapes()[0].curves[0].points.length);
@@ -750,6 +754,45 @@ async function main() {
         const shapeAfter = await ev(() => JSON.stringify(window.synthkit.model.shapes()[0]));
         if (shapeAfter !== shapeBefore) fail(`shape reset left ${shapeAfter} (saved ${shapeBefore})`); else pass("a shape panel's reset restores its curve");
         await ev(() => { window.synthkit.app.presets.remove(); });
+        // Advanced switches (API.md §9, "advanced"): the listed controls sit in
+        // a hidden row under the panel's others until the switch is on; while
+        // they're hidden, a dot says one differs from where ↺ would take it.
+        {
+          const sw = page.locator('.adv-btn[aria-label="Filter: advanced controls"]');
+          const panel = page.locator("section.panel", { has: sw });
+          const state = () => sw.evaluate((b) => {
+            const sec = b.closest("section"), row = sec.querySelector(".panel-advanced");
+            return { on: b.getAttribute("aria-checked"), dot: b.classList.contains("has-changes"), title: b.title, rowHidden: row.hidden,
+              driveIn: !!row.querySelector('[data-param="filter.drive"]'), cutoffIn: !!row.querySelector('[data-param="filter.cutoff"]') };
+          });
+          const driveDef = await ev(() => window.synthkit.model.param("filter.drive").def);
+          await ev(() => { const m = window.synthkit.model; for (const id of ["filter.drive", "filter.keytrack", "filter.velocity"]) m.set(id, m.param(id).def, "ui"); });
+          await page.waitForTimeout(100);
+          const s0 = await state();
+          await ev((d) => window.synthkit.model.set("filter.drive", d + 0.3, "ui"), driveDef);
+          await page.waitForTimeout(100);
+          const s1 = await state();
+          await sw.click();
+          const s2 = await state();
+          const kept = await ev(() => { const k = Object.keys(localStorage).find((k) => /^synthkit:.*:ui$/.test(k)); return k && JSON.parse(localStorage.getItem(k))["adv:Filter"]; });
+          const driveShown = await panel.locator('[data-param="filter.drive"]').isVisible();
+          await sw.click();
+          await panel.locator(".reset-btn").click();
+          const afterReset = await get("filter.drive");
+          if (s0.on !== "false" || s0.dot || !s0.rowHidden || !s0.driveIn || s0.cutoffIn) fail(`Filter's Advanced switch at first: ${JSON.stringify(s0)}`);
+          else if (!s1.dot || !/Drive/.test(s1.title)) fail(`a changed hidden control: ${JSON.stringify(s1)}`);
+          else if (s2.on !== "true" || s2.rowHidden || s2.dot || !driveShown || kept !== true) fail(`after a click: ${JSON.stringify(s2)}, Drive shown ${driveShown}, remembered ${kept}`);
+          else if (Math.abs(afterReset - driveDef) > 1e-6) fail(`↺ with Advanced off left Drive at ${afterReset} (default ${driveDef})`);
+          else pass("a panel's Advanced switch shows its advanced row, marks hidden changes and is remembered; ↺ covers hidden controls");
+          // Alt-click: every panel's switch goes the same way.
+          const all = () => ev(() => [...document.querySelectorAll(".adv-btn")].map((b) => b.getAttribute("aria-checked")).join());
+          await sw.click({ modifiers: ["Alt"] });
+          const allOn = await all();
+          await sw.click({ modifiers: ["Alt"] });
+          const allOff = await all();
+          if (!/^(true,)+true$/.test(allOn) || !/^(false,)+false$/.test(allOff)) fail(`Alt-click on an Advanced switch: ${allOn}, then ${allOff}`);
+          else pass("Alt-click turns every panel's Advanced switch on, then off");
+        }
       }
 
       // Preset categories (API.md §5): folders and "category", the picker,

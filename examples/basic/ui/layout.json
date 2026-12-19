@@ -49,7 +49,13 @@
           "info": "Osc 2 bends the phase of Osc 1's Sine wave: from a soft bell to a bright, glassy tone. Osc 2's pitch sets the timbre (the same pitch for an electric piano, higher for bells). Route an envelope or velocity to it in the mod matrix so notes start bright and mellow out."
         }
       ],
-      "info": "Two oscillators plus a sub an octave below and noise. Osc 2 can be detuned against Osc 1 for a thicker sound, or modulate it (FM). Osc 1's Organ wave is a tonewheel organ: set its drawbars in the Organ panel."
+      "info": "Two oscillators plus a sub an octave below and noise. Osc 2 can be detuned against Osc 1 for a thicker sound, or modulate it (FM). Osc 1's Organ wave is a tonewheel organ: set its drawbars in the Organ panel.",
+      "advanced": [
+        "osc1.pw",
+        "osc2.fine",
+        "drift",
+        "fm.amount"
+      ]
     },
     {
       "title": "Organ",
@@ -108,14 +114,27 @@
           "param": "filter.velocity",
           "label": "Velocity"
         }
+      ],
+      "advanced": [
+        "filter.drive",
+        "filter.keytrack",
+        "filter.velocity"
       ]
     },
     {
-      "kit": "env1"
+      "kit": "env1",
+      "advanced": [
+        "env1.velocity",
+        "env1.relVel"
+      ]
     },
     {
       "kit": "env2",
-      "title": "Filter envelope"
+      "title": "Filter envelope",
+      "advanced": [
+        "env2.velocity",
+        "env2.relVel"
+      ]
     },
     {
       "title": "EQ",
@@ -241,7 +260,13 @@
     },
     {
       "kit": "voices",
-      "collapsed": true
+      "collapsed": true,
+      "advanced": [
+        "unisonDetune",
+        "unisonSpread",
+        "bendRange",
+        "sk.halfPedal"
+      ]
     },
     {
       "tabs": [

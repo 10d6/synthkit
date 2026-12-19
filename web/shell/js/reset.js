@@ -19,6 +19,7 @@ class SkResets {
     this.savedKey = undefined;
     this.saved = null;
     this.buttons = new Set();
+    this.watchers = new Set();   // called after each refresh (a panel's Advanced switch)
     this.queued = false;
     Model.create(app.wasm, { quiet: true }).then((s) => {
       this.scratch = s;
@@ -101,6 +102,17 @@ class SkResets {
     if (m.history) m.history.batch(label, run); else run();
   }
 
+  // Which of these parameters differ from where a reset would take them:
+  // the loaded preset, or the defaults when the sound isn't one of them.
+  changedParams(ids) {
+    if (!this.defaults) return [];
+    const st = this.savedState() || this.defaults;
+    return ids.filter((id) => this.differs({ params: [id] }, st));
+  }
+
+  // fn() runs after every refresh, while it returns true (false drops it).
+  watch(fn) { this.watchers.add(fn); fn(); }
+
   presetName() { const c = this.app.presets && this.app.presets.current; return c ? c.name : ""; }
 
   // The button for one group; title is the panel's name. group.custom may be
@@ -162,5 +174,6 @@ class SkResets {
       if (b.isConnected) b.skMounted = true;
       this.update(b);
     }
+    for (const fn of this.watchers) if (fn() === false) this.watchers.delete(fn);
   }
 }
