@@ -7680,6 +7680,50 @@ class MultiEqPanel {
 // The strip's settings: the patch's own parameters (API.md \u00a73), so a voice
 // keeps them when it's saved, loaded or added from a preset.
 const SK_STRIP = { volume: "master", pan: "sk.pan", transpose: "sk.transpose", scale: "sk.scale", key: "sk.scaleKey", interval: "sk.interval", counter: "sk.counter", tune: "sk.a4" };
+// What a voice in a multi keeps when its picker swaps it for another preset
+// (API.md \u00a75b): its place in the mix and its part in the music. `master` is
+// kept apart (skKeepOnSwap): as the voice's change from its preset's level.
+const SK_KEEP_ON_SWAP = ["sk.pan", "sk.a4", "sk.transpose", "sk.scale", "sk.scaleKey", "sk.interval", "sk.counter",
+  "sk.echo", "sk.echoRepeats", "sk.echoDecay", "sk.echoDry", "sk.echoClimb"];
+
+// `patch` (a copy of the preset going in) with voice `old`'s settings kept
+// (SK_KEEP_ON_SWAP). Patches leave out values at their defaults, so a setting
+// the old voice leaves out is left out of the new one too. The volume keeps
+// the voice's change from the level of the preset it came from (`oldPreset`,
+// null if unknown: then the volume itself is kept), so a quiet preset going
+// in stays as much quieter as it was made, within `master`'s range.
+function skKeepOnSwap(patch, old, oldPreset, masterInfo) {
+  const from = (old && old.params) || {};
+  const to = (patch.params = { ...(patch.params || {}) });
+  for (const id of SK_KEEP_ON_SWAP) {
+    if (id in from) to[id] = from[id]; else delete to[id];
+  }
+  const def = masterInfo ? masterInfo.def : 0;
+  const lo = masterInfo ? masterInfo.min : -60, hi = masterInfo ? masterInfo.max : 6;
+  const lvl = (p) => { const v = p && p.params ? Number(p.params.master) : NaN; return Number.isFinite(v) ? v : def; };
+  let v = lvl(old);
+  if (oldPreset && v > lo) v = Math.min(hi, Math.max(lo, lvl(patch) + (v - lvl(oldPreset))));
+  if (Math.abs(v - def) < 1e-9) delete to.master; else to.master = v;
+  return patch;
+}
+// Whether two patches differ in what a swap keeps (with `master`); a value
+// left out is the parameter's default (`params`: the model's parameter list).
+function skStripDiffers(a, b, params) {
+  const pa = (a && a.params) || {}, pb = (b && b.params) || {};
+  for (const id of ["master", ...SK_KEEP_ON_SWAP]) {
+    const info = params.find((q) => q.id === id);
+    if (!info) continue;
+    const va = Number(id in pa ? pa[id] : info.def), vb = Number(id in pb ? pb[id] : info.def);
+    if (Math.abs(va - vb) > 1e-6 * Math.max(1, Math.abs(va), Math.abs(vb))) return true;
+  }
+  return false;
+}
+// The patch without what a swap keeps (with `master`).
+function skSoundOf(patch) {
+  const params = { ...((patch && patch.params) || {}) };
+  for (const id of ["master", ...SK_KEEP_ON_SWAP]) delete params[id];
+  return { ...patch, params };
+}
 const SK_KEY_NAMES = ["C", "C\u266f", "D", "E\u266d", "E", "F", "F\u266f", "G", "A\u266d", "A", "B\u266d", "B"];
 
 // The multi's key (API.md \u00a75b), from its layout: { scale (index, 0 none), key }.
@@ -8078,7 +8122,9 @@ class Rack {
 
   // ---- which voices are kept as they are ---------------------------------------------
 
-  sigOf(p, ms = this.model.multiSave()) { const pt = (ms.parts || [])[p]; return pt && pt.patch ? JSON.stringify(pt.patch) : ""; }
+  // A voice's sound, leaving out what a swap keeps (SK_KEEP_ON_SWAP, the
+  // volume): changes to those aren't lost by replacing it, so no need to ask.
+  sigOf(p, ms = this.model.multiSave()) { const pt = (ms.parts || [])[p]; return pt && pt.patch ? JSON.stringify(skSoundOf(pt.patch)) : ""; }
   keep(p) { const s = this.sigOf(p); if (s) this.kept.add(s); }
   // Every voice as it is now (the multi, or the one preset, was just saved).
   keepAll() { const ms = this.model.multiSave(); (ms.parts || []).forEach((_, p) => this.kept.add(this.sigOf(p, ms))); }
@@ -8114,25 +8160,32 @@ class Rack {
   }
 
   // The picker under a voice's name: voice p plays preset `entry` instead.
-  // Its zones, mute and solo stay; everything in the patch (volume, pan,
-  // transpose\u2026) is the preset's. One undo step; the open voice stays open.
+  // Its zones, mute, solo and send stay, and so do its volume, pan, tune,
+  // transpose, scale and key, interval, counter and echo (skKeepOnSwap); the
+  // rest of the sound is the preset's. One undo step; the open voice stays
+  // open. The voice shows as changed if what it kept differs from the preset.
   async pickVoice(p, entry) {
     const m = this.model, n = this.parts;
     if (!this.multi || p < 0 || p >= n || !entry) return false;
     if (!(await this.confirmReplace(p))) return false;
-    const patch = JSON.parse(JSON.stringify(entry.patch || { synth: m.info.synth.id, name: entry.name, params: {} }));
+    const fresh = JSON.parse(JSON.stringify(entry.patch || { synth: m.info.synth.id, name: entry.name, params: {} }));
     const pr = this.app.presets;
     const currents = { ...pr.currents, [pr.shownPart]: pr.current };
     const dirty = m.dirtyParts.slice(0, n);
     const was = m.part, edited = m.lastEdited;
     const ms = m.multiSave();
+    const oldPreset = pr.find(currents[p]);
+    const masterInfo = m.params.find((q) => q.id === "master");
+    const patch = skKeepOnSwap(JSON.parse(JSON.stringify(fresh)), ms.parts[p] && ms.parts[p].patch,
+      oldPreset && oldPreset.patch, masterInfo);
+    const kept = skStripDiffers(patch, fresh, m.params);
     ms.parts[p] = { ...ms.parts[p], patch };
     this.busy = true;
     const res = m.loadMulti(ms, { label: `replacing voice ${p + 1} with \u201c${entry.name}\u201d` });
     this.busy = false;
     if (!res.ok) { this.app.toast(`Couldn't load "${entry.name}": ${res.error}`, "error"); return false; }
     for (const w of res.warnings || []) this.app.toast(`${entry.name}: ${w}`, "warn");
-    dirty[p] = false;
+    dirty[p] = kept;
     m.dirtyParts = dirty;
     m.lastEdited = edited === p ? -1 : edited;
     this.keep(p);
