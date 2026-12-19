@@ -1292,7 +1292,7 @@ whether or not it's selected. Clicking a tab **selects** the voice: its tab
 is lit (the others are darker) and joins its page on the right, both tinted
 in the voice's colour; the tab's controls stay where they are. The page has
 the voice's **strip** (a
-picker, ‹ the presets ›, *Save as new voice…*, *Own FX* and ×, and under
+picker, ‹ the presets ›, *Save as new voice…*, *Duplicate*, *Own FX* and ×, and under
 them *Transpose*, *Scale* and key, *Interval* and *Echo*) above the synth's panels.
 *Echo* is the time (*Off* first), and once it's on, the repeats (×1…×8),
 the decay (dB), and *Dry* and *Climb* (§4).
@@ -1307,8 +1307,14 @@ another voice layered over its keys (its **default zone**: the preset's
 `"zone"`, else `synth.json`'s `defaultZone`, else the whole keyboard), as
 **voice 1**, selected: the newest voice is at the top and the others move
 down a place. × removes the selected voice, and the ones after it move up a
-place; the last voice can't be removed. (In a plugin, host automation of part
-*n* stays with the place: see *In the plugin*.) A voice in a multi is **the
+place; the last voice can't be removed. **Duplicate** adds a copy of the
+selected voice as it is now, right below it, selected: the patch with any
+unsaved edits, its *Send*, *Own FX*, mute and Linked opt-outs (not solo), a
+copy of each of its zones (so it layers over the same keys, about 6 dB
+louder together), and its name, preset and changed mark. The voices after it
+move down a place. One undo step; off with 8 voices (`kMaxParts`), and
+refused if the copied zones would pass 64 (`kMaxZones`). (In a plugin, host
+automation of part *n* stays with the place: see *In the plugin*.) A voice in a multi is **the
 multi's own**: it holds a copy of the patch, not a link to the preset it came
 from, so editing it changes only that multi, and *Save* keeps it with the
 multi. Nothing else (another multi, the preset) changes. The strip's picker

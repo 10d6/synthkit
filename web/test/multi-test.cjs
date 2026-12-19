@@ -341,6 +341,38 @@ async function main() {
       window.synthkit.model.dirtyParts[0] === false, lv.pad), "an untouched voice swapped takes the preset's own level, and isn't marked changed");
     await ev(() => window.synthkit.model.history.undo());
   }
+  // ---- Duplicate (the voice strip) ----------------------------------------------------------------
+  {
+    const depth = await ev(() => window.synthkit.model.history.undoStack.length);
+    const before = await ev(() => { const m = window.synthkit.model, l = m.layout();
+      return { n: l.parts.length, names: l.parts.map((_, k) => m.nameOf(k)), zones: l.zones }; });
+    await ev(() => { const m = window.synthkit.model; m.setIn(0, "filter.cutoff", 777, "ui"); window.synthkit.app.rack.setFlag(0, "solo"); window.synthkit.app.rack.setFlag(0, "mute"); });
+    check(await ev(() => !!document.querySelector(".voice-strip .voice-duplicate") && !document.querySelector(".voice-strip .voice-duplicate").disabled),
+      "the selected voice's strip has Duplicate");
+    await page.click(".voice-strip .voice-duplicate");
+    await page.waitForTimeout(100);
+    const after = await ev(() => { const m = window.synthkit.model, l = m.layout();
+      return { n: l.parts.length, part: m.part, names: l.parts.map((_, k) => m.nameOf(k)), zones: l.zones, flags: l.parts.map((q) => [!!q.mute, !!q.solo]),
+        cut: m.getIn(1, "filter.cutoff"), dirty: m.dirtyParts.slice(0, l.parts.length), tabs: document.querySelectorAll(".voice-tab").length }; });
+    const strip = (zs, k) => JSON.stringify(zs.filter((z) => z.part === k).map(({ part, ...z }) => z));
+    check(after.n === before.n + 1 && after.tabs === after.n && after.part === 1 && after.names[1] === before.names[0] &&
+      JSON.stringify(after.names.slice(2)) === JSON.stringify(before.names.slice(1)),
+      "Duplicate adds a copy of the voice right below it, with its name, and selects it; the voices after it move down", after);
+    check(Math.abs(after.cut - 777) < 1 && after.dirty[1] === true, "…with its unsaved edits, and marked changed as the original is", after);
+    check(after.flags[1][0] === true && after.flags[1][1] === false && after.flags[0][1] === true, "…muted as it is, but not soloed", after.flags);
+    check(strip(after.zones, 1) === strip(before.zones, 0) && strip(after.zones, 0) === strip(before.zones, 0) &&
+      before.names.slice(1).every((_, k) => strip(after.zones, k + 2) === strip(before.zones, k + 1)),
+      "…with a copy of each of its zones; the other voices keep theirs", { before: before.zones, after: after.zones });
+    await ev(() => window.synthkit.model.history.undo());
+    check(await ev((n) => window.synthkit.model.layout().parts.length === n && Math.abs(window.synthkit.model.getIn(0, "filter.cutoff") - 777) < 1, before.n),
+      "duplicating is one undo step");
+    for (let k = before.n; k < await ev(() => window.synthkit.model.maxParts); k++) await page.click(".voice-strip .voice-duplicate");
+    await page.waitForTimeout(100);
+    check(await ev(() => window.synthkit.model.layout().parts.length === window.synthkit.model.maxParts && document.querySelector(".voice-strip .voice-duplicate").disabled),
+      "Duplicate is off once the sound has as many voices as it can");
+    while (await ev(() => window.synthkit.model.history.undoStack.length) > depth) await ev(() => window.synthkit.model.history.undo());
+    check(await ev((n) => window.synthkit.model.layout().parts.length === n && !window.synthkit.model.layout().parts[0].solo, before.n), "…and undo goes back through all of it");
+  }
   await ev(() => { delete window.synthkit.app.sound.userMultis["Kept voices"]; const p = window.synthkit.app.presets.user; delete p["Warm Pad 2"]; });
   await ev(() => window.synthkit.model.history.undo());
   check((await rackState()).tabs === 1, "adding a voice is one undo step");

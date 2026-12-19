@@ -753,6 +753,8 @@ button, input, select { font: inherit; color: inherit; }
 .voice-save-copy { font-size: 12px; color: var(--ink-soft); padding: 4px 8px; margin-left: 4px; }
 .voice-save-copy:hover { color: var(--ink); }
 .strip-spacer { flex: 1; }
+.voice-duplicate { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-soft); padding: 4px 8px; }
+.voice-duplicate:hover:not(:disabled) { color: var(--ink); }
 .voice-remove { display: inline-flex; align-items: center; justify-content: center; color: var(--ink-soft); }
 .voice-remove:hover:not(:disabled) { color: var(--error); }
 /* Keyswitches (API.md §4): tinted on the keyboard, a band on the zone map */
