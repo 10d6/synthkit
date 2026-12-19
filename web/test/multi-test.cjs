@@ -265,6 +265,7 @@ async function main() {
   const pickSel = ".voice-strip .voice-pick-select";
   const pickOpt = (name) => ev(([q, name]) => [...document.querySelector(q).options].find((o) => o.textContent === name).value, [pickSel, name]);
   const zones0 = await ev(() => JSON.stringify(window.synthkit.model.layout().zones));
+  const cut0 = await ev(() => window.synthkit.model.getIn(0, "filter.cutoff"));
   // Kept as it is (it's the preset it came from, and a copy was just saved): no question.
   await page.selectOption(pickSel, await pickOpt("Warm Pad"));
   await page.waitForTimeout(100);
@@ -277,13 +278,13 @@ async function main() {
   await ev(() => window.synthkit.model.history.undo());
   check(await ev(() => window.synthkit.model.nameOf(0)) === "Warm Pad", "replacing a voice is one undo step");
   // Changed, and kept nowhere: it asks to save it as a new voice.
-  await ev(() => window.synthkit.model.setIn(0, "sk.transpose", -12, "ui"));
+  await ev(() => window.synthkit.model.setIn(0, "filter.cutoff", 500, "ui"));
   await page.selectOption(pickSel, await pickOpt("Mono Bass"));
   await page.waitForSelector(".sk-dialog");
   check(await ev(() => [...document.querySelectorAll(".sk-dialog button")].map((b) => b.textContent).join()) === "Cancel,Don't save,Save as new voice",
     "replacing a changed voice asks: Cancel, Don't save, Save as new voice");
   await page.click(".sk-dialog button[data-value=cancel]");
-  check(await ev((q) => window.synthkit.model.getIn(0, "sk.transpose") === -12 && document.querySelector(q).selectedOptions[0].textContent === "Warm Pad", pickSel),
+  check(await ev((q) => Math.abs(window.synthkit.model.getIn(0, "filter.cutoff") - 500) < 1 && document.querySelector(q).selectedOptions[0].textContent === "Warm Pad", pickSel),
     "Cancel keeps the voice and its changes");
   await page.selectOption(pickSel, await pickOpt("Mono Bass"));
   await page.waitForSelector(".sk-dialog");
@@ -292,15 +293,15 @@ async function main() {
   check(await ev(() => document.querySelector(".sk-dialog .sk-field").value) === "Warm Pad 2", "Save as new voice asks for the copy's name");
   await page.keyboard.press("Enter");
   await page.waitForTimeout(100);
-  check(await ev(() => window.synthkit.app.presets.user["Warm Pad 2"].params["sk.transpose"] === -12 && window.synthkit.model.nameOf(0) === "Mono Bass"),
+  check(await ev(() => Math.abs(window.synthkit.app.presets.user["Warm Pad 2"].params["filter.cutoff"] - 500) < 1 && window.synthkit.model.nameOf(0) === "Mono Bass"),
     "…saves the changed voice as a preset, then replaces it");
   await ev(() => window.synthkit.model.history.undo());
-  check(await ev(() => window.synthkit.model.getIn(0, "sk.transpose")) === -12, "undo brings the changed voice back");
+  check(Math.abs(await ev(() => window.synthkit.model.getIn(0, "filter.cutoff")) - 500) < 1, "undo brings the changed voice back");
   await page.selectOption(pickSel, await pickOpt("Mono Bass"));
   await page.waitForTimeout(100);
   check(await ev(() => !document.querySelector(".sk-dialog") && window.synthkit.model.nameOf(0) === "Mono Bass"), "a voice saved as a new voice doesn't ask");
   await ev(() => window.synthkit.model.history.undo());
-  await ev(() => window.synthkit.model.setIn(0, "sk.pan", -0.5, "ui"));
+  await ev(() => window.synthkit.model.setIn(0, "filter.reso", 0.5, "ui"));
   await page.selectOption(pickSel, await pickOpt("Mono Bass"));
   await page.waitForSelector(".sk-dialog");
   await page.click(".sk-dialog button[data-value=discard]");
@@ -311,8 +312,35 @@ async function main() {
   await page.waitForTimeout(100);
   check(await ev(() => !document.querySelector(".sk-dialog") && window.synthkit.model.nameOf(0) === "Mono Bass"), "a voice saved with the multi as it is doesn't ask");
   await ev(() => window.synthkit.model.history.undo());
-  for (let k = 0; k < 3; k++) await ev(() => window.synthkit.model.history.undo());   // the pan and transpose edits, and the first pick
-  check(await ev(() => window.synthkit.model.nameOf(0) === "Mono Bass" && window.synthkit.model.getIn(0, "sk.transpose") === 0), "…and undo goes back through all of it");
+  for (let k = 0; k < 3; k++) await ev(() => window.synthkit.model.history.undo());   // the resonance and cutoff edits, and the first pick
+  check(await ev((c) => window.synthkit.model.nameOf(0) === "Mono Bass" && window.synthkit.model.getIn(0, "filter.cutoff") === c, cut0), "…and undo goes back through all of it");
+  // A swap keeps the voice's strip: pan, tune, transpose, scale and key,
+  // interval, echo, and its volume as a change from its preset's level.
+  {
+    const near = (a, b) => Math.abs(a - b) < 1e-3;
+    const depth = await ev(() => window.synthkit.model.history.undoStack.length);
+    const strip = { "sk.pan": -0.4, "sk.a4": 442, "sk.transpose": -12, "sk.scale": 2, "sk.scaleKey": 9, "sk.interval": 2, "sk.echo": 6, "sk.echoRepeats": 3, "master": -6 };
+    await ev((st) => { for (const [id, v] of Object.entries(st)) window.synthkit.model.setIn(0, id, v, "ui"); }, strip);
+    const lv = await ev(() => { const pr = window.synthkit.app.presets, f = (n) => pr.entries().find((e) => e.kind === "factory" && e.name === n).patch.params;
+      return { bass: f("Mono Bass").master ?? 0, pad: f("Warm Pad").master ?? 0, padCut: f("Warm Pad")["filter.cutoff"] }; });
+    await page.selectOption(pickSel, await pickOpt("Warm Pad"));
+    await page.waitForTimeout(100);
+    const got = await ev((ids) => Object.fromEntries(ids.map((id) => [id, window.synthkit.model.getIn(0, id)])), [...Object.keys(strip), "filter.cutoff"]);
+    check(await ev(() => !document.querySelector(".sk-dialog") && window.synthkit.model.nameOf(0) === "Warm Pad"),
+      "changes only to what a swap keeps don't ask before replacing the voice");
+    check(Object.keys(strip).filter((id) => id !== "master").every((id) => near(got[id], strip[id])),
+      "the new preset keeps the voice's pan, tune, transpose, scale and key, interval and echo", got);
+    check(near(got.master, lv.pad + (strip.master - lv.bass)) && near(got["filter.cutoff"], lv.padCut),
+      "…keeps its volume as a change from its preset's level, and takes the rest of the sound from the preset", { got, lv });
+    check(await ev(() => window.synthkit.model.dirtyParts[0] === true), "…and shows as changed from the preset");
+    while (await ev(() => window.synthkit.model.history.undoStack.length) > depth) await ev(() => window.synthkit.model.history.undo());
+    check(await ev(() => window.synthkit.model.nameOf(0) === "Mono Bass" && window.synthkit.model.getIn(0, "sk.transpose") === 0), "undo goes back to the voice as it was");
+    await page.selectOption(pickSel, await pickOpt("Warm Pad"));
+    await page.waitForTimeout(100);
+    check(await ev((pad) => window.synthkit.model.nameOf(0) === "Warm Pad" && Math.abs(window.synthkit.model.getIn(0, "master") - pad) < 1e-3 &&
+      window.synthkit.model.dirtyParts[0] === false, lv.pad), "an untouched voice swapped takes the preset's own level, and isn't marked changed");
+    await ev(() => window.synthkit.model.history.undo());
+  }
   await ev(() => { delete window.synthkit.app.sound.userMultis["Kept voices"]; const p = window.synthkit.app.presets.user; delete p["Warm Pad 2"]; });
   await ev(() => window.synthkit.model.history.undo());
   check((await rackState()).tabs === 1, "adding a voice is one undo step");

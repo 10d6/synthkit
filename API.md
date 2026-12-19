@@ -1120,7 +1120,8 @@ parts in use are `layout().parts`; the others are idle and cost almost
 nothing. Each part has mute and solo. Its level, pan, transpose and scale are
 its patch's (`master`, `sk.pan`, `sk.transpose`, `sk.scale`, `sk.scaleKey`:
 §3, §4), so they go with the patch: a preset brings them into the multi, and
-a part saved as a preset keeps them. Zones still match the key played, not the
+a part saved as a preset keeps them. (The page keeps them, with the rest of a
+voice's strip, when a voice is swapped for another preset: *In the page*.) Zones still match the key played, not the
 note it moves to; a zone's own `transpose` comes first, then the part's.
 The mix goes through one limiter, as an engine's own does; the parts' limiters
 are off. All parts follow the same transport.
@@ -1311,11 +1312,19 @@ place; the last voice can't be removed. (In a plugin, host automation of part
 multi's own**: it holds a copy of the patch, not a link to the preset it came
 from, so editing it changes only that multi, and *Save* keeps it with the
 multi. Nothing else (another multi, the preset) changes. The strip's picker
-swaps the voice for another preset, keeping its zones, mute and solo (the
-volume, pan, transpose and so on are the new preset's, as they're its
-patch's); one undo step. A voice whose changes are kept nowhere (not as the
+swaps the voice for another preset and keeps the voice's place in the
+multi: its zones, mute, solo and *Send*, and its *Pan*, *Tune*, *Transpose*,
+*Scale* and key, *Interval* (and counter-voice) and *Echo* (`sk.pan`,
+`sk.a4`, `sk.transpose`, `sk.scale`, `sk.scaleKey`, `sk.interval`,
+`sk.counter`, `sk.echo…`). Its *Volume* keeps the change you made from its
+preset's level: a voice turned 4 dB down stays 4 dB under the new preset's
+own level (a voice whose preset isn't known keeps its volume as it is; one
+that's off stays off). The rest of the sound is the new preset's. The voice
+shows as changed when what it kept differs from the preset. One undo step.
+(Picking a sound in the sound menu, *Add voice* and loading a multi still
+take everything from the preset or multi.) A voice whose changes are kept nowhere (not as the
 multi was loaded or last saved, not as the preset it came from, not as a
-saved copy) asks first: *Save as new voice*, *Don't save* or *Cancel* (with
+saved copy; changes to what a swap keeps don't count) asks first: *Save as new voice*, *Don't save* or *Cancel* (with
 *Don't ask again*, the same preference as for sounds). *Save as new voice*
 keeps a copy of the voice as it is now as one of your presets (a name and a
 category; a name already taken by a preset gets a number after it: "Warm Pad

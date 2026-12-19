@@ -47,6 +47,7 @@ struct Zone {
 
 // A part's level, pan, transpose and scale are its patch's (master, sk.pan,
 // sk.transpose, sk.scale, sk.scaleKey: API.md §3), so they go with the patch.
+// (The page keeps them when a voice is swapped for another preset: API.md §5b.)
 struct PartSettings {
   bool mute = false, solo = false;
   float sendDb = 0;      // its send to the shared bus, post-fader (-120 = none … +6)
