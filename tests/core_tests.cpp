@@ -2893,6 +2893,99 @@ TEST(multi_scale_snaps_to_nearest) {
   CHECK(r.active(0) == 0);
 }
 
+// sk.counter's chooser: consonances on its side, in the key, no parallel 5ths
+// or octaves, and mostly contrary or oblique motion against a moving line.
+TEST(counter_step_rules) {
+  const int major = multiScaleIndex("Major");
+  // Every note against an ascending C major scale, below it: a line of its own.
+  {
+    CounterState st;
+    std::vector<int> line;
+    for (int k : {60, 62, 64, 65, 67, 69, 71, 72}) line.push_back(counterStep(k, -1, major, 0, st));
+    CHECK((line == std::vector<int>{48, 47, 48, 57, 55, 53, 55, 60}));   // C B C A G F G C: the tonic first and last
+  }
+  // A bass's cadence: the 2nd degree over V, then the tonic over I (the
+  // Walk, as the Pluck counterpoint multi plays it, an octave down).
+  {
+    CounterState st;
+    std::vector<int> line;
+    for (int k : {64, 67, 69, 67, 64, 62, 60, 62, 64, 64, 65, 67, 69, 67, 65, 64, 72, 71, 69, 67, 69, 65, 64, 62, 64, 67, 65, 62, 60})
+      line.push_back(counterStep(k - 12, -1, major, 0, st));
+    CHECK(line[line.size() - 2] == 43 && line.back() == 36);   // G2 under D, C2 under C
+  }
+  // Above: over the tonic it takes the tonic (an octave) when it can.
+  {
+    CounterState st;
+    int last = 0;
+    for (int k : {64, 65, 67, 65, 64, 62, 60}) last = counterStep(k, 1, major, 0, st);
+    CHECK(last == 72);
+  }
+  // Random melodies (steps and leaps), above and below, in three keys.
+  uint32_t seed = 12345;
+  auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return static_cast<int>((seed >> 8) % static_cast<uint32_t>(n)); };
+  auto consonant = [](int semis) { return semis == 3 || semis == 4 || semis == 7 || semis == 8 || semis == 9 || semis == 12 || semis == 15 || semis == 16; };
+  int moves = 0, contraryOrOblique = 0;
+  for (int trial = 0; trial < 300; ++trial) {
+    const int side = trial % 2 ? 1 : -1, key = trial % 3 * 5;   // C, F, Bb
+    CounterState st;
+    int note = multiScaleSnap(60 + rnd(12), major, key), prevNote = -1, prevCp = -1;
+    for (int i = 0; i < 24; ++i) {
+      const int cp = counterStep(note, side, major, key, st);
+      const int semis = (cp - note) * side;
+      CHECK(consonant(semis));
+      CHECK(multiScaleSnap(cp, major, key) == cp);
+      if (prevNote >= 0 && note != prevNote) {
+        const int was = std::abs(prevCp - prevNote) % 12, now = std::abs(cp - note) % 12;
+        const bool similar = cp != prevCp && (cp > prevCp) == (note > prevNote);
+        CHECK(!(similar && was == now && (now == 0 || now == 7)));   // no parallel octaves or 5ths
+        ++moves;
+        if (!similar) ++contraryOrOblique;
+      }
+      prevNote = note;
+      prevCp = cp;
+      note = multiScaleStep(note, rnd(5) == 0 ? rnd(9) - 4 : rnd(2) ? 1 : -1, major, key);
+      note = std::clamp(note, 48, 84);
+    }
+  }
+  CHECK(contraryOrOblique * 10 >= moves * 6);   // most of the time
+  // The same state and keys: the same line.
+  CounterState a, b;
+  for (int k : {62, 65, 64, 62, 67}) CHECK(counterStep(k, 1, major, 0, a) == counterStep(k, 1, major, 0, b));
+}
+
+// sk.counter in a multi: a voice plays the counter-line to the keys in the
+// multi's key, and every note-off finds its note.
+TEST(counter_in_multi) {
+  MultiRig r(2);
+  MultiLayout l;
+  l.parts = 2;
+  l.zones = {zone(0, 0, 127), zone(1, 0, 127)};
+  l.master.scale = multiScaleIndex("Major");
+  r.m->setLayout(l);
+  auto& p = r.m->part(1).params();
+  p.set(p.find("sk.counter"), 2);                 // Below
+  p.set(p.find("sk.interval"), 4);                // ignored while the counter plays
+  gLog.starts.clear();
+  for (int k : {60, 62, 64, 65}) { r.run(4000, {{0, on(k)}}); r.run(4000, {{0, off(k)}}); }
+  std::vector<int> part1;
+  for (auto& st : gLog.starts) if (st.note < 60) part1.push_back(st.note);
+  CHECK((part1 == std::vector<int>{48, 47, 48, 57}));   // C B C A below C D E F
+  r.run(96000);
+  CHECK(r.active(0) == 0 && r.active(1) == 0);
+  // Held keys over each other, and all notes off starts a new line.
+  for (int i = 0; i < 12; ++i) r.run(1000, {{0, on(60 + i % 5)}, {800, off(60 + (i + 3) % 5)}});
+  r.m->allNotesOff();
+  r.run(96000);
+  CHECK(r.active(0) == 0 && r.active(1) == 0);
+  gLog.starts.clear();
+  r.run(4000, {{0, on(60)}});
+  bool fresh = false;
+  for (auto& st : gLog.starts) fresh |= st.note == 48;   // the same first note as before
+  CHECK(fresh);
+  r.run(96000, {{0, off(60)}});
+  CHECK(r.active(1) == 0);
+}
+
 // sk.interval: steps along a scale, so a third is major or minor as the key
 // has it there; a key outside the scale moves as far as the note it snaps to.
 TEST(multi_scale_steps) {

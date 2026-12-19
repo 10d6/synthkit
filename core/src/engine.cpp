@@ -324,7 +324,9 @@ struct Core {
   std::vector<std::unique_ptr<CustomSlotBase>> customs;
 
   int pMaster = -1, pVoiceMode = -1, pGlide = -1, pBend = -1, pUnison = -1, pUniDetune = -1, pUniSpread = -1, pA4 = -1;
-  int pPan = -1, pTranspose = -1, pScale = -1, pScaleKey = -1, pInterval = -1;
+  int pPan = -1, pTranspose = -1, pScale = -1, pScaleKey = -1, pInterval = -1, pCounter = -1;
+  // sk.counter: the line played against the keys so far (counterStep).
+  CounterState counter;
   std::atomic<bool> fxBypass{false};       // the A/B bypass (setFxBypass)
   int multiScale = 0, multiScaleKey = 0;   // a Multi's key (setMultiKey): for sk.interval when sk.scale is Chromatic
   // Echo (sk.echo…, API.md §4): the patch's keys again, later, after the
@@ -350,6 +352,12 @@ struct Core {
   // two keys share (a scale sends both to it) stops with the last of them.
   std::vector<int8_t> keyNote = std::vector<int8_t>(16 * 128, -1);
   std::vector<uint8_t> noteKeys = std::vector<uint8_t>(16 * 128, 0);
+  // A key struck again while down (as a sequencer can), each press with its
+  // own note-off: how many presses of each key are down, and how many
+  // note-ons each note has had without a note-off, so the last key to let a
+  // note go closes every one of them.
+  std::vector<uint8_t> keyPresses = std::vector<uint8_t>(16 * 128, 0);
+  std::vector<uint8_t> noteOpen = std::vector<uint8_t>(16 * 128, 0);
   struct EnvP { int a, d, s, r, vel, relVel; };
   int pHalfPedal = -1;
   std::vector<EnvP> envP;
@@ -571,6 +579,7 @@ struct Core {
       pScale = b.count(); b.addKit("sk.scale").name("Scale").choices(scales).group("Tuning");
       pScaleKey = b.count(); b.addKit("sk.scaleKey").name("Scale Key").choices({"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}).group("Tuning");
       pInterval = b.count(); b.addKit("sk.interval").name("Interval").range(-14, 14).integer().def(0).unit("steps").group("Tuning");
+      pCounter = b.count(); b.addKit("sk.counter").name("Counter").choices({"Off", "Above", "Below"}).group("Tuning");
     }
     {
       std::vector<std::string> times{"Off"};
@@ -1142,8 +1151,11 @@ struct Core {
     const bool on = e.isNoteOn(), off = e.isNoteOff();
     if (!on && !off && e.type != MidiEvent::Type::PolyPressure) return true;
     const int ch = e.channel & 15;
-    int8_t& kn = keyNote[static_cast<std::size_t>(ch * 128 + (e.note & 127))];
+    const std::size_t ki = static_cast<std::size_t>(ch * 128 + (e.note & 127));
+    int8_t& kn = keyNote[ki];
+    uint8_t& presses = keyPresses[ki];
     auto keysOn = [&](int note) -> uint8_t& { return noteKeys[static_cast<std::size_t>(ch * 128 + (note & 127))]; };
+    auto open = [&](int note) -> uint8_t& { return noteOpen[static_cast<std::size_t>(ch * 128 + (note & 127))]; };
     if (e.type == MidiEvent::Type::PolyPressure) {
       if (kn >= 0) e.note = kn;
       else e.note = mapNote(e.note);
@@ -1152,39 +1164,67 @@ struct Core {
     if (off) {
       if (kn < 0) return true;           // pressed before anything was remembered: as it is
       const int note = kn;
-      kn = -1;
       uint8_t& h = keysOn(note);
+      uint8_t& o = open(note);
+      if (presses > 1) {
+        // Another press of this key is still down: this note-off goes to its
+        // note as the key's own would (either one ends a doubled press),
+        // unless another key shares the note or it has had its note-offs.
+        --presses;
+        if (h > 1 || o == 0) return false;
+        --o;
+        e.note = note;
+        return true;
+      }
+      kn = -1;
+      presses = 0;
       if (h > 0) --h;
-      if (h > 0) return false;           // another key still holds this note
+      if (h > 0 || o == 0) return false;   // another key still holds this note, or it has ended
+      // The last key on it: a note-off for every note-on it still has open
+      // (a key struck twice, or keys that shared it, may have left several).
+      while (o > 1) pushInput(e, note, n);
+      o = 0;
       e.note = note;
       return true;
     }
-    const int note = mapNote(e.note);
+    const int note = counterOn() ? counterNote(e.note, strongBeat(e.beat)) : mapNote(e.note);
     if (kn >= 0) {
       // The same key again before its note-off: the engine deals with that
       // (a re-press, or the same press arriving twice), as without a map.
-      if (kn == note) { e.note = note; return true; }
-      // The settings changed while it was held: let its old note go.
+      if (kn == note) {
+        if (presses < 255) ++presses;
+        uint8_t& o = open(note);
+        if (o < 255) ++o;
+        e.note = note;
+        return true;
+      }
+      // The settings changed while it was held (or the counter-voice moved):
+      // let its old note go, with all its note-offs, unless another key holds it.
       const int old = kn;
       uint8_t& h = keysOn(old);
       if (h > 0) --h;
-      if (h == 0) pushInput(e, old, n);
+      if (h == 0) while (open(old) > 0) pushInput(e, old, n);
     }
     uint8_t& h = keysOn(note);
-    if (h > 0) pushInput(e, note, n);    // another key is sounding it: retrigger
+    if (h > 0 && open(note) > 0) pushInput(e, note, n);    // another key is sounding it: retrigger
     if (h < 255) ++h;
+    uint8_t& o = open(note);
+    if (o < 255) ++o;
     kn = static_cast<int8_t>(note);
+    if (presses < 255) ++presses;
     e.note = note;
     return true;
   }
-  // A note-off ahead of `like`, for the note given.
+  // A note-off ahead of `like`, for the note given (one of its note-ons closed).
   void pushInput(const MidiEvent& like, int note, int) {
+    uint8_t& o = noteOpen[static_cast<std::size_t>((like.channel & 15) * 128 + (note & 127))];
+    if (o > 0) --o;
     if (inCount >= static_cast<int>(inEv.size())) { statDropped.fetch_add(1); return; }
-    MidiEvent o = like;
-    o.type = MidiEvent::Type::NoteOff;
-    o.vel = 0;
-    o.note = note;
-    inEv[static_cast<std::size_t>(inCount++)] = o;
+    MidiEvent off = like;
+    off.type = MidiEvent::Type::NoteOff;
+    off.vel = 0;
+    off.note = note;
+    inEv[static_cast<std::size_t>(inCount++)] = off;
   }
   int mapNote(int key) const {
     // Stepped parameters: values[] already holds this block's setting.
@@ -1195,6 +1235,31 @@ struct Core {
     // The interval, in steps of the patch's own scale, else of a Multi's key.
     const int steps = static_cast<int>(std::lround(values[static_cast<std::size_t>(pInterval)]));
     return stepInKey(note, steps);
+  }
+  // sk.counter: Above (1) or Below (2) plays a counter-voice to the keys in
+  // place of the Interval.
+  bool counterOn() const { return std::lround(values[static_cast<std::size_t>(pCounter)]) > 0; }
+  // The note a key plays as the counter-voice: after the transpose and scale,
+  // against that note, in the patch's scale, else the Multi's key.
+  // A key on a strong beat (for sk.counter): within a 32nd note of the bar's
+  // downbeat, or of its middle in an even meter (beat 3 of 4/4, the second
+  // dotted quarter of 6/8), on the host's clock or the page's.
+  bool strongBeat(Beats beat) const {
+    const double bar = transport.beatsPerBar();
+    if (!(bar > 0)) return false;
+    auto near = [&](double at) {
+      const double d = std::fmod(beat - at + 1000 * bar, bar);
+      return d < 0.125 || d > bar - 0.125;
+    };
+    return near(0) || (transport.timeSigNum % 2 == 0 && near(bar / 2));
+  }
+  int counterNote(int key, bool strong) {
+    int note = std::clamp(key + static_cast<int>(std::lround(values[static_cast<std::size_t>(pTranspose)])), 0, 127);
+    const int sc = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScale)]));
+    const int sk = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScaleKey)]));
+    if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, sk), 0, 127);
+    const int side = std::lround(values[static_cast<std::size_t>(pCounter)]) == 2 ? -1 : 1;
+    return sc > 0 ? counterStep(note, side, sc, sk, counter, strong) : counterStep(note, side, multiScale, multiScaleKey, counter, strong);
   }
   // `steps` along the patch's scale, else the Multi's key (sk.interval).
   int stepInKey(int note, int steps) const {
@@ -1363,8 +1428,11 @@ struct Core {
     inCount = m;
   }
   void clearKeyMap() {
+    counter = CounterState{};   // a new line starts afresh
     std::fill(keyNote.begin(), keyNote.end(), int8_t{-1});
     std::fill(noteKeys.begin(), noteKeys.end(), uint8_t{0});
+    std::fill(keyPresses.begin(), keyPresses.end(), uint8_t{0});
+    std::fill(noteOpen.begin(), noteOpen.end(), uint8_t{0});
   }
 
   // How much longer (or shorter) a released note's envelopes take: the key-up
@@ -1607,8 +1675,8 @@ struct Core {
         if (e.cc == 1) modwheel = e.value;
         else if (e.cc == 64) setPedal(e.value);
         else if (e.cc == 66) setSostenuto(e.value >= 0.5f);
-        else if (e.cc == 120) { for (auto& s : slots) resetSlot(s); heldCount = 0; }
-        else if (e.cc == 123) allNotesOff();
+        else if (e.cc == 120) { for (auto& s : slots) resetSlot(s); heldCount = 0; counter = CounterState{}; }
+        else if (e.cc == 123) { allNotesOff(); counter = CounterState{}; }
         break;
       }
       case T::PitchBend: bendTarget = std::clamp(e.value, -1.f, 1.f); break;

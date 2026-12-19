@@ -16,7 +16,7 @@
 
 // The strip's settings: the patch's own parameters (API.md §3), so a voice
 // keeps them when it's saved, loaded or added from a preset.
-const SK_STRIP = { volume: "master", pan: "sk.pan", transpose: "sk.transpose", scale: "sk.scale", key: "sk.scaleKey", interval: "sk.interval", tune: "sk.a4" };
+const SK_STRIP = { volume: "master", pan: "sk.pan", transpose: "sk.transpose", scale: "sk.scale", key: "sk.scaleKey", interval: "sk.interval", counter: "sk.counter", tune: "sk.a4" };
 const SK_KEY_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 
 // The multi's key (API.md §5b), from its layout: { scale (index, 0 none), key }.
@@ -714,6 +714,24 @@ function skPlayFields(rack, part, unsubs, inMulti = false) {
     show();
     out.interval = input;
     out.root.append(field);
+    out.intervalField = field;
+  }
+  // Counter (sk.counter): a second line against the keys, in place of the Interval.
+  const cp = m.param(SK_STRIP.counter);
+  if (cp) {
+    const sel = h("select", { class: "voice-sel voice-counter", "aria-label": "Counter-voice: off, above or below the keys",
+      title: "Counter: plays a second line against your keys instead of the keys. Below plays as a bass that brings phrases home to the key's root; Above plays as a voice over the tune, mostly in 3rds and 6ths. It counts in the voice's scale, else the multi's key, and replaces the Interval. Layer it over another voice to hear both lines.",
+      onchange: () => pm.set(cp.index, Number(sel.value), "ui") }, ...(cp.choices || []).map((c, i) => h("option", { value: cp.min + i, text: c })));
+    sel.addEventListener("keydown", (e) => e.stopPropagation());
+    const show = () => {
+      const v = Math.round(pm.get(SK_STRIP.counter));
+      sel.value = String(v);
+      if (out.intervalField) out.intervalField.classList.toggle("is-overridden", v > 0);
+    };
+    unsubs.push(m.onIn(part, cp.index, show));
+    show();
+    out.counter = sel;
+    out.root.append(h("div", { class: "play-field", role: "group", "aria-label": "Counter" }, h("span", { class: "play-label", text: "Counter" }), sel));
   }
   const echo = skEchoField(rack, part, pm, unsubs);
   if (echo) { out.echo = echo; out.root.append(echo); }

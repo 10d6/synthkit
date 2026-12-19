@@ -1,0 +1,12 @@
+{
+  "comment": "A key struck twice while down, each press with its own note-off (as a sequencer sends), while it plays another note (transpose), with the sequencer on (key 25): every note-off must find the note.",
+  "params": { "delay.mix": 0, "sk.transpose": 9 },
+  "length": 4,
+  "events": [
+    { "t": 0.45, "on": 25, "vel": 47 },
+    { "t": 0.5, "on": 60, "vel": 30 }, { "t": 0.5, "on": 60, "vel": 66 },
+    { "t": 0.6, "off": 60 }, { "t": 0.6, "off": 60 },
+    { "t": 0.7, "on": 24, "vel": 64 }, { "t": 0.71, "off": 24 }
+  ],
+  "expect": { "soundBy": 0.6, "silentAfter": 3.5 }
+}

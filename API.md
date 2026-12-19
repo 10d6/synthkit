@@ -253,6 +253,7 @@ element.
 | `sk.echoDry` | always | toggle: the key plays at once too | off |
 | `sk.echoClimb` | always | toggle: each echo `sk.interval` steps further than the one before | off |
 | `sk.interval` | always | −14…+14 steps, integer: moves every key that many steps along `sk.scale`, else a Multi's key (§5b), else semitones (below) | 0 |
+| `sk.counter` | always | choices: Off, Above, Below: plays a counter-voice to the keys, above or below them, in place of `sk.interval` (below) | 0 (Off) |
 | `envN.attack` | per standard envelope | 0.0005…10 s | 0.005 (amp env), 0.01 |
 | `envN.decay` | | 0.001…20 s | 0.3 (amp env), 0.5 |
 | `envN.sustain` | | 0…1 | 0.8 (amp env), 0.3 |
@@ -447,7 +448,9 @@ size (the kit checks this, §10).
   only ever see the note a key now plays. A key is transposed first, then moved
   to the nearest note of the scale (ties go down: in C major, C♯ plays C and F♯
   plays F; `sk::multiScaleSnap()` computes it). Each key remembers the note it
-  started, so its note-off finds that note whatever the settings are by then.
+  started, so its note-off finds that note whatever the settings are by then. A key
+  struck again before it's let go (as a sequencer can), each press with its
+  own note-off, sends every note-off to its note too.
   When two keys land on one note the second retriggers it and it stops with the
   last of them released, so the synth sees a single note. At their defaults
   nothing changes. The notes the sequencer adds follow its own scale, not this
@@ -464,6 +467,39 @@ size (the kit checks this, §10).
   `sk::multiScaleNotes(scale)` gives a scale's notes, for a page to name the
   interval. Like transpose, it acts on keys as they arrive, and a key's
   note-off finds the note it started. At 0 nothing changes.
+- **Counter.** With `sk.counter` on (Above or Below), each key plays a
+  counter-voice instead: a second line chosen note by note against the keys.
+  It counts in the same scale as `sk.interval` (the patch's, else the Multi's
+  key, else every note) and replaces the interval, which it ignores. Against
+  each key, after its transpose and scale, it plays a consonance on its side:
+  a 3rd, 5th, 6th, octave or 10th, never further than a 10th, and in the
+  scale. It never moves in parallel 5ths or octaves. Among the rest it weighs
+  its motion (against the keys, holding, or with them), its own steps and
+  leaps (stepping back after a leap; no tritone or 7th leaps, and rarely an
+  octave), runs of parallel 3rds or 6ths, and, in a scale of seven notes, the
+  key's degrees:
+  - **Below** plays as a bass: the tonic under the tonic (so phrases close
+    on I, approached from V under the 2nd or 7th degree), I, IV or V on
+    strong beats, not the degree whose chord is diminished, and the tonic
+    to start. A bass's leaps of a 4th or 5th need no stepping back.
+  - **Above** plays as a voice over the tune, mostly in 3rds and 6ths, and
+    takes the tonic over the tonic.
+
+  A strong beat is a key within a 32nd note of the bar's downbeat, or of
+  its middle in an even meter, on the host's clock or the page's (§7). The
+  weights were tuned against Bach's four-part chorales: Below against his
+  bass under each tune, Above against his soprano over the alto. (Tuned on
+  half of them and checked on the other half, Below ends a phrase where Bach
+  does 59% of the time, and closes on the tonic 91%.) It remembers the last
+  key, its own last note and move, so it follows one line best: every key of
+  a chord counts as the next note. It can't see ahead, so it chooses one note
+  at a time. The same keys from the same start always give the same line,
+  and *All notes off* (CC123), CC120 and *Stop all sound* start a new one. In
+  a multi, layer it over another voice (§5b) to hear both lines; with
+  `sk.echo` it answers the keys later.
+  `sk::counterStep(note, side, scale, scaleKey, state, strong)` computes it.
+  Like the interval, a key's note-off finds the note it started. Off,
+  nothing changes.
 - **Echo.** With `sk.echo` set to a time, the patch plays each key again that
   long after, `sk.echoRepeats` times, as if the key had been pressed again
   then: each echo is a note of its own, as long as the key was held, and

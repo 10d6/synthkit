@@ -78,7 +78,7 @@ async function main() {
   check(!rs.multi && rs.mode === "single" && rs.tabs === 0 && await ev(() => !document.querySelector(".add-voice") || document.querySelector(".add-voice").offsetParent === null) &&
     await ev(() => !!document.querySelector(".rack .sound-body .panels")),
     "a single voice: its tab and the synth's panels, no voice tabs or Add voice", rs);
-  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 6, "factory multis are embedded in the page");
+  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 7, "factory multis are embedded in the page");
   check(await ev(() => !!document.querySelector("header.top .sound-menu .sound") && !!document.querySelector("header.top .sound-menu .undo") &&
     !document.querySelector(".rack .sound") && !document.querySelector(".rack .undo")),
     "the sound menu and undo are in the page's header, beside the synth's name");
@@ -337,6 +337,14 @@ async function main() {
   await page.fill('.voice-strip [aria-label="Interval, in steps"]', "2");
   await page.keyboard.press("Tab");
   check(await ivName() === "2 steps above", "a voice's own scale counts the steps instead (a pentatonic has no 3rd)", await ivName());
+  // Counter: a second line in place of the Interval, which dims while it plays.
+  await page.selectOption('.voice-strip select.voice-counter', { label: "Below" });
+  check(await ev(() => window.synthkit.model.getIn(1, "sk.counter")) === 2 && await ev(() => window.synthkit.model.getIn(0, "sk.counter")) === 0,
+    "the strip's Counter sets the selected voice's sk.counter");
+  check(await ev(() => document.querySelector('.voice-strip [aria-label="Interval"]').classList.contains("is-overridden")), "the Interval dims while the Counter plays instead");
+  await page.selectOption('.voice-strip select.voice-counter', { label: "Off" });
+  check(await ev(() => window.synthkit.model.getIn(1, "sk.counter")) === 0 && await ev(() => !document.querySelector('.voice-strip [aria-label="Interval"]').classList.contains("is-overridden")),
+    "Counter off: the Interval is back");
   // Echo: the time, then repeats, decay, Dry and Climb once it's on.
   check(await ev(() => document.querySelector(".voice-strip .echo-more").hidden), "Echo is off: only its time shows");
   await page.selectOption('.voice-strip [aria-label="Echo time"]', { label: "1/8." });
