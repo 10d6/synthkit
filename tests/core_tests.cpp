@@ -3062,6 +3062,58 @@ TEST(counter_step_rules) {
   for (int k : {62, 65, 64, 62, 67}) CHECK(counterStep(k, 1, major, 0, a) == counterStep(k, 1, major, 0, b));
 }
 
+// sk.counter's Melody: a tune over the keys played as a bass. The lines are
+// the research's own (10d6/instrument-research, tools/accompaniment: the
+// guarded melody weights), fed the bass an octave up as a voice transposed
+// +12 hears it; its parity check covers every chorale and folk tune.
+TEST(counter_melody) {
+  const int major = multiScaleIndex("Major");
+  auto line = [&](std::vector<int> bass) {
+    CounterState st;
+    std::vector<int> out;
+    for (int b : bass) out.push_back(counterStep(b + 12, CounterMode::Melody, major, 0, st));
+    return out;
+  };
+  // C2 E2 G2 A2 F2 G2 A2 B2 C3 A2 F2 G2 E2 F2 G2 C2: up to F and home to C.
+  CHECK((line({36, 40, 43, 45, 41, 43, 45, 47, 48, 45, 41, 43, 40, 41, 43, 36}) ==
+         std::vector<int>{60, 60, 62, 65, 65, 64, 64, 62, 64, 64, 62, 62, 60, 60, 59, 60}));
+  // A bass going down by step: the tune runs down over it (C5 D5 C5 B4 A4 G4 F4 E4 E4).
+  CHECK((line({48, 47, 45, 43, 41, 40, 38, 43, 48}) == std::vector<int>{72, 74, 72, 71, 69, 67, 65, 64, 64}));
+  // By side, +1 is Above and -1 Below, as before.
+  for (int side : {1, -1}) {
+    CounterState a, b;
+    for (int k : {60, 62, 64, 65, 67, 65, 64, 62, 60})
+      CHECK(counterStep(k, side, major, 0, a) == counterStep(k, side > 0 ? CounterMode::Above : CounterMode::Below, major, 0, b));
+  }
+  // Random basses: consonant above, in the key, no parallel 5ths or octaves,
+  // and rarely back to the note before last.
+  uint32_t seed = 777;
+  auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return static_cast<int>((seed >> 8) % static_cast<uint32_t>(n)); };
+  int moves = 0, returns = 0;
+  for (int trial = 0; trial < 200; ++trial) {
+    const int key = trial % 4 * 2;   // C, D, E, F#
+    CounterState st;
+    int bass = multiScaleSnap(36 + rnd(12), major, key), prevIn = -1, prevOut = -1, before = -1;
+    for (int i = 0; i < 24; ++i) {
+      const int in = bass + 12, out = counterStep(in, CounterMode::Melody, major, key, st);
+      const int semis = out - in;
+      CHECK(semis == 3 || semis == 4 || semis == 7 || semis == 8 || semis == 9 || semis == 12 || semis == 15 || semis == 16);
+      CHECK(multiScaleSnap(out, major, key) == out);
+      if (prevIn >= 0 && in != prevIn) {
+        const int was = (prevOut - prevIn) % 12, now = semis % 12;
+        const bool similar = out != prevOut && (out > prevOut) == (in > prevIn);
+        CHECK(!(similar && was == now && (now == 0 || now == 7)));
+      }
+      if (prevOut >= 0 && out != prevOut) { ++moves; if (out == before) ++returns; }
+      before = prevOut;
+      prevIn = in;
+      prevOut = out;
+      bass = std::clamp(multiScaleStep(bass, rnd(4) == 0 ? rnd(9) - 4 : rnd(2) ? 1 : -1, major, key), 33, 55);
+    }
+  }
+  CHECK(moves > 0 && returns * 5 < moves);   // the wobble the melody terms are there for
+}
+
 // sk.counter in a multi: a voice plays the counter-line to the keys in the
 // multi's key, and every note-off finds its note.
 TEST(counter_in_multi) {
@@ -3093,6 +3145,18 @@ TEST(counter_in_multi) {
   CHECK(fresh);
   r.run(96000, {{0, off(60)}});
   CHECK(r.active(1) == 0);
+  // Melody (3), a voice an octave up: the tune over the keys played as a bass.
+  p.set(p.find("sk.counter"), 3);
+  p.set(p.find("sk.transpose"), 12);
+  r.m->allNotesOff();
+  r.run(96000);
+  gLog.starts.clear();
+  for (int k : {48, 47, 45, 43}) { r.run(4000, {{0, on(k)}}); r.run(4000, {{0, off(k)}}); }
+  std::vector<int> tune;
+  for (auto& st : gLog.starts) if (st.note >= 60) tune.push_back(st.note);
+  CHECK((tune == std::vector<int>{72, 74, 72, 71}));   // C5 D5 C5 B4 over C3 B2 A2 G2
+  r.run(96000);
+  CHECK(r.active(0) == 0 && r.active(1) == 0);
 }
 
 // sk.interval: steps along a scale, so a third is major or minor as the key

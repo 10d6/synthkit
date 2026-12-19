@@ -583,7 +583,7 @@ struct Core {
       pScale = b.count(); b.addKit("sk.scale").name("Scale").choices(scales).group("Tuning");
       pScaleKey = b.count(); b.addKit("sk.scaleKey").name("Scale Key").choices({"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}).group("Tuning");
       pInterval = b.count(); b.addKit("sk.interval").name("Interval").range(-14, 14).integer().def(0).unit("steps").group("Tuning");
-      pCounter = b.count(); b.addKit("sk.counter").name("Counter").choices({"Off", "Above", "Below"}).group("Tuning");
+      pCounter = b.count(); b.addKit("sk.counter").name("Counter").choices({"Off", "Above", "Below", "Melody"}).group("Tuning");
     }
     {
       std::vector<std::string> times{"Off"};
@@ -1248,7 +1248,7 @@ struct Core {
     const int steps = static_cast<int>(std::lround(values[static_cast<std::size_t>(pInterval)]));
     return stepInKey(note, steps);
   }
-  // sk.counter: Above (1) or Below (2) plays a counter-voice to the keys in
+  // sk.counter: Above (1), Below (2) or Melody (3) plays a counter-voice to the keys in
   // place of the Interval.
   bool counterOn() const { return std::lround(values[static_cast<std::size_t>(pCounter)]) > 0; }
   // The note a key plays as the counter-voice: after the transpose and scale,
@@ -1270,8 +1270,8 @@ struct Core {
     const int sc = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScale)]));
     const int sk = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScaleKey)]));
     if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, sk), 0, 127);
-    const int side = std::lround(values[static_cast<std::size_t>(pCounter)]) == 2 ? -1 : 1;
-    return sc > 0 ? counterStep(note, side, sc, sk, counter, strong) : counterStep(note, side, multiScale, multiScaleKey, counter, strong);
+    const auto cmode = static_cast<CounterMode>(std::clamp(static_cast<int>(std::lround(values[static_cast<std::size_t>(pCounter)])), 1, 3));
+    return sc > 0 ? counterStep(note, cmode, sc, sk, counter, strong) : counterStep(note, cmode, multiScale, multiScaleKey, counter, strong);
   }
   // `steps` along the patch's scale, else the Multi's key (sk.interval).
   int stepInKey(int note, int steps) const {

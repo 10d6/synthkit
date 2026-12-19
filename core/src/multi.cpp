@@ -224,10 +224,13 @@ int counterKind(int semis) {
   }
 }
 
-// How the chooser weighs a candidate. The two sets were tuned against Bach's
+// How the chooser weighs a candidate. The three sets were tuned against Bach's
 // chorales (364 four-part settings, music21's corpus), on half of them, and
 // checked on the other half: Below against his bass under each tune, Above
-// against his soprano over the alto. See API.md §4 *Counter*.
+// against his soprano over the alto, Melody against his soprano over his bass
+// (with guardrails on the shape of a tune). See API.md §4 *Counter*; the
+// research, and the Python these must match note for note, is in
+// 10d6/instrument-research (docs/accompaniment/).
 struct CounterWeights {
   double imperfect;            // a 3rd or 6th rather than a 5th or octave
   int homeCenter;              // the distance it likes to keep, in semitones
@@ -240,11 +243,17 @@ struct CounterWeights {
   double tonicAbove, thirdAbove, leadingAbove;                  // Above: the cadence
   double openPerfect, openTonic;                                // the first note
   double recover;              // after a leap of a 4th or more, step back the other way
+  // Melody's own (0 in the others): back to the note before last; a second
+  // step the same way; the tonic over a key that just went from the 5th to the tonic.
+  double returnPen, runStep, cadenceAbove;
 };
 constexpr CounterWeights kCounterBelow{1, 10, 0.188, 0, 0, 4, 3, 2, 9, 1, 2, 1.875, 10, 3.75, 1,
-                                       12, 3.75, 2, 2, 4, 2, 3, 4.688, 4, 8};
+                                       12, 3.75, 2, 2, 4, 2, 3, 4.688, 4, 8, 0, 0, 0};
 constexpr CounterWeights kCounterAbove{4, 9, 0.375, 0, 0.75, 4, 0, 5, 2, 2, 1.125, 1.406, 10, 3.75, 0,
-                                       8, 3, 2, 1, 5, 0, 0, 6, 4, 4};
+                                       8, 3, 2, 1, 5, 0, 0, 6, 4, 4, 0, 0, 0};
+// instrument-research data/accompaniment/melody_weights_guarded.json.
+constexpr CounterWeights kCounterMelody{1.5, 7, 0.562, 0, 5, 0, 0, 5, 0, 2, 3, 6.25, 14.062, 6, 1,
+                                        8, 3, 2, 1, 8, 3, 0, 1.875, 4, 1.5, 4, 2, 4};
 
 // `note`'s degree in a seven-note scale (0 is the key), or -1: outside it, or no such scale.
 int counterDegree(int note, const ArpScale* sc, int key) {
@@ -261,8 +270,12 @@ bool counterDiminished(int deg, const ArpScale* sc) {
 }  // namespace
 
 int counterStep(int melody, int side, int scale, int scaleKey, CounterState& st, bool strong) {
-  side = side < 0 ? -1 : 1;
-  const CounterWeights& W = side < 0 ? kCounterBelow : kCounterAbove;
+  return counterStep(melody, side < 0 ? CounterMode::Below : CounterMode::Above, scale, scaleKey, st, strong);
+}
+
+int counterStep(int melody, CounterMode mode, int scale, int scaleKey, CounterState& st, bool strong) {
+  const int side = mode == CounterMode::Below ? -1 : 1;
+  const CounterWeights& W = mode == CounterMode::Below ? kCounterBelow : mode == CounterMode::Melody ? kCounterMelody : kCounterAbove;
   const bool inScale = scale > 0 && scale < arpScaleCount();
   // The rules about degrees (the cadence, the bass's harmony) need a key with seven notes.
   const ArpScale* sc7 = inScale && arpScale(scale).n == 7 ? &arpScale(scale) : nullptr;
@@ -325,6 +338,14 @@ int counterStep(int melody, int side, int scale, int scaleKey, CounterState& st,
       if (std::abs(c) <= 2 && (c > 0) != (st.lastMove > 0)) s += W.recover;
       else if ((c > 0) == (st.lastMove > 0)) s -= W.recover;
     }
+    // Melody: a tune, not an inner voice.
+    if (hasPrev && c != 0) {
+      if (W.returnPen != 0 && x == st.before) s -= W.returnPen;   // back to the note before last
+      if (W.runStep != 0 && std::abs(c) <= 2 && std::abs(st.lastMove) >= 1 && std::abs(st.lastMove) <= 2 && (c > 0) == (st.lastMove > 0))
+        s += W.runStep;                                         // a second step the same way: a run
+    }
+    if (W.cadenceAbove != 0 && hasPrev && mdeg == 0 && xdeg == 0 && counterDegree(st.melody, sc7, key) == 4)
+      s += W.cadenceAbove;                                      // the tonic as the bass goes 5 -> 1
     if (s > bestScore) { bestScore = s; best = x; bestParallels = parallels; }
   }
   if (best < 0) {
@@ -333,6 +354,7 @@ int counterStep(int melody, int side, int scale, int scaleKey, CounterState& st,
     if (best < 0 || best > 127) best = melody;
   }
   st.lastMove = hasPrev ? best - st.counter : 0;
+  st.before = st.counter;
   st.melody = melody;
   st.counter = best;
   st.parallels = bestParallels;
