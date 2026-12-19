@@ -113,7 +113,19 @@ async function main() {
   check(await ev(() => !!document.querySelector("header.top .sound-menu .sound") && !!document.querySelector("header.top .sound-menu .undo") &&
     !document.querySelector(".rack .sound") && !document.querySelector(".rack .undo")),
     "the sound menu and undo are in the page's header, beside the synth's name");
-  // The single voice's tab, left to right.
+  // A single voice has no tab: its controls are the first row of its page, as wide as the panels.
+  {
+    const g = await ev(() => {
+      const body = document.querySelector(".rack .sound-body"), head = document.querySelector(".single-head");
+      const panels = body && body.querySelector(".panels");
+      const r = (e) => e.getBoundingClientRect();
+      return { inBody: !!head && head.parentElement === body && body.firstElementChild === head, tabEmpty: !document.querySelector(".sound-tab").children.length,
+        headW: head && r(head).width, panelsW: panels && r(panels).width, below: head && panels && r(panels).top >= r(head).bottom };
+    });
+    check(g.inBody && g.tabEmpty && g.below && Math.abs(g.headW - g.panelsW) < 2,
+      "a single voice's controls are its page's first row, as wide as the panels (no tab)", g);
+  }
+  // The single voice's row, left to right.
   const order = await ev(() => {
     const t = document.querySelector(".single-tab");
     const at = (sel) => { const el = t.querySelector(sel); return el ? [...t.querySelectorAll("*")].indexOf(el) : -1; };

@@ -588,7 +588,10 @@ button, input, select { font: inherit; color: inherit; }
   position: relative; z-index: 1; display: flex; flex-direction: column;
   background: var(--panel); border: 1px solid var(--edge); border-radius: 0 12px 12px 12px; box-shadow: var(--shadow);
 }
-.rack.is-single .sound-body { padding: 14px; }
+.rack.is-single .sound-body { padding: 14px; border-radius: 12px; }
+/* A single voice: its controls are the page's first row, across its width. */
+.single-head { padding: 0 4px 14px; margin-bottom: 14px; border-bottom: 1px solid var(--edge); }
+.single-tab > .play-fields { flex: 1 1 24rem; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
 .rack.is-single .sound-body .panel { box-shadow: none; }
 /* A name with a pencil */
 .name-edit-box { display: flex; align-items: center; gap: 2px; min-width: 0; }
@@ -783,6 +786,7 @@ button, input, select { font: inherit; color: inherit; }
   .sound-menu .presets { flex: 1; }
   .sound-body { border-radius: 0 0 12px 12px; }
   .sound-pop { left: 0; width: 100%; }
+  .single-tab .tab-sep { display: none; }
 }
 .zones { margin-top: 8px; padding: 10px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); }
 .zones[hidden] { display: none; }
