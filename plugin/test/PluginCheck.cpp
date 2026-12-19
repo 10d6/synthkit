@@ -305,8 +305,11 @@ int main(int argc, char** argv) {
       juce::MessageManager::getInstance()->runDispatchLoopUntil(250);
       sk::Json after;
       sk::Json::tryParse(getPluginState(*plugin), after);
+      // A menu or switch lands on a step (fromNorm quantises), so the part's
+      // own control reads that step's travel, not the 0.6 the host sent.
       const double want = ls.fromNorm(0.6);
-      check(own1 >= 0 && std::fabs(params[own1]->getValue() - 0.6f) < 1e-3f && own2 >= 0 && params[own2]->getValue() == p2Before &&
+      const float wantNorm = static_cast<float>(ls.toNorm(want));
+      check(own1 >= 0 && std::fabs(params[own1]->getValue() - wantNorm) < 1e-3f && own2 >= 0 && params[own2]->getValue() == p2Before &&
               std::fabs(after["multi"]["links"]["params"][info.links.params[0]].number(-1) - want) <= std::fabs(want) * 1e-4 + 1e-6 &&
               std::fabs(after["multi"]["parts"][0]["patch"]["params"][info.links.params[0]].number(ls.def) - want) <= std::fabs(want) * 1e-4 + 1e-6,
             "a linked control moved from the host sets the parts that follow it (not an unlinked one), and reaches the saved multi",
