@@ -11,7 +11,7 @@
 // bus.js), which open as popovers under the tab and can be pinned open. The
 // page has a tab per voice down the left (name, mute, solo, volume, pan,
 // tune, send, meter) with Add voice under them; the selected voice's page is
-// its strip (preset picker, transpose, scale, own effects, ×) and the panels,
+// its strip (preset picker, transpose, scale, Duplicate, own effects, ×) and the panels,
 // which edit the selected part (model.selectPart).
 
 // The strip's settings: the patch's own parameters (API.md §3), so a voice
@@ -61,6 +61,7 @@ function skSoundOf(patch) {
   for (const id of ["master", ...SK_KEEP_ON_SWAP]) delete params[id];
   return { ...patch, params };
 }
+const SK_MAX_ZONES = 64;   // kMaxZones (API.md §5b)
 const SK_KEY_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 
 // The multi's key (API.md §5b), from its layout: { scale (index, 0 none), key }.
@@ -581,6 +582,58 @@ class Rack {
     return true;
   }
 
+  // Duplicate (the voice strip): voice p, as it is now, again as voice p+1,
+  // selected. The copy has the patch with any unsaved edits, the voice's send,
+  // own FX, mute and Linked opt-outs (not solo), a copy of each of its zones,
+  // and its name, preset and changed mark. The voices after it move down a
+  // place (in a plugin, host automation stays with the place). One undo step.
+  duplicatePart(p) {
+    const m = this.model, n = this.parts;
+    if (!this.multi || p < 0 || p >= n || n >= m.maxParts) return false;
+    const ms = m.multiSave();
+    const zones = ms.zones || [];
+    const own = zones.filter((z) => z.part === p);
+    if (zones.length + own.length > SK_MAX_ZONES) {
+      this.app.toast(`There's no room for a copy of its ${own.length} zones (${SK_MAX_ZONES} is the most a multi can have).`, "error");
+      return false;
+    }
+    const name = m.nameOf(p) || `voice ${p + 1}`;
+    const copy = JSON.parse(JSON.stringify(ms.parts[p]));
+    delete copy.solo;
+    ms.parts.splice(p + 1, 0, copy);
+    const up = (k) => (k > p ? k + 1 : k);
+    ms.zones = zones.flatMap((z) => (z.part === p ? [z, { ...z, part: p + 1 }] : [{ ...z, part: up(z.part) }]));
+    const pr = this.app.presets;
+    const currents = { ...pr.currents, [pr.shownPart]: pr.current };
+    const dirty = m.dirtyParts.slice(0, n);
+    const edited = m.lastEdited;
+    this.busy = true;
+    const res = m.loadMulti(ms, { label: `duplicating “${name}”` });
+    this.busy = false;
+    if (!res.ok) { this.app.toast(`Couldn't duplicate the voice: ${res.error}`, "error"); return false; }
+    for (const w of res.warnings || []) this.app.toast(w, "warn");
+    dirty.splice(p + 1, 0, !!dirty[p]);
+    m.dirtyParts = dirty;
+    m.lastEdited = edited >= 0 ? up(edited) : -1;
+    this.lastAdded = p + 1;
+    const shifted = {};
+    for (let k = 0; k < n; k++) if (currents[k]) shifted[up(k)] = currents[k];
+    if (currents[p]) shifted[p + 1] = { ...currents[p] };
+    pr.currents = shifted;
+    this.busy = true;
+    m.selectPart(p + 1, { quiet: true });
+    this.busy = false;
+    pr.shownPart = m.part;
+    pr.current = pr.currents[m.part] || pr.currentFor(m.savePatch());
+    if (this.layers) { this.layers.sel = -1; this.layers.renderZones(); }
+    this.build();
+    pr.refresh();
+    pr.saveSession();
+    if (this.app.sound) this.app.sound.refresh();
+    this.app.toast(`Duplicated “${name}” as voice ${p + 2}`);
+    return true;
+  }
+
   // Removes voice i; the ones after it move down a place (in a plugin, host
   // automation stays with the place, not the sound). One undo step.
   removePart(i) {
@@ -1003,7 +1056,7 @@ class VoiceTab {
 }
 
 // The selected voice's strip, at the top of its page: another preset for it
-// (‹ the list ›), Save as new voice, transpose and scale, own effects, and ×.
+// (‹ the list ›), Save as new voice, transpose and scale, Duplicate, own effects, and ×.
 class VoiceStrip {
   constructor(rack, part) {
     this.rack = rack;
@@ -1018,13 +1071,15 @@ class VoiceStrip {
     this.saveCopyBtn = h("button", { type: "button", class: "btn btn-quiet voice-save-copy", title: "Save a copy of this voice as a new preset",
       "aria-label": `Save voice ${p + 1} as a new voice preset`, onclick: () => rack.saveCopy(p) }, "Save as new voice…");
     this.play = skPlayFields(rack, p, unsubs, true);
+    this.dupBtn = h("button", { type: "button", class: "btn btn-quiet voice-duplicate", "aria-label": `Duplicate voice ${p + 1}`,
+      onclick: () => rack.duplicatePart(p) }, skIcon(SK_ICON.copy), h("span", { text: "Duplicate" }));
     this.ownBtn = skFlagBtn("Own FX", `Voice ${p + 1} plays through its own effects, not the shared Room`, () => rack.setOwnFx(p), "voice-own");
     this.removeBtn = h("button", { type: "button", class: "btn btn-quiet btn-icon voice-remove", title: `Remove voice ${p + 1}`, "aria-label": `Remove voice ${p + 1}`,
       onclick: () => rack.removePart(p) }, skIcon(SK_ICON.close));
     this.root = h("div", { class: "voice-strip" },
       h("div", { class: "voice-pick" }, arrow("‹", -1, "Previous preset"), this.pickSel, arrow("›", 1, "Next preset"), this.saveCopyBtn),
       h("span", { class: "strip-spacer" }),
-      this.ownBtn, this.removeBtn,
+      this.dupBtn, this.ownBtn, this.removeBtn,
       // How the voice plays the keys, on a row of its own.
       this.play.root);
     unsubs.push(this.model.onLayout(() => this.showFlags()));
@@ -1035,6 +1090,10 @@ class VoiceStrip {
     const l = this.model.layout(), pt = (l.parts || [])[this.part] || {};
     skShowFlag(this.ownBtn, pt.fx === "own");
     this.removeBtn.disabled = (l.parts || []).length <= 1;
+    const full = (l.parts || []).length >= this.model.maxParts;
+    this.dupBtn.disabled = full;
+    this.dupBtn.title = full ? `${this.model.maxParts} voices is the most a sound can have.`
+      : "Add a copy of this voice, as it is now, below it: the same sound, settings and zones, layered over the same keys (together they're about 6 dB louder)";
   }
   // The list, showing the preset of the voice's name (else the name alone).
   showPick() {
