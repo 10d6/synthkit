@@ -13,18 +13,20 @@ builds from CI artifacts at milestones.
 1. **`API.md` is the contract.** Synth work should only need `API.md` plus the
    synth's own repo. Any PR that changes the public API updates `API.md` in the
    same PR. If you catch yourself reading kit source to build a synth, the doc
-   is missing something — fix the doc.
+   is missing something — fix the doc. What the page does for a player (menus,
+   tabs, editors, dialogs) goes in `PAGE.md`, and a PR that changes it updates
+   `PAGE.md`; API.md links to it rather than repeating it.
 2. **`core/` has no dependencies on JUCE or the browser.** Plain C++20 and the
    standard library only. Platform code lives in `web/` and `plugin/`. The
    plugin window is the web page, so UI work happens once, in `web/shell/`.
 3. **Real-time safety.** No allocation, locks, I/O or exceptions on the audio
-   thread (`start`, `release`, `render`, `processGlobal`, `processEvents`). Allocate in
-   `prepare`. Core and synth code never `throw`/`catch` at all (the browser
-   build has no exceptions); use `sk::fail(msg)` for definition errors and
+   thread (`start`, `release`, `render`, `processGlobal`, `processEvents`,
+   `tune`, `allocateVoice`). Allocate in `prepare`. Core and synth code never
+   `throw`/`catch` at all (the browser build has no exceptions); use `sk::fail(msg)` for definition errors and
    `Json::tryParse` for input that may be malformed.
-4. **Stable identifiers.** Parameter IDs, `synth.json` `id`, `pluginCode` and
-   `vendorCode` never change once released. Patches store real units, not
-   normalised values.
+4. **Stable identifiers.** Parameter IDs, `synth.json` `id`, `pluginCode`,
+   `vendorCode` and `bundleId`, and the order of `links`, never change once
+   released. Patches store real units, not normalised values.
 5. **Build for synths that exist.** A feature goes into the kit when a second
    synth needs it. Until then it lives in the synth repo. Gaps a synth repo
    finds in `API.md` get fixed here, in the doc or the kit.
@@ -43,58 +45,67 @@ builds from CI artifacts at milestones.
 ## Layout
 
 ```
-core/include/synthkit/   public headers: synth.h (what synths use), engine.h
-                         (what adapters use), params, json, custom, messages
-                         (page <-> engine, API.md §9b), multi.h (API.md §5b), dsp/… (dsp/eq.h: the
-                         EQ, API.md §8c), reverb.h (API.md
-                         §8b, from 10d6/piano), webaudio/…
-                         (sk::wa: Web Audio's nodes, API.md §8a)
-core/src/                engine.cpp (voices, events, transport), multi.cpp (a Multi:
-                         parts, zones, router, mix; API.md §5b), eventlog.h (the
-                         diagnostics log, API.md §10a), modulation.cpp
-                         (sources, matrix, LFOs, shapes), metronome.h (the
-                         metronome's sounds and timing, API.md §7), arp.cpp (arpeggiator,
-                         pattern banks, scales), seq.cpp (step sequencer: a lane
-                         per key), arpgen.cpp (pattern generator, Evolve),
-                         params, json
-cmake/                   synthkit_add_synth() + preset embedding
-tools/render/            <synth>_render: scenarios, generic checks, WAV output
-tools/stress.py          random playing through <synth>_render: every note must stop
-tools/wa_parity/         synthkit_wa_parity: renders tests/webaudio with sk::wa
-examples/basic/          subtractive synth exercising the whole API
-examples/reed/           pump organ with its own page (ui/page.*), messages
-                         (treadles) and sk::wa blocks
-tests/core_tests.cpp     kit unit tests (no framework; TEST/CHECK macros)
-tests/webaudio/          sk::wa parity scenarios; tools/wa_parity renders them
-                         natively, web/test/webaudio-parity.cjs in Chromium
+API.md                   the contract for synth repos (rule 1)
+PAGE.md                  what a player sees and does on the kit's page
+
+core/include/synthkit/   public headers
+  synth.h                  what synths use (voices, contexts, Synth)
+  engine.h                 what adapters use (Engine, SynthInfo)
+  multi.h                  Multi: parts, zones, bus, links (API.md §5b)
+  params.h, patch.h, custom.h, json.h, messages.h (page <-> engine, §9b),
+  midi.h, transport.h, metronome.h (§7), error.h (sk::fail)
+  dsp/…                    sk::dsp blocks (§8); dsp/eq.h is the EQ (§8c)
+  reverb.h                 dsp::Reverb (§8b, from 10d6/piano)
+  webaudio/…               sk::wa: Web Audio's nodes (§8a)
+core/src/
+  engine.cpp               voices, events, transport, echo, interval, counter
+  multi.cpp                a Multi: parts, zones, router, mix
+  modulation.cpp           sources, matrix, LFOs, shapes
+  arp.cpp, seq.cpp         arpeggiator (pattern banks, scales); step sequencer (a lane per key)
+  arpgen.cpp               pattern generator, Evolve
+  eventlog.h               the diagnostics log (§10a)
+  metronome.h              the metronome's sounds and timing
+  params.cpp, json.cpp, error.cpp, make_engine.cpp
+
 web/wasm/                C API exported to JavaScript
-web/shell/               the page: template, style, js/ (model, audio, host
-                         (plugin bridge), controls, panels, modulation, arp
-                         (the arp/sequencer piano roll and generator), presets,
-                         rack (the sound's tab and page: a single voice,
-                         a multi's voice tabs, Add voice, the Layers and FX
-                         popovers, meters), multi (Layers and splits), bus (the Room), links
-                         (Link, the Linked bar, covers on linked controls), eq (the
-                         EQ's curve and knobs: a synth's panel and the FX popover), sound
-                         (the sound menu: single/multi mode, Make Multi),
-                         controllers (the keyboard's pedals and knobs), keyboard, midi, clock,
-                         diagnostics (the report beside Stop all sound, API.md §10a),
-                         spectrum (the header's spectrum analyser), metronome (the tempo
-                         bar's Click and its menu, API.md §7), app; app.js also holds the
-                         bridge for a synth's own page), worklet.js
+web/shell/               the page: template.html, style.css, worklet.js, js/:
+  app.js                   boot, header, the bridge for a synth's own page (§9a)
+  model.js, audio.js, host.js (plugin bridge), wasi.js
+  controls.js, panels.js, modulation.js, reset.js, history.js (undo), dialog.js
+  arp.js                   the piano roll and pattern generator
+  presets.js, sound.js     the preset menu; the sound menu (single/multi, Make Multi)
+  rack.js                  the rack: a voice's row and strip, voice tabs, Add voice, popovers, meters
+  multi.js, bus.js, eq.js, links.js   Layers and splits; the Room; the EQ; Link and the Linked bar
+  keyboard.js, controllers.js, midi.js, clock.js, metronome.js
+  spectrum.js, diagnostics.js
 web/pack.py              inlines everything into one <synth>.html (and joins a
                          synth's ui/page.js modules into one scope)
-web/test/                headless Chromium tests (page; page's plugin mode; a
-                         synth's own page, page-test.cjs) + browser-vs-native
-                         compare + sk::wa parity + bench-web.cjs (browser speed)
+web/test/                headless Chromium: browser-test.cjs (the page),
+                         plugin-ui-test.cjs (the page in plugin mode),
+                         multi-test.cjs (sound menu, rack, zones), page-test.cjs
+                         (a synth's own page), webaudio-parity.cjs,
+                         bench-web.cjs (browser speed); compare.py (browser vs native)
+
 plugin/                  JUCE adapter: Processor (engine, params, state,
                          transport), Editor (web view + page bridge), Settings
                          (shared store), test/PluginCheck (DAW-style check)
-cmake/plugin.cmake       JUCE fetch (pinned) + <name>_plugin targets
-template/                a new synth repo ({{PLACEHOLDERS}}); tools/new-synth.py
-                         copies it, fills it in and pins synthkit as a submodule
+cmake/                   synthkit_add_synth() + preset embedding; plugin.cmake
+                         (JUCE, pinned, and the <name>_plugin targets)
+
+tools/render/            <synth>_render: scenarios, generic checks, WAV output
+tools/stress.py          random playing through <synth>_render: every note must stop
+tools/wa_parity/         synthkit_wa_parity: renders tests/webaudio with sk::wa
+tools/new-synth.py       a new synth repo from template/
 tools/ci/                deps.sh, plugin.sh: CI steps shared by synthkit and
                          every synth repo (pinned with the submodule)
+tests/core_tests.cpp     kit unit tests (no framework; TEST/CHECK macros)
+tests/webaudio/          sk::wa parity scenarios
+
+examples/basic/          subtractive synth exercising the whole API
+examples/reed/           pump organ with its own page (ui/page.*), messages
+                         (treadles) and sk::wa blocks
+template/                a new synth repo ({{PLACEHOLDERS}}), filled in by
+                         tools/new-synth.py
 ```
 
 ## Fresh workspace
@@ -148,6 +159,10 @@ cmake -S . -B build-web -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/wasm32-wasi.cmake 
 node web/test/browser-test.cjs build-web/web/basic.html build-web/test examples/basic/tests/demo-pump.json --kit-ui
 ./build/examples/basic/basic_render examples/basic/tests/demo-pump.json --block 128 --out build-web/test/native.wav
 python3 web/test/compare.py build-web/test/web-render.f32 build-web/test/native.wav
+node web/test/plugin-ui-test.cjs build-web/web/basic.html build-web/test   # the page in plugin mode
+node web/test/multi-test.cjs build-web/web/basic.html build-web/test/multi examples/basic/tests/multi-split.json   # sound menu, rack, zones
+./build/examples/basic/basic_render examples/basic/tests/multi-split.json --block 128 --out build-web/test/multi/native.wav
+python3 web/test/compare.py build-web/test/multi/web-render.f32 build-web/test/multi/native.wav
 node web/test/bench-web.cjs build-web/web/basic.html examples/basic/tests/demo-pump.json   # browser speed
 ```
 
@@ -182,7 +197,6 @@ python3 web/test/compare.py build-web/test-reed/web-render.f32 build-web/test-re
 Plugins (needs the page built first; `tools/ci/deps.sh plugin`):
 
 ```
-node web/test/plugin-ui-test.cjs build-web/web/basic.html build-web/test   # page <-> plugin messages
 cmake -S . -B build-plugin -G Ninja -DSYNTHKIT_PLUGIN=ON -DSYNTHKIT_WEB_UI_DIR=$PWD/build-web/web \
   [-DFETCHCONTENT_SOURCE_DIR_JUCE=/tmp/juce9] && cmake --build build-plugin
 xvfb-run -a build-plugin/examples/basic/basic_plugin_check_artefacts/Release/basic_plugin_check \
@@ -245,8 +259,9 @@ The repo is public, with GitHub Pages serving the `gh-pages` branch: CI
 publishes `main` at https://10d6.github.io/synthkit/ and each PR at
 `/pr/<number>/` (with examples/reed at `…/reed.html`), and comments the link
 on the PR. On every PR: Linux build + tests (release and sanitizers, both
-examples' `--check` and `tools/stress.py`), the browser build, the kit's page and plugin-mode tests,
-the reed's own-page test, browser-vs-native comparisons for both examples, the
+examples' `--check` and `tools/stress.py`), the browser build, the kit's page,
+plugin-mode and multi tests, the reed's own-page test, browser-vs-native
+comparisons for both examples and several multis, the
 opt-in SIMD browser build (matches native and the plain build bit for bit), and
 the `sk::wa` parity check against Chromium. Plugin
 builds run on every PR too: Windows, macOS (universal + AU) and Linux, each
