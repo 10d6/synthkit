@@ -8,15 +8,17 @@ from CI at milestones.
 ## Ground rules
 
 1. **`synthkit/API.md` is the contract.** Work in this repo needs only that
-   page plus this repo. Don't read synthkit's source to build the synth; if
-   the page is missing something, note it and fix the doc in a synthkit PR.
+   page plus this repo (`synthkit/PAGE.md` says what the kit's page already
+   gives a player). Don't read synthkit's source to build the synth; if the
+   page is missing something, note it and fix the doc in a synthkit PR.
 2. **Don't edit `synthkit/` here.** Kit changes go to the synthkit repo; this
    repo then moves the submodule to the new commit in its own PR.
 3. **Real-time safety** (API.md §4a): no allocation, locks, I/O or exceptions
    in `start`, `release`, `render`, `processGlobal`, `processEvents`, `tune`,
    `allocateVoice`. Allocate in `prepare`. No `throw`/`catch` anywhere.
 4. **Stable identifiers.** Parameter IDs, `synth.json` `id`, `pluginCode`,
-   `vendorCode` and `bundleId` never change once released. Patches store real
+   `vendorCode` and `bundleId`, and the order of `links`, never change once
+   released. Patches store real
    units.
 5. **Verify by rendering** before every PR: `--check` passes, and listen to
    (or look at) the renders when the change is audible.

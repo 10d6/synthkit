@@ -9,6 +9,20 @@ Web Audio blocks.
 Include `<synthkit/synth.h>`; everything is in namespace `sk` (DSP blocks in
 `sk::dsp`, and Web Audio's nodes in `sk::wa`, §8a).
 
+What a player sees and does on the kit's page (menus, tabs, editors, dialogs)
+is in [`PAGE.md`](PAGE.md). This page covers what a synth declares and writes,
+and how the kit behaves around it.
+
+| | |
+|---|---|
+| Setting up | §1 the synth repo · §2 `synth.json` · §3 parameters |
+| The engine | §4 voices and global processing · §4a events in musical time · §4b arpeggiator and step sequencer |
+| Sounds | §5 patches and categories · §5a custom state · §5b multis |
+| Modulation and time | §6 modulation · §6a shapes · §7 tempo and metronome |
+| DSP | §8 building blocks and effects · §8a Web Audio blocks · §8b reverb · §8c EQ |
+| The page | §9 layout · §9a a synth's own page · §9b messages |
+| Checking and shipping | §10 testing · §10a diagnostics · §11 browser build · §12 plugins · §13 targets |
+
 ---
 
 ## 1. What a synth repo contains
@@ -39,6 +53,7 @@ my-synth/
   ui/page.js, ui/page/ (§9a)
   presets/*.json       factory patches (embedded into the build); a
   presets/<cat>/*.json subfolder is a category (§5)
+  multis/*.json        optional: factory multis (§5b)
   tests/*.json         render scenarios run in CI
   CMakeLists.txt
   .github/workflows/ci.yml
@@ -112,9 +127,7 @@ check the synth against it.
 - `patchVersion`: bump when a change needs migration (§5).
 - Text is UTF-8: names, keyswitch names, parameter choices and preset text can
   use any characters as they are (`"Martelé"`); a JSON escape
-  (`"Martel\u00e9"`) means the same. (synthkit up to 40e6ea3 failed to build
-  on non-ASCII bytes; examples/basic now has some, so its build and `--check`
-  keep them working.)
+  (`"Martel\u00e9"`) means the same.
 - `name`, `vendor` and `version` are what DAWs show. `version` should go up
   with each release you install.
 - `bundleId` (optional, default `com.<vendor>.<id>`): the macOS bundle
@@ -153,7 +166,7 @@ check the synth against it.
 | `shapes` | 0 | drawn, tempo-locked curves (§6a) |
 | `arp` | false | the kit's arpeggiator and step sequencer, with their note and phrase envelopes (§4b) |
 | `fxBypass` | false | the synth's effects follow the A/B bypass (§8, *Effects*) though its layout has no `power` panels (a synth with its own page, say): the page shows *Bypass FX*. A layout with a `power` panel, or a multi, shows it anyway |
-| `multi` | false (`true` in the template) | the synth can be played as a Multi: parts, each one patch of the synth, with zones that split, layer and velocity-layer them (§5b). On the page, each part is a voice in the rack (§9) |
+| `multi` | false (`true` in the template) | the synth can be played as a Multi: parts, each one patch of the synth, with zones that split, layer and velocity-layer them (§5b). On the page, each part is a voice with its own tab (PAGE.md §5) |
 
 ## 3. Parameters
 
@@ -205,7 +218,7 @@ reads the block-start value, because the move hasn't happened yet. A mapping
 that depends on something else (CC 7 moves one setting or another) goes in
 `processEvents` with `ctx.setParam(p, value)` (§4a), which moves the
 parameter from the start of the block, with the page and host following. In
-the browser, a control MIDI-learned on the page (§9) takes its CC instead.
+the browser, a control MIDI-learned on the page (PAGE.md §1) takes its CC instead.
 
 ```cpp
 swell = b.add("swell").range(0, 100).unit("%").cc(11).cc(4);   // expression or foot pedal
@@ -321,7 +334,8 @@ struct MySynth : Synth {
 
   // all optional
   void defineCustom(CustomBuilder&) override;                // §5a
-  void defineMessages(MessageBuilder&) override;             // §9b
+  void defineModSources(ModSourceBuilder&) override;         // §6
+  void defineMessages(MessageBuilder&) override;             // §9b, §10a
   void prepare(const PrepareInfo&) override;
   void processEvents(EventContext&) override;                // §4a
   void processGlobal(GlobalContext&, Buffer& io) override;   // effects after the voices
@@ -424,7 +438,7 @@ size (the kit checks this, §10).
   1 ÷ (1 − depth)² (about 4× half way), following the pedal as it moves, like
   a piano's dampers touching the strings. Easing a fully-down pedal back to
   half way lets the notes it held start fading; lifting it lets them finish
-  at the normal release. On/off pedals (0 or 127) work exactly as before.
+  at the normal release. On/off pedals (0 or 127) are simply up or down.
   With `sk.halfPedal` off, the pedal is down from half way. A synth without
   the amp envelope reads `ctx.pedal()` and `ctx.released()` to do the same
   in its own release.
@@ -582,8 +596,9 @@ per control block after the voices are mixed, and edits `io` in place (reverb,
 delay, chorus…). `GlobalContext` has `get/choice/on/ramp`, `modwheel()`,
 `cc(n)`, `activeVoices()`, `lfo(n)`, `shape(n)`, `setSource(src, v)` (§6),
 `post(message, {values})` (§9b), `bus()` and `send()` (a multi's shared
-effects bus, §5b), `diag(finding, note, value, channel)` (§10a),
-`transport()`, `sampleRate()`.
+effects bus, §5b), `fxBypassed()` (the A/B bypass, §8),
+`diag(finding, note, value, channel)` (§10a), `transport()`, `sampleRate()`,
+`frames()`.
 
 **Escape hatches.** The kit's defaults are meant to be overridden when a synth
 needs something unusual:
@@ -670,9 +685,7 @@ a synth builds or schedules don't. The voice stage treats only these as keys
 - Scheduled notes go through the normal voice stage: tuning, voice allocation
   and modulation all apply. Note-offs match the oldest held note with the same
   number and channel. Use a different channel for generated notes if they
-  must not collide with played keys. (The rule that a key pressed again while
-  held lets its earlier voice go, §4, is for keys that came in, `e.input`:
-  scheduled notes and a synth's own never trigger it.)
+  must not collide with played keys.
 - Pending events live in a fixed-size queue (`features.eventQueue`). If it
   fills, new events are dropped, except note-offs, which replace a pending
   non-note-off. Drops are counted, and the checks fail on any.
@@ -793,17 +806,11 @@ pattern 1 is a broken chord. A synth can read or change it like its own
 custom state: `ctx.custom("sk.arp")` in a custom widget or page,
 `Engine::customState("sk.arp")` from code.
 
-The piano roll: click to add a note and drag to lengthen it; drag a note to
-move it, its right end to resize it; double-click (or double-tap) removes it;
-right-click for its chance. Keys: `,` and `.` select notes, arrows move the
-selected one, Shift+←/→ change its length, Delete removes it. The lane
-underneath sets velocity or chance per step. **Edit…** clears, copies and
-pastes patterns, shifts them in time or by a chord tone, reverses, flips and
-doubles them. A playhead follows the pattern while a phrase is playing.
+The piano roll's editing, **Edit…** and **Generate…** are in PAGE.md §10.
 
-**Generating patterns.** **Generate…** in the piano roll draws a pattern that
-is random but shaped like a played line, from a seed (so an idea can be
-found again):
+**Generating patterns.** The generator (**Generate…** in the piano roll) draws
+a pattern that is random but shaped like a played line, from a seed (so an
+idea can be found again):
 
 - **Rhythm** leans on the strong steps: downbeats almost always play, and
   **Density** decides how far it fills in between (sixteenths last).
@@ -821,11 +828,7 @@ found again):
   into the rests after them, and **Chords** adds a second chord tone on
   strong steps.
 
-**New idea** draws from a new seed; after that, moving a slider (or changing
-the length) redraws the same idea, until the pattern is edited by hand.
-**Undo** brings back the pattern from before. The result is an ordinary
-pattern: edit it, save it with the patch. For the sequencer it writes
-intervals: with Chromatic, from a ladder that sits well over any key (0, 3,
+The result is an ordinary pattern. For the sequencer it writes intervals: with Chromatic, from a ladder that sits well over any key (0, 3,
 5, 7, 10, 12, 15… semitones, so a step is never a clash), with a scale, in
 scale steps; its lines start mid-range, above the key that's already
 sounding.
@@ -1042,20 +1045,8 @@ without one is saved without one.
   a factory preset outside them, and on two presets with the same name in
   the same category (the picker couldn't tell them apart). The same name in
   two categories is fine (an *Init* per instrument).
-- **The preset menu** gets a category filter: a funnel button beside the
-  list whose menu has *All* and each category in use, with how many presets
-  each holds. Picking one lists only its presets, lights the funnel, and puts
-  a note at the top of the list ("Filtered: Pads only…"); *All* groups the
-  list by category, with your presets after the factory ones in each. The
-  choice is remembered. A sound from elsewhere (undo, a DAW
-  project) that isn't in the category picked shows at the top of the list
-  with its category, and the picker stays put. Without any categories the bar
-  is as before.
-- **Your presets**: saving a new sound while a category is picked puts it in
-  that category, unless the sound already has one. *More → Category…* moves
-  the sound showing to another category, or a new one; for one of your
-  presets that's immediate, like a rename; any other sound keeps it when you
-  save.
+- **On the page** the preset menu gets a category filter, and a player can
+  file their own presets in categories (PAGE.md §3).
 - **Init per category**: *Start from Init* with a category picked starts from
   that category's own Init (`presets/<category>/init.json`, or a factory
   preset named *Init* in it), else `presets/init.json`. A new instance starts
@@ -1119,9 +1110,10 @@ are all zones, which are modelled on SFZ regions and Ableton rack zones:
 ranges of key and velocity, with crossfades at the edges.
 
 Turn it on with `"multi": true` in `synth.json`'s features (§2). Nothing else
-changes for a synth that does: its patches, parameters and page are as
-before, and a multi of one part with the default zone sounds exactly like the
-engine (`--check` compares them sample for sample, for every preset).
+changes for a synth that does: its patches, parameters and page stay the
+same, and a multi of one part with the default zone sounds exactly like the
+engine (`--check` compares them sample for sample, for every preset). On the
+page, each part is a **voice** (PAGE.md §5).
 
 ```cpp
 #include <synthkit/multi.h>
@@ -1138,8 +1130,7 @@ parts in use are `layout().parts`; the others are idle and cost almost
 nothing. Each part has mute and solo. Its level, pan, transpose and scale are
 its patch's (`master`, `sk.pan`, `sk.transpose`, `sk.scale`, `sk.scaleKey`:
 §3, §4), so they go with the patch: a preset brings them into the multi, and
-a part saved as a preset keeps them. (The page keeps them, with the rest of a
-voice's strip, when a voice is swapped for another preset: *In the page*.) Zones still match the key played, not the
+a part saved as a preset keeps them. Zones still match the key played, not the
 note it moves to; a zone's own `transpose` comes first, then the part's.
 The mix goes through one limiter, as an engine's own does; the parts' limiters
 are off. All parts follow the same transport.
@@ -1158,6 +1149,10 @@ every zone and plays every zone it falls in, so overlapping zones are layers.
 | `channel` | −1 | only this input MIDI channel (0…15); −1 is any |
 | `transpose` | 0 | semitones, applied to the note the part plays (±48) |
 | `gainDb` | 0 | level of the zone (−120…+12) |
+
+A part's **default zone**, where *Add voice* puts it, is its preset's
+`"zone"` (§5), else `synth.json`'s `defaultZone` (§2), else the whole
+keyboard.
 
 **Fades.** A fade of `n` rises from just above silence at the range's edge to
 full level `n` steps in: with `keyLo = 58` and `keyFadeIn = 3`, notes 58, 59,
@@ -1194,10 +1189,10 @@ switches that set a parameter, as usual, are in its patch already.)
 **`MidiEvent::gain`.** A note-on level from 0 to 1 on top of velocity (default
 1). Velocity keeps shaping the sound through the synth's own velocity paths;
 gain only scales the voice's output, so a zone fade changes loudness without
-changing the timbre. The engine applies it to the whole voice. It stays with the note through the arpeggiator
-and the sequencer, so an arpeggiated or sequenced note keeps the level of the
-key that started it. A synth's `processEvents` can read it or set it on events
-it creates.
+changing the timbre. The engine applies it to the whole voice. It stays with
+the note through the arpeggiator and the sequencer, so an arpeggiated or
+sequenced note keeps the level of the key that started it. A synth's
+`processEvents` can read it or set it on events it creates.
 
 **A synth that sounds in `processGlobal`** (its voices silent, as key
 trackers for a physical model) gets no zone level from the engine: the voices
@@ -1221,204 +1216,18 @@ control thread; the audio thread picks it up at the next block (a triple
 buffer, nothing locks), and level, pan, mute and solo changes ramp over the
 block. It corrects what it can and returns a warning for each zone it had to
 drop: more than 64, or on a part that isn't in use. Zones are never
-reordered.
-
-**Saving.** `save(name)` returns the multi as JSON, with every part's patch as
-it is now, and `load()` sets everything from it (parts it doesn't use go back
-to the synth's default patch; tempo follows part 1's patch).
-
-```json
-{
-  "format": "sk.multi", "version": 1, "synth": "my-synth", "name": "Bass and pad",
-  "parts": [
-    { "preset": "Bass/mono-bass", "level": 0, "pan": 0 },
-    { "patch": { "…": "a full patch (§5)" }, "mute": false, "solo": false }
-  ],
-  "zones": [
-    { "part": 0, "key": [0, 62], "keyFade": [0, 4] },
-    { "part": 1, "key": [59, 127], "keyFade": [4, 0], "vel": [1, 127],
-      "curve": "linear", "channel": 1, "transpose": -12, "gain": -3 }
-  ],
-  "ui": { "layersOpen": true }
-}
-```
-
-A part is a `patch` (what `save()` writes) or a `preset` named as the factory
-presets are (`"Bass/mono-bass"`, the path under `presets/` without `.json`)
-for a hand-written multi. A part may also give `level` (dB, added to the
-patch's `master`), `pan` (added to `sk.pan`), `transpose` (semitones, added
-to `sk.transpose`), `interval` (steps, added to `sk.interval`), `params` (any
-of the patch's parameters by ID: a number in real units, or text as the
-parameter shows it, so a choice by its name, `{"sk.echo": "1/8.",
-"sk.echoRepeats": 3}`; an unknown ID or value warns), and `scale` (a scale's name) with
-`scaleKey` (0 = C … 11 = B): they're applied to the part's patch as the multi
-loads, which is how a hand-written multi adjusts a preset, and how multis
-saved before these moved into the patch load. `save()` writes them into the
-patches instead. An unknown scale name warns and plays every note; a level that
-takes `master` past its range warns and stops at the end of it. `ui` is the
-page's own state for the multi (any object: the kit's page keeps whether
-*Layers and splits* is open); the engine keeps it as it is, and a multi without
-one starts without one. Fields left out take the defaults above; a multi with
-no `zones` plays every part from every key. `load()` fails for another synth's
-multi or a file that isn't a multi, and warns about a missing preset or a
-patch problem.
-
-**Factory multis** live in `multis/*.json` beside `presets/`, and `--check`
-(§10) loads each one, checks it round-trips, plays every zone, and plays
-across the keyboard to see that it ends in silence.
-
-**In the page.** A synth with `features.multi` has a *sound menu* in the
-page's header (§9) in place of the preset menu. It picks **whole
-sounds**: the presets, in their categories, and the multis, in a *Multis*
-category (factory ones from `multis/*.json`, built into the page, then yours,
-kept in this browser like presets). The sound is in one of two **modes**:
-
-- **A single voice**: one part, saved as a preset. Picking a preset gives a
-  single voice playing it across the keyboard. Its page (§9) has the voice's
-  controls in its first row and the synth's panels under them; there are no zones, Room or
-  *Add voice* to see.
-- **A multi**: saved as a multi, whatever it holds (one voice too). Picking
-  a multi loads every part and the zones. **Make Multi…** (first in *More*,
-  for a single voice) turns the voice into voice 1 of a new multi: it asks
-  for the multi's name (the voice's, to start) and the multi isn't saved
-  until *Save*, so it shows as changed. It's one undo step.
-
-Either pick is one undo step, and the mode is saved with the session, the
-plugin's state and each undo step. (A session or plugin state from before the
-modes is a multi when it's more than one plain part.) *Save* keeps what you
-have: a single voice as a preset, a multi as a multi. *More* has Make Multi
-(single), Save as new, Rename, Delete, Category (presets), Export, Import (a
-preset or a multi file) and Start from Init.
-
-**A multi's page.** The multi's tab (§9) has its name (the pencil renames it:
-a multi of yours where it's kept, any other until it's saved), a meter, the
-master's *Volume*, *Pan* and *Tune* and its **Key** (*The master*, *The key*,
-below), and two buttons: **Layers** opens
-*Layers and splits* and **FX** opens the **Room** and the multi's **EQ**, each
-as a popover under the tab (FX is lit while the Room or the EQ is on). A
-synth with `links` (§2) has a third, **Link** (*Linked controls*, below). One floats at a time and closes on a
-click elsewhere or Escape; its **pin** docks it at the top of the page, where
-it stays open and moves the page down instead of covering it, and both can be
-pinned. Pinned or not is saved with the multi (`ui.layersPinned`,
-`ui.fxPinned`; not an undo step, and not a change to the sound).
-
-Down the left of the page is a **tab per voice**: its name (with a pencil),
-M and S (mute and solo), *Volume*, *Pan*, *Tune* and *Send* (its send to the
-Room; its bottom is off, and it greys out while it does nothing), and a meter
-whose light turns red when the voice clips. A voice's tab edits that voice
-whether or not it's selected. Clicking a tab **selects** the voice: its tab
-is lit (the others are darker) and joins its page on the right, both tinted
-in the voice's colour; the tab's controls stay where they are. The page has
-the voice's **strip** (a
-picker, ‹ the presets ›, *Save as new voice…*, *Duplicate*, *Own FX* and ×, and under
-them *Transpose*, *Scale* and key, *Interval* and *Echo*) above the synth's panels.
-*Echo* is the time (*Off* first), and once it's on, the repeats (×1…×8),
-the decay (dB), and *Dry* and *Climb* (§4).
-*Interval* is `sk.interval`, with − and +, named after the interval it plays
-in the voice's key ("3rd above", "octave below"; "2 steps above" in a scale
-without seven notes, "maj 3rd above" in semitones with no key). A Chromatic
-voice in a multi with a key shows its *Scale* as *Multi · D Dorian*: it
-follows the multi's key (*The key*, below), and picking a scale gives it its own. Everything on the page (panels,
-modulation, the arp, undo) edits **the selected part**, so a synth's panels
-need no change for multis. **Add voice**, under the tabs, adds a preset as
-another voice layered over its keys (its **default zone**: the preset's
-`"zone"`, else `synth.json`'s `defaultZone`, else the whole keyboard), as
-**voice 1**, selected: the newest voice is at the top and the others move
-down a place. × removes the selected voice, and the ones after it move up a
-place; the last voice can't be removed. **Duplicate** adds a copy of the
-selected voice as it is now, right below it, selected: the patch with any
-unsaved edits, its *Send*, *Own FX*, mute and Linked opt-outs (not solo), a
-copy of each of its zones (so it layers over the same keys, about 6 dB
-louder together), and its name, preset and changed mark. The voices after it
-move down a place. One undo step; off with 8 voices (`kMaxParts`), and
-refused if the copied zones would pass 64 (`kMaxZones`). (In a plugin, host
-automation of part *n* stays with the place: see *In the plugin*.) A voice in a multi is **the
-multi's own**: it holds a copy of the patch, not a link to the preset it came
-from, so editing it changes only that multi, and *Save* keeps it with the
-multi. Nothing else (another multi, the preset) changes. The strip's picker
-swaps the voice for another preset and keeps the voice's place in the
-multi: its zones, mute, solo and *Send*, and its *Pan*, *Tune*, *Transpose*,
-*Scale* and key, *Interval* (and counter-voice) and *Echo* (`sk.pan`,
-`sk.a4`, `sk.transpose`, `sk.scale`, `sk.scaleKey`, `sk.interval`,
-`sk.counter`, `sk.echo…`). Its *Volume* keeps the change you made from its
-preset's level: a voice turned 4 dB down stays 4 dB under the new preset's
-own level (a voice whose preset isn't known keeps its volume as it is; one
-that's off stays off). The rest of the sound is the new preset's. The voice
-shows as changed when what it kept differs from the preset. One undo step.
-(Picking a sound in the sound menu, *Add voice* and loading a multi still
-take everything from the preset or multi.) A voice whose changes are kept nowhere (not as the
-multi was loaded or last saved, not as the preset it came from, not as a
-saved copy; changes to what a swap keeps don't count) asks first: *Save as new voice*, *Don't save* or *Cancel* (with
-*Don't ask again*, the same preference as for sounds). *Save as new voice*
-keeps a copy of the voice as it is now as one of your presets (a name and a
-category; a name already taken by a preset gets a number after it: "Warm Pad
-2"); the voice itself stays as it was, unlinked, and the multi isn't marked
-changed.
-
-*Layers and splits* is the zone editor: zones are rectangles on a map of keys
-(across) and velocity (up), coloured by voice and labelled with its number
-and patch name ("1. Bass", as in the zone list and the Voice picker; they
-follow a rename), with their fades shaded; drag
-one to move it, drag an edge to resize, or use the numbers below (key and
-velocity ranges, fades, curve, MIDI channel, transpose, gain). Arrow keys
-nudge the focused zone (Shift resizes, Alt steps by an octave). *Set up…*
-arranges the voices as layers (each over its default zone), a split, velocity
-layers or one MIDI channel each, in one undoable step; a split never cuts
-inside the keyswitches. The keyswitch range shows on the map as a hatched
-band, and on the keyboard as tinted keys named by `keyswitches.names`; the
-page's info has `synth.keyswitches` and `synth.defaultZone`. A zone is always
-selected: at first the zone of the voice last edited (its panels, its tab,
-its name), else of the voice last added, else of the last voice. A voice's
-own *Transpose* (its strip) is the one to use; the editor shows a zone's
-`transpose` only when it has one (from an older or hand-written multi), so it
-can be seen and set back to 0. The **Room** (FX) holds the shared bus:
-on/off, Space, Level, Decay, Size, Damping, Pre-delay, Low cut and High cut.
-Under it, the **EQ** (FX) is the multi's EQ (*The EQ*, below): On, and the
-EQ's curve and knobs (§8c).
-*Own FX* on a voice's strip plays it through its own effects, not the Room.
-The page's info has the spaces' names (`spaces`). The session restores the
-sound, its mode, its name, its selected part and each part's preset. A
-synth's own page (§9a) mounts the sound menu with
-`sk.mount(el, "presets")` and the rack with `sk.mount(el, "rack")`;
-`sk.presets` works on the selected part's patch, and `sk.part` /
-`sk.onPart(fn)` / `sk.selectPart(i)` say which part its own controls are
-editing. The scales' names are in the page's info (`scales`), and their
-notes, semitones above the key, in `scaleNotes`.
-
-**In the plugin** the window shows the same bar, and a synth with
-`"multi": true` becomes a multi there with nothing to change in it. The host
-sees every part's parameters: part 1 keeps the synth's own IDs and names
-(so a project made before the multi still finds its automation), part *n* is
-`p<n>.` + the ID, named `P<n> ` + the name, listed after part 1's, so a
-part's level and pan are `p<n>.master` and `p<n>.sk.pan`. Each part also has
-host parameters `mix.p<n>.mute` and `.solo` ("P<n> Mute", "P<n> Solo"), kept
-in step with the layout: the host moving one changes the layout (the page
-follows), and the window changing it moves the parameter. The shared bus adds
-`mix.p<n>.send` ("P<n> Send", −40…+6 dB, off at the bottom) and
-`mix.bus.on`, `.space`, `.level`, `.decay`, `.size` and `.damping` ("Room
-On", "Room Space"…), listed after every part's mute and solo so the older
-parameters keep their places, and kept in step the same way. The multi's EQ
-(*The EQ*, below) is `mix.eq.on`, `.hp`, `.hp.slope`, `.lp`, `.lp.slope` and,
-per band, `mix.eq.low.freq`, `.gain`, `.q` (then `mid`, `high`), named
-"Master EQ On", "Master EQ High-pass", "Master EQ Mid Gain"… (so they don't
-read like a part's own EQ, §8c), listed last, after the master's, with the
-same ranges as the page's knobs. Own effects and the bus's pre-delay and
-filters are saved with the project, not automatable. Zones, fades and channels are not host parameters; they are saved
-with the project. The project stores a whole multi (see Plugins, below), and
-a project saved before the multi loads into part 1 alone. Adding a voice in
-the window (it becomes part 1) moves every part down a place, and removing
-one moves the parts after it up a place, their host parameters with them:
-automation stays with the place (`p3.…` drives whatever is now part 3).
+reordered. `layoutJson()` and `setLayoutJson()` do the same in the saved
+form (below), for a page or plugin that edits it.
 
 **The shared bus.** A multi has one shared effects bus, a `dsp::Reverb`
 (§8b) that every part sends to, so a quartet has one room (and one room's
 cost) instead of four. It's **off by default**, so a multi without one, and a
-multi of one part, sound exactly as before. `MultiLayout::bus`
+multi of one part, sound exactly like the engine. `MultiLayout::bus`
 (`BusSettings`) holds `on`, `space` (a `kReverbSpaces` index, Hall by
-default), `levelDb` (−120…+6; 0 dB is a wet gain of `kBusWet`, 0.25: a clear
-room, about 10 dB under the dry sound for held notes), `decay` (×, 0.25…4),
-`size` (×, 0.5…2), `damping` (0…100), `predelayMs`, `lowCutHz` and
-`highCutHz`. Each part's `PartSettings` has `sendDb` (−120…+6, default 0:
+default), `levelDb` (−120…+6, default −6; 0 dB is a wet gain of `kBusWet`,
+0.25: a clear room, about 10 dB under the dry sound for held notes), `decay`
+(×, 0.25…4), `size` (×, 0.5…2), `damping` (0…100), `predelayMs`, `lowCutHz`
+and `highCutHz`. Each part's `PartSettings` has `sendDb` (−120…+6, default 0:
 everything) and `ownFx`. Level, send, mute and solo changes ramp over a block.
 After the last note the room rings out and stops, costing nothing. The A/B
 bypass (§8, *Effects*) takes the Room out too: its return fades out over a
@@ -1438,9 +1247,10 @@ reverbs stay off) and the whole multi is dry.
   `ctx.send()`, a zeroed buffer of the block's frames to ADD into. A synth
   that calls `send()` replaces the kit's send for that block; the kit still
   applies `master`, `sk.pan`, mute, solo and `sendDb` to it. When `shared` is
-  false, it runs its own room as before and `send()` is ignored (it's always
-  safe to call). `bus()` also gives `space`, `levelDb`, `wetGain` (the gain
-  on the reverb's output), `decay` and `size`, for things like a distance trim.
+  false, it runs its own room and `send()` is ignored (it's always safe to
+  call). `bus()` also gives `space`, `levelDb`, `wetGain` (the gain on the
+  reverb's output), `decay` and `size`, for things like a distance trim. One
+  room for every part, never two.
 
 ```cpp
 void processGlobal(GlobalContext& ctx, Buffer& io) override {
@@ -1448,39 +1258,16 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
     Buffer s = ctx.send();
     for (int i = 0; i < s.frames; ++i) s.add(i, roomFeedL[i], roomFeedR[i]);
   } else {
-    runOwnRoom(io);                     // as before the bus
+    runOwnRoom(io);                     // a plain engine, or the part's own effects
   }
 }
 ```
 
-In a saved multi the bus is `"bus"` (left out while it's at its defaults),
-and a part's send and own effects are `"send"` (dB, left out at 0) and
-`"fx": "own"`:
-
-```json
-"parts": [ { "preset": "Plucks/pluck" }, { "preset": "Pads/warm-pad", "send": -4, "fx": "own" } ],
-"bus": { "on": true, "space": "Hall", "level": 0, "decay": 1.2, "size": 1, "damping": 55,
-         "predelay": 12, "lowCut": 20, "highCut": 20000 }
-```
-
-`space` is a space's name (`kReverbSpaces[i].name`); an unknown one warns and
-plays the Hall. `--check` (§10) checks that a factory multi with the bus on
-is heard: its render minus the same render with the bus off, against the dry
-sound.
-
 **The EQ.** `MultiLayout::eq` (`MasterEqSettings`: `on`, and `eq`, a
 `dsp::Eq::Settings`, §8c) is one EQ on the mix of every part and the Room,
-before the master's level and the limiter. It's **off by default**, so a multi
-without one sounds as before. Its power and the A/B bypass fade it in and out
-(an insert); off and faded, it costs nothing. In the plugin it's automatable
-(`mix.eq.*`, *In the plugin*, above). In a saved multi it's `"eq"`
-(left out while it's off at its defaults), with slopes in dB/oct (12, 24 or
-48; another number warns and takes 24):
-
-```json
-"eq": { "on": true, "hp": 80, "hpSlope": 24, "lp": 20000, "lpSlope": 24,
-        "bands": [ { "freq": 250, "gain": -4, "q": 1.4 }, { "freq": 1000, "gain": 0, "q": 0.7 }, { "freq": 6000, "gain": 2, "q": 0.7 } ] }
-```
+before the master's level and the limiter. It's **off by default**. Its power
+and the A/B bypass fade it in and out (an insert); off and faded, it costs
+nothing.
 
 **The master.** `MultiLayout::master` (`MasterSettings`) is the multi as a
 whole, applied to the mix of the parts and the bus, before the limiter:
@@ -1492,9 +1279,7 @@ tuning (`sk.a4`, a synth's `tune()`): it's in `VoiceContext::pitch()` and
 (An adapter sets it on a plain `Engine` with `setTuneOffset(cents)`; a Multi
 does that for its parts.) Level and balance changes ramp over a block. At the
 defaults the master changes nothing, so a multi of one part still sounds
-exactly like the engine. In a saved multi it's `"master"`, left out at its
-defaults: `"master": { "level": -3, "pan": 0.2, "tune": -5 }` (dB, −1…+1,
-cents).
+exactly like the engine.
 
 **The key.** `MasterSettings::scale` and `scaleKey` are the multi's key: a
 scale from `sk.scale`'s list (0, Chromatic, is no key; the default) and its
@@ -1505,26 +1290,17 @@ changes them all. A part with a scale of its own counts in that instead (and,
 as `sk.scale` always does, keeps its keys in it). The multi's key itself never
 moves a key: a part at interval 0 plays what you play. (An adapter sets it on
 a plain `Engine` with `setMultiKey(scale, scaleKey)`; a Multi does that for
-its parts.) Saved in `"master"` as `"scale": "Dorian", "key": 2` (left out
-with no key); an unknown scale's name warns and leaves no key. A hand-written
-multi's part can give `"interval": 2`, added to the patch's `sk.interval` as
-`transpose` is. On the page, the multi's tab has **Key** (a note and a scale,
-*No key* first), and a voice's strip has *Interval* (below). The key isn't a
-host parameter in the plugin; it's saved with the project.
+its parts.)
 
-In the plugin the master's level, pan and tune are `mix.master.level` (−60…+12 dB, off at the
-bottom), `mix.master.pan` and `mix.master.tune` ("Master Level"…), listed
-after the bus's.
-
-**Linked controls.** One knob for a control in every voice: LFO 1's depth on
-all of them at once, say. Linking is **absolute**: a voice that follows a
-linked control has its value, the same as every other voice that follows it
+**Linked controls.** One knob for a control in every part: LFO 1's depth on
+all of them at once, say. Linking is **absolute**: a part that follows a
+linked control has its value, the same as every other part that follows it
 (like linked faders on a desk, or Kontakt editing all groups; not a macro
 with a range per target). It's **off by default** and per multi. The controls
 that can be linked are the synth's choice, `synth.json`'s `links` (§2), so a
 synth lists the ones that make sense across patches and leaves out the ones
 that don't (a filter type, an oscillator's wave). Every part is the same
-synth, so a control means the same in every voice.
+synth, so a control means the same in every part.
 
 `MultiLayout::links` (`LinkSettings`) holds `on`, `active` (bit k: the k-th
 entry of `info().links.params` is on the Linked bar) and `value` (each one's
@@ -1543,60 +1319,113 @@ sets every following part, whatever its patch says, and after loading a
 patch into one part (`Engine::loadPatch`) an adapter calls
 `multi->applyLinks(part)` so it keeps the shared values (the kit's page and
 plugin do). `linkCount()` and `linkParam(k)` give the parameters. Patches still
-store each part's real value, so a voice saved as a preset is what it sounds
+store each part's real value, so a part saved as a preset is what it sounds
 like.
 
 **Modulation is not a link change.** A link sets a control's value, as a knob
 or host automation would; the mod matrix (§6) never does: each part's own
 routes still add to that value as it plays. So a linked cutoff moves every
-voice's cutoff, and the pad's LFO and the bass's filter envelope still sweep
+part's cutoff, and the pad's LFO and the bass's filter envelope still sweep
 it from there. A route's amount isn't a parameter, so it can't be linked:
 link the source's depth instead (`lfoN.depth`, `shapeN.depth`), which scales
 every route from it.
 
-In a saved multi (and `layoutJson()`), left out until linking is first used:
-
-```json
-"links": { "on": true, "params": { "lfo1.depth": 0.6, "lfo1.rate": "2 Hz" } },
-"parts": [ { "preset": "Pads/warm-pad", "unlinked": ["lfo1.rate"] }, { "preset": "Bass/mono-bass" } ]
-```
-
-`params` are the controls on the bar with their shared values (a number in
-real units, or text as the parameter shows it); an ID that isn't in `links`,
-or a value it can't read, warns.
-
-On the page, the multi's tab has **Link** (beside Layers and FX), lit while
-it's on. Turning it on starts the shared values from **the selected voice**
-and every voice takes them (one undo step, with each value it changed). The
-**Linked bar** under the tab has a control per linked one (the parameter's
-own range and text: a knob, a switch for a toggle, a menu for a choice, even
-one the panel shows as buttons), a **dot per voice** in its colour (filled: it follows;
-click to unlink or link that voice; **ringed** when that voice's own routes
-modulate the control, the sources in its tooltip), **×** to stop linking it,
-and **+ Link a control…** (the rest of `links`). On a voice's page, a linked control is
-greyed under a **cover** (the knob's live modulation ring keeps its colour):
-clicking it unlinks that voice. An unlinked one is
-live, with a small dashed **badge** in its corner: clicking it links the
-voice again (it takes the shared value). Right-click on a linkable control has
-*Unlink this voice*, *Link this voice again* or *Link across voices*. Each is
-one undo step. A voice added with *Add voice* (or swapped for another preset)
-joins the links and takes the shared values while Link is on, and keeps its
-preset's values while it's off. A single voice shows none of this. A synth's
-own page (§9a) gets the covers on the kit's controls it mounts.
-
-In the plugin each entry of `links` is a host parameter, `mix.link.<id>`
-(`mix.link.lfo1.depth`), named "Linked " + the parameter's name, with its
-range, listed after the master EQ's. Moving it sets the parts that follow it
-at once and the layout on the window's next tick; it does nothing while the
-control isn't linked, or Link is off. Link itself, and who follows what, are
-saved with the project, not automatable.
-
 **Meters.** `takePartPeaks(peaks, count)` gives each part's loudest sample
 since the last call (linear, 1 is 0 dBFS), after its mute and solo, before
-the master and the limiter: what a page needs to show which voices are
+the master and the limiter: what a page needs to show which parts are
 sounding and which are clipping. Parts not in use read 0. The page's meter
 message has them as `parts` (eight values), and `clip`: the mix went past
 0 dBFS before the limiter.
+
+**Saving.** `save(name)` returns the multi as JSON, with every part's patch as
+it is now, and `load()` sets everything from it (parts it doesn't use go back
+to the synth's default patch; tempo follows part 1's patch). Fields left out
+take the defaults above.
+
+```json
+{
+  "format": "sk.multi", "version": 1, "synth": "my-synth", "name": "Bass and pad",
+  "parts": [
+    { "preset": "Bass/mono-bass", "level": 0, "pan": 0 },
+    { "patch": { "…": "a full patch (§5)" }, "mute": false, "solo": false,
+      "send": -4, "fx": "own", "unlinked": ["lfo1.rate"] }
+  ],
+  "zones": [
+    { "part": 0, "key": [0, 62], "keyFade": [0, 4] },
+    { "part": 1, "key": [59, 127], "keyFade": [4, 0], "vel": [1, 127],
+      "curve": "linear", "channel": 1, "transpose": -12, "gain": -3 }
+  ],
+  "bus": { "on": true, "space": "Hall", "level": 0, "decay": 1.2, "size": 1, "damping": 55,
+           "predelay": 12, "lowCut": 20, "highCut": 20000 },
+  "eq": { "on": true, "hp": 80, "hpSlope": 24, "lp": 20000, "lpSlope": 24,
+          "bands": [ { "freq": 250, "gain": -4, "q": 1.4 }, { "freq": 1000, "gain": 0, "q": 0.7 }, { "freq": 6000, "gain": 2, "q": 0.7 } ] },
+  "master": { "level": -3, "pan": 0.2, "tune": -5, "scale": "Dorian", "key": 2 },
+  "links": { "on": true, "params": { "lfo1.depth": 0.6, "lfo1.rate": "2 Hz" } },
+  "ui": { "layersOpen": true }
+}
+```
+
+- **`parts`**: each is a `patch` (what `save()` writes) or a `preset` named as
+  the factory presets are (`"Bass/mono-bass"`, the path under `presets/`
+  without `.json`) for a hand-written multi. `mute`, `solo`; `send` (dB, left
+  out at 0) and `"fx": "own"` for the bus; `unlinked` for the controls it
+  doesn't follow.
+- **Adjusting a preset in a hand-written multi**: a part may also give `level`
+  (dB, added to the patch's `master`), `pan` (added to `sk.pan`), `transpose`
+  (semitones, added to `sk.transpose`), `interval` (steps, added to
+  `sk.interval`), `scale` (a scale's name) with `scaleKey` (0 = C … 11 = B),
+  and `params` (any of the patch's parameters by ID: a number in real units,
+  or text as the parameter shows it, so a choice by its name, `{"sk.echo":
+  "1/8.", "sk.echoRepeats": 3}`). They're applied to the part's patch as the
+  multi loads, which is also how multis saved before these settings moved
+  into the patch load. `save()` writes them into the patches instead. An
+  unknown ID, value or scale name warns (a scale it can't read plays every
+  note); a level that takes `master` past its range warns and stops at the
+  end of it.
+- **`zones`**: the table above as `part`, `key` and `vel` (`[lo, hi]`),
+  `keyFade` and `velFade` (`[in, out]`), `curve` (`"linear"`, else equal
+  power), `channel`, `transpose` and `gain` (dB). A multi with no `zones`
+  plays every part from every key.
+- **`bus`** (left out at its defaults): `space` is a space's name
+  (`kReverbSpaces[i].name`; an unknown one warns and plays the Hall).
+- **`eq`** (left out while it's off at its defaults): slopes in dB/oct (12, 24
+  or 48; another number warns and takes 24).
+- **`master`** (left out at its defaults): level (dB), pan (−1…+1), tune
+  (cents), and the key as `"scale"` and `"key"` (left out with no key; an
+  unknown scale's name warns and leaves no key).
+- **`links`** (left out until linking is first used): `params` are the
+  controls on the bar with their shared values (a number in real units, or
+  text as the parameter shows it); an ID that isn't in `links`, or a value it
+  can't read, warns.
+- **`ui`**: the page's own state for the multi (any object: the kit's page
+  keeps `layersOpen`, `layersPinned` and `fxPinned`); the engine keeps it as
+  it is, and a multi without one starts without one.
+
+`load()` fails for another synth's multi or a file that isn't a multi, and
+warns about a missing preset or a patch problem.
+
+**Factory multis** live in `multis/*.json` beside `presets/`, and `--check`
+(§10) loads each one, checks it round-trips, plays every zone, and plays
+across the keyboard to see that it ends in silence. One with the bus on must
+be heard: its render minus the same render with the bus off, against the dry
+sound.
+
+**On the page.** A synth with `features.multi` has a sound menu in place of
+the preset menu, and each part is a voice with its own tab; the page edits
+the selected part, so a synth's panels need no change for multis (PAGE.md
+§3, §5). A synth's own page (§9a) mounts the sound menu with
+`sk.mount(el, "presets")` and the rack with `sk.mount(el, "rack")`;
+`sk.presets` works on the selected part's patch, and `sk.part`,
+`sk.onPart(fn)` and `sk.selectPart(i)` say which part its own controls edit.
+With links, the kit's controls it mounts get the Linked covers too.
+The page's info has the scales' names (`scales`) and notes (`scaleNotes`,
+semitones above the key), the bus's spaces (`spaces`), and
+`synth.keyswitches` and `synth.defaultZone`.
+
+**In the plugin** a synth with `"multi": true` is a multi with nothing to
+change in it. The project stores the whole multi, and every part's
+parameters, its mute, solo and send, the bus, the EQ, the master and each
+linkable control are host parameters (§12).
 
 **Not here yet.** Program change, round-robin and per-part outputs.
 
@@ -1619,7 +1448,7 @@ Turned on by `features`: `modSlots` (matrix routes), `standardLfos` and
 | `aftertouch` | the larger of channel and poly pressure | ✓ |
 | `release.vel` | key-up velocity, from the moment the key goes up (0 while it's down) | ✓ |
 | `modwheel`, `bend` | CC 1; pitch bend (bipolar) | |
-| `cc.0` … `cc.119` | any MIDI controller's last value (CC 1 is `modwheel`): `cc.2` breath, `cc.4` foot, `cc.11` expression, `cc.64` sustain pedal, `cc.66` sostenuto, …; a controller MIDI-learned on the page (§9) moves its control instead | |
+| `cc.0` … `cc.119` | any MIDI controller's last value (CC 1 is `modwheel`): `cc.2` breath, `cc.4` foot, `cc.11` expression, `cc.64` sustain pedal, `cc.66` sostenuto, …; a controller MIDI-learned on the page (PAGE.md §1) moves its control instead | |
 | `const` | always 1, so a route adds a fixed offset (useful with `via`) | |
 | `beat.phase` | 0→1 ramp over each quarter note | |
 | `bar.phase` | 0→1 ramp over each bar (follows the time signature) | |
@@ -1753,28 +1582,16 @@ automatable, and rate, offset and depth are modulatable too:
     before it. A segment with a handle at either end is a cubic Bezier. Each
     handle reaches at most half the segment's width, so a curve can never bend
     back in time. `corner` 1 means the two handles move independently in the
-    editor. The editor keeps handle ends within heights 0…1 (the curve's own
-    range); a handle outside that still plays as saved and is shown pinned to
-    the editor's edge until it's dragged.
+    editor. A handle that reaches outside heights 0…1 still plays as saved.
   - **Step** holds the point's level until the next point.
   - Points with only the first four entries use the older **curvature** model
     (−1…1 bends the segment that starts at the point). They still load and play
-    unchanged. The editor converts a curve to handles the first time it's
-    edited, choosing the closest fit whose handles stay inside the editor.
+    unchanged; the editor converts a curve to handles, the closest fit, the
+    first time it's edited.
 
   Curves always span 0…1 (missing ends are added) and hold up to 64 points.
-- The editor (`{ "kit": "shape1" }` in the layout) draws a grid from the length
-  and time signature and snaps to sixteenths (Shift places freely):
-  - **Points:** click a point to show its handles and drag them to curve the
-    lines on either side. Smooth points' handles move together; Alt/Option-drag
-    moves one alone. Double-click (or double-tap) adds or removes a point.
-    Right-click a point for smooth, corner, straight lines, step or delete.
-    Keys: `,` and `.` select, arrows move, `S` smooths, `H` makes a step,
-    Delete removes.
-  - **Steps:** paints step levels.
-  - **Curves…:** ready-made shapes, random steps and the release point.
-
-  A playhead shows the most recent voice's position while notes are sounding.
+- The editor is `{ "kit": "shape1" }` in the layout (how it's used: PAGE.md
+  §10).
 - `processEvents` can start a shape itself: `ctx.trigger(n)` restarts shape `n`
   (1-based) now, for its global instance and every held voice. This is the way
   to decide in code which notes fire it.
@@ -1814,11 +1631,8 @@ Woodblock, Beep, Hi-hat; volume −40…0 dB, default −6) is set by the adapte
 whatever makes the output, `Engine::setMetronome` or `Multi::setMetronome`
 (any thread; a Multi's parts never click). The click is added after the
 master and the level meters and before the safety limiter, so it can't clip
-and the meters show the sound alone. On the page it's beside Play: *Click*
-turns it on (and starts the clock, which it needs), ▾ sets its sound, volume
-and accent. It's kept like the theme (this browser, or the plugin's settings
-file). In the plugin it follows the DAW's transport and clicks only while
-the window is open. A render scenario turns it on with `"metronome"` (§10).
+and the meters show the sound alone. The page's controls for it are in
+PAGE.md §9. A render scenario turns it on with `"metronome"` (§10).
 
 Synced values use `sk::Division`: `Division::Whole`, `Half`, `Quarter`,
 `Eighth`, `Sixteenth`, `ThirtySecond` and `Bar`, with `.triplet()` and
@@ -1831,8 +1645,9 @@ and `d.name()` convert to and from text: `"1/4"`, `"1/8T"` (triplet),
 ## 8. DSP building blocks
 
 All in `sk::dsp` (`#include <synthkit/synth.h>` brings them in), header-only,
-allocation-free after `prepare`. Every block has `prepare(sampleRate)` (call it
-from the voice's or synth's `prepare`) and processes one sample per call.
+allocation-free after `prepare`. A block that depends on the sample rate has
+`prepare(sampleRate)` (call it from the voice's or synth's `prepare`), and
+each processes one sample per call.
 
 | Block | How to use it |
 |---|---|
@@ -1843,8 +1658,8 @@ from the voice's or synth's `prepare`) and processes one sample per call.
 | `OnePole` | `set(hz)`, then `lowpass(x)` or `highpass(x)`; `reset()`. Tone controls, DC blocking. |
 | `Adsr` | `set(attack s, decay s, sustain 0…1, release s)`, `gate(true/false)`, `next()` per sample, `level()`, `idle()`, `stage()`, `reset()`. Linear attack from the current level (no clicks on retrigger); decay and release exponential (straight lines in dB). The kit's `envN` already cover the usual case. |
 | `Lfo` | `setShape(Lfo::Shape::Sine / Triangle / Saw / Square / SampleHold)`, `setRate(hz)` + `advance(samples)`, or `syncTo(beat, periodBeats, offset)`; `value()` (or `value(rng)` for S&H), `phase()`, `reset(phase)` |
-| `Smoother` | `prepare(sampleRate, ms)`, `setTarget(v)`, `next()` per sample or `advance(n)` per block, `reset(v)`, `value()` |
-| `FxSwitch` | an effect's on/off without a click (below): `prepare(sampleRate, fadeMs = 10)` (starts on), `set(on)` once per block, `active()` (run the effect: on, or still fading), `next()` per sample (the gain for what the effect adds: exactly 1 when on), `stopped()` (true once, after it has faded out: clear the effect's memory), `on()`, `gain()`, `reset(on)` |
+| `Smoother` | `prepare(sampleRate, ms)`, `setTime(ms)`, `setTarget(v)`, `next()` per sample or `advance(n)` per block, `reset(v)`, `value()`, `target()` |
+| `FxSwitch` | an effect's on/off without a click (below): `prepare(sampleRate, fadeMs = 10)` (starts on), `set(on)` once per block, `active()` (run the effect: on, or still fading), `next()` per sample (the gain for what the effect adds: exactly 1 when on), `skip(frames)` (advance a block the effect didn't run), `stopped()` (true once, after it has faded out: clear the effect's memory), `on()`, `gain()`, `reset(on)` |
 | `Delay` | `prepare(sampleRate, maxSeconds)`, `write(x)` once per sample, `read(samplesAgo)` or `readSeconds(s)` (fractional, cubic interpolation), `reset()` |
 | `Rng` | `Rng(seed)` / `seed(n)`; `uniform()` [0, 1), `uniform(a, b)`, `bipolar()` [−1, 1), `integer(lo, hi)` inclusive, `chance(p)`, `normal()`, `pick({w0, w1, …})` → index by weight |
 | `Limiter` | the kit already applies one before output |
@@ -2009,10 +1824,8 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
   mix 0 costs nothing. Changing `type` fades the input over to the new space in
   10 ms while the old one rings out.
 - **Cost**: about 2.6 % of a native core for one space; two while one rings out.
-- **In a multi**, the kit has one of these as the shared bus (§5b). A synth
-  with its own room that can be a multi checks `ctx.bus().shared` and, when
-  it's set, writes its room's feed into `ctx.send()` instead of running its
-  own: one room for every part, never two.
+- **In a multi**, the kit has one of these as the shared bus, and a synth with
+  its own room hands its feed to it instead (§5b, *The shared bus*).
 
 ## 8c. EQ
 
@@ -2061,11 +1874,8 @@ void processGlobal(GlobalContext& ctx, Buffer& io) override {
 
 **Its parameters and panel.** A synth declares its own parameters (they're
 its patch's) and shows them with the kit's `eq` control (§9), which draws the
-response curve and a point per band: drag a point (across is frequency, up
-and down a bell's gain), scroll on it for a bell's Q or a cut's slope,
-double-click it to put it back. Behind the curve, faintly, it shows the
-output's spectrum while the EQ is on screen (the header's analyser's source,
-§9; its *Spectrum* button turns it off, a preference: `synthkit:eqSpectrum`). The control finds the parameters by a prefix
+response curve with a point per band, over the output's spectrum (PAGE.md
+§10). The control finds the parameters by a prefix
 and these names: `<prefix>on` (the panel's `power`), `hp`, `hp.slope`
 (choices: the three slopes), `lp`, `lp.slope`, and per band `low`, `mid`,
 `high`: `.freq`, `.gain` (dB), `.q`. Any it leaves out aren't shown. Basic's:
@@ -2083,56 +1893,15 @@ eqHpSlope = b.add("eq.hp.slope").name("EQ High-pass Slope").choices(slopes).def(
 
 ## 9. UI layout
 
-`ui/layout.json` arranges the synth's panel. It's optional: without it, the
-kit builds one section per parameter `group`, followed by the voicing,
-envelope and modulation panels.
+`ui/layout.json` arranges the synth's panels on the kit's page (PAGE.md). It's
+optional: without it, the kit builds one section per parameter `group`,
+followed by the voicing, envelope and modulation panels (a synth with both
+LFOs and shapes gets them in two tabs).
 
-**The rack.** The page's header has the synth's name, the **sound menu**
-(the category filter (§5), the list of sounds, *Save*, *More*), undo and
-redo, the output (scope, level, voices) with the **Spectrum** button,
-*Stop all sound*, Preferences and the theme. *Spectrum* opens the spectrum
-analyser under the header: the output's levels by frequency (20 Hz–20 kHz,
-0 dB is a full-scale sine), with held peaks, a readout of the frequency,
-nearest note and level under the pointer, and *Freeze*. Like a multi's
-popovers (§5b) it floats until a click elsewhere or can be pinned open;
-pinned or not is a preference (`synthkit:spectrumPinned`), not part of the
-sound. In the browser it reads 8192 samples of the output; in the plugin,
-the meter frames' 1024-sample scope trace, so low notes are less finely
-resolved there. The kit's EQ curves (§8c) draw the same spectrum behind
-them. Under it is the sound's **page**.
-For a **single voice** (a synth
-without multis, or a multi synth in single mode, §5b) there's no tab: the
-page's first row, as wide as the panels, has the voice's
-name (its patch's), with a pencil that turns it into a field with ✓ and ✗
-(Enter and Escape too); a **meter**; M (mute, multi synths only); *Volume*,
-*Pan* and *Tune* (cents from A4 = 440 Hz); *Transpose* (semitones, with − and
-+), *Scale* (with its key once it isn't Chromatic), *Interval* (steps
-along the scale, §4) and *Echo* (§4). These are the patch's
-`master`, `sk.pan`, `sk.a4`, `sk.transpose`, `sk.scale`, `sk.scaleKey`, `sk.interval` and `sk.echo…`
-(§3), so they're saved with the patch. The panels are below that row, which
-takes the place of the Output panel (`{ "kit": "master" }` is left out of
-the page). A **multi** (§5b) has the multi's tab, a tab per voice down the
-left and the selected voice's page on the right. **Meters** are kept simple:
-a bar that shows the sound is there, and a light that turns red, for a moment,
-when it clips. `"voiceStrip": false` (top level) turns the rack off for a synth
-without multis: the panels are the page, with the Output panel (level, pan,
-transpose, scale, key, interval, A4, echo).
-
-**Unsaved changes.** Before something replaces a sound that has changes not
-yet saved (picking another sound or preset, *Start from
-Init*, *Import*), the page asks: *Save*, *Don't save* or *Cancel*. *Save*
-saves in place when it's one of yours; otherwise it asks for a name first (a
-taken one gets a number after it). The dialog's *Don't ask again* turns the
-question off. Adding or removing voices doesn't ask (both are undo steps), nor
-does the host loading a project; closing the page loses nothing, as the
-session keeps the edits. The dialogs are the page's own, not the browser's
-(a plugin's web view may not show those).
-
-**Preferences** (the gear beside the theme switch): settings for the whole
-page, not part of any sound, kept like the theme (in this browser, shared by
-every synthkit synth on the site; in the plugin, the synth's settings file).
-For now: *Warn before leaving unsaved changes* (on by default). *Cancel* or
-*Save*.
+Above the panels the page has a row (the **rack**) with the voice's name,
+meter, level, pan, tune, transpose, scale, interval, counter and echo; in a
+multi, each voice has a tab with its own row (PAGE.md §4, §5). These are kit
+parameters (§3), so a synth's layout leaves them out.
 
 ```json
 {
@@ -2158,10 +1927,10 @@ For now: *Warn before leaving unsaved changes* (on by default). *Cancel* or
 |---|---|
 | `sections` | the panels, in order (below) |
 | `theme` | `{ "accent": "#rrggbb" }`: the controls' colour (dark mode derives a lighter shade) |
-| `keyboard` | `false` leaves out the on-screen keyboard and computer-key playing (default `true`). A click plays louder the nearer the key's front edge (velocity 20–127), and where you let go sets the key-up velocity; lit keys show how hard each note was played. `{ "controllers": false }` keeps the keyboard but leaves out its pedals and knobs (below). |
+| `keyboard` | `false` leaves out the on-screen keyboard and computer-key playing (default `true`); `{ "controllers": false }` keeps the keyboard but leaves out its pedals and knobs (PAGE.md §8) |
 | `paramInfo` | info text per parameter ID (below) |
 | `enabledWhen` | when each parameter's controls are greyed out, per parameter ID (below) |
-| `voiceStrip` | `false` leaves out the rack (above) and keeps the Output panel; only for a synth without `features.multi` (default `true`) |
+| `voiceStrip` | `false` leaves out the rack (above) and shows the Output panel instead; only for a synth without `features.multi` (default `true`) |
 
 | Control field | |
 |---|---|
@@ -2175,13 +1944,14 @@ For now: *Warn before leaving unsaved changes* (on by default). *Cancel* or
 | Section field | |
 |---|---|
 | `title`, `controls` | a panel of controls |
-| `kit` | a ready-made panel: `env1`, `env2`, … (with a live envelope drawing), `lfo1`, … (with a live preview), `shape1`, … (the curve editor), `modMatrix`, `voices` ("Voicing": mode, glide, unison, bend range, half pedal), `master` (the Output panel: level, pan, transpose, scale, key, A4; only with `"voiceStrip": false`, as the voice strip has them), and with `features.arp`: `arp` (type, then the arpeggiator's or sequencer's own controls), `arpPattern` (the piano roll, for whichever type is on), `arpEnv` and `arpPhrase` (the note and phrase envelopes, §4b) |
+| `kit` | a ready-made panel: `env1`, `env2`, … (with a live envelope drawing), `lfo1`, … (with a live preview), `shape1`, … (the curve editor, §6a), `modMatrix`, `voices` ("Voicing": mode, glide, unison, bend range, half pedal), `master` (the Output panel: level, pan, transpose, scale, key, interval, counter, A4, echo; only with `"voiceStrip": false`, as the rack has them), and with `features.arp`: `arp` (type, then the arpeggiator's or sequencer's own controls), `arpPattern` (the piano roll, for whichever type is on), `arpEnv` and `arpPhrase` (the note and phrase envelopes, §4b) |
 | `wide` | `true` makes the panel take a full row |
 | `info` | text for an ⓘ icon beside the panel's title (kit panels too) |
 | `collapsed` | makes the panel fold at its title: `true` starts folded, `false` starts open |
-| `reset` | `false` leaves out the panel's reset button (below) |
+| `reset` | `false` leaves out the panel's ↺ reset button (below) |
 | `advanced` | parameter IDs of the panel's controls that stay out of sight until its **Advanced** switch is on (below); kit panels too |
-| `power` | a toggle parameter that turns the panel's effect on and off (§8, *Effects*): a ⏻ before the title; while it's off the panel's controls are greyed out (*Turn on Delay to use this.*) and the title dims. The parameter counts as placed (not in *More*), and the panel's ↺ covers it |
+| `power` | a toggle parameter that turns the panel's effect on and off (§8, *Effects*): a ⏻ before the title, and the panel's controls grey out while it's off. The parameter counts as placed (not in *More*), and the panel's ↺ covers it |
+| `id` | keeps the page's memory of the panel (folded, Advanced) across a rename of its `title` |
 
 **Grouping panels.** Besides panels, `sections` (and the lists inside these)
 can hold:
@@ -2202,68 +1972,28 @@ can hold:
   unless the panel says `"collapsed": true`). `"single": true` keeps one open
   at a time; `"wide": true` gives it a full row. It holds panels only.
 - The page remembers, per synth, which tab was chosen and which panels were
-  folded (in the browser's storage, or the plugin's shared settings). A panel
-  is known by its `title` (or `kit`), a tab group by its tab titles; give
-  either an `id` to keep that memory across a rename.
-- **Modulate…** opens whatever tab or folded panel hides the matrix.
+  folded. A panel is known by its `title` (or `kit`), a tab group by its tab
+  titles; give either an `id` to keep that memory across a rename.
 
-**The keyboard's wheels, pedals and knobs.** The on-screen keyboard has
-pitch bend and mod wheel (drag them, or scroll while the pointer is over the
-mod wheel, as over a knob; Shift for fine steps) and a **Controls** row for
-playing without a MIDI controller:
-
-- **Pedals:** *Soft* (CC 67, key `B`), *Sostenuto* (CC 66, key `N`) and
-  *Sustain* (CC 64, key `M`). A pedal is down while its button or key is
-  held. With **Latch** on, a press toggles it instead: the way to hold a pedal
-  with a mouse that is also playing the keys (touch screens can hold a pedal
-  with one finger and play with another). Turning Latch off lets go of the
-  pedals it held, and *Stop all sound* lifts every pedal. Soft has no effect
-  of its own: a synth or the matrix reads it as CC 67.
-- **Two knobs** that each send channel pressure (aftertouch, the default of
-  the first) or any controller 0–119 (the second starts on CC 11 expression),
-  chosen in the list beside it. Drag, scroll, arrow keys (Shift or PageUp/Down
-  for other step sizes) or double-click to zero; changing what a knob sends
-  zeroes the old target first. The choice is kept per synth in this
-  browser or plugin, not in patches.
-
-All of it is MIDI the page sends itself and goes where a MIDI controller's
-would: a controller mapped with `cc()` (§3) moves its parameter, `aftertouch`
-and `cc.N` are matrix sources (§6), and **MIDI learn** (and the matrix's
-*Learn*) take a move of an on-screen knob or wheel, so a CC can be mapped to
-a control without any hardware. The wheels, pedals and aftertouch knob also
-follow MIDI that comes in from a controller. The plugin shows the same
-controls; they play through the plugin, but aren't recorded by the DAW.
+**Parameters the layout doesn't mention** (other than kit and hidden ones) get
+a "More" panel, so nothing is unreachable. Mistakes in the layout (unknown
+parameter IDs or control types, malformed tabs) show as warnings when the
+page opens.
 
 **Info for any parameter** (`paramInfo`): a top-level map from parameter ID
 to text, shown wherever that parameter's control appears, including in kit
-panels and "More". A control's own `info` wins.
+panels and "More". A control's own `info` wins. Info text is plain text (line
+breaks are kept).
 
 ```json
 "paramInfo": { "sk.a4": "Concert pitch: the frequency of the A above middle C." }
 ```
 
-Info text is plain text (line breaks are kept). It shows on hover or keyboard
-focus, and stays up after a click or tap until the next click elsewhere.
-
-- Parameters the layout doesn't mention (other than kit and hidden ones) get a
-  "More" panel, so nothing is unreachable. Mistakes in the layout (unknown
-  parameter IDs or control types, malformed tabs) show as warnings when the
-  page opens.
-- Without a layout, a synth with both LFOs and shapes gets them in two tabs.
-- Every control supports dragging (Shift for fine), the mouse wheel, arrow keys
-  when focused, double-click to reset, clicking the value to type one, and
-  right-click for MIDI learn, reset and **Modulate…** (adds a matrix route from
-  any source). Modulated knobs show a live outer ring for the most recent
-  voice.
-
 **Greying out controls.** A control is dimmed while its parameter has no
-effect: it stays adjustable (so it can be set up before it's needed), and
-hovering its label says why. The kit does this for its own parameters: Glide
-in Poly mode, Unison Detune and Spread with one voice, the arpeggiator's
-settings while it's off (and Fixed vel. unless Velocity is Fixed). A synth
-says when its own parameters do nothing with `enabledWhen`, top-level (per
-parameter ID, for every control showing it, kit panels included) or on one
-control:
+effect, but stays adjustable, and hovering its label says why. The kit does
+this for its own parameters (Glide in Poly mode, say). A synth says when its
+own parameters do nothing with `enabledWhen`, top-level (per parameter ID, for
+every control showing it, kit panels included) or on one control:
 
 ```json
 "enabledWhen": {
@@ -2289,27 +2019,13 @@ removes a rule), and so can a synth's own page (§9a). Widgets and pages
 follow a parameter's state with `enabled(id)` and `onEnabled(id, fn)`, to
 grey out their own drawing.
 
-**Undo and redo.** The header has undo and redo buttons (Ctrl/⌘+Z;
-Ctrl/⌘+Shift+Z or Ctrl+Y), covering everything that's saved in a patch:
-parameters, modulation routes, shapes, custom state (arp/sequencer patterns,
-a widget's tables), the patch's tempo, and picking or importing a preset. A
-drag is one step (controls wrap it in a gesture; a page or widget can do the
-same with `gesture`), quick repeats of the same change (wheel ticks, arrow
-keys) merge, and each step knows which preset was showing, so undoing back to
-a saved sound clears the "changed" dot. Automation and controller moves from
-the DAW, and mapped MIDI controllers, aren't steps; a project the DAW loads
-starts a fresh history. Text fields keep their own Ctrl+Z.
+**Undo and redo** cover everything saved in a patch (PAGE.md §7). A control
+drag is one step; a page wraps its own drags in `sk.gesture`, and groups
+several changes into one step with `sk.batch` (§9a).
 
 **Reset buttons.** Every panel built from the layout (kit panels included)
-has a ↺ button at the right of its title covering that panel's controls; an
-LFO's resets that LFO, a shape panel's also its curve, the arp pattern
-panel's the patterns of the bank showing, the matrix's the routes. A click
-always puts them back to how they are in the preset that's loaded (or was
-last saved); when the sound isn't one of the presets (a deleted one, say), a
-click resets them to the parameters' defaults. Right-click offers **Reset to
-defaults** (and the revert) either way. The button is greyed out when a click
-would change nothing, but still takes a right-click; each reset is one undo
-step. `"reset": false` on a section leaves the button out. The saved and
+has a ↺ that puts its controls back to the loaded preset, or to the defaults
+(PAGE.md §6). `"reset": false` on a section leaves it out. The saved and
 default values come from a second, silent copy of the synth, so they are
 exactly what loading the preset gives (`migratePatch` included).
 
@@ -2322,24 +2038,13 @@ works on kit panels too, which have no control list in the layout:
 { "kit": "voices", "advanced": ["unisonDetune", "unisonSpread", "bendRange", "sk.halfPedal"] }
 ```
 
-- A panel with a list gets an **Advanced** switch in its title, before its
-  ↺. A panel without one has no switch, and shows every control as before.
-- The listed controls move to a row of their own under the others, below a
-  thin *Advanced* rule, in the panel's own order. The other controls stay
-  where they are when the switch flips.
-- While they're hidden, the switch has a dot when one of them differs from
-  where ↺ would take it (the preset that's loaded, or the defaults), and its
-  hover text names them. ↺ always covers the whole panel, shown or not.
-- The page remembers each panel's switch per synth, like folded panels (a
-  panel is known by its `title`, `kit` or `id`). They all start off.
-  Alt-click (Option-click) on any switch turns every panel's the same way.
-- Whatever reveals a hidden control (as *Modulate…* opens the matrix's tab)
-  turns the switch on.
-- A control with two parameters (`xy`, a widget with `params`) moves if any
-  of them is listed. Listing something that isn't a control in that panel,
-  or the panel's `power`, is a layout warning, as is a list that takes every
-  control in the panel. Kit parameters a synth doesn't have (`glide` without
-  voice modes, say) are skipped quietly, as in `controls`.
+A panel with a list gets an **Advanced** switch in its title; one without
+shows every control (how the switch behaves: PAGE.md §6). A control with two
+parameters (`xy`, a widget with `params`) moves if any of them is listed.
+Listing something that isn't a control in that panel, or the panel's `power`,
+is a layout warning, as is a list that takes every control in the panel. Kit
+parameters a synth doesn't have (`glide` without voice modes, say) are skipped
+quietly, as in `controls`.
 
 **Custom widgets** (`ui/custom.js`): a plain script with no imports that
 defines `register`:
@@ -2349,6 +2054,7 @@ export function register(sk) {
   sk.widget("phraseView", (el, ctx) => {
     ctx.onParam("density", (v) => { /* redraw; also called once immediately */ });
     ctx.onCustom("keys", (table) => { /* custom state (§5a) as JSON */ });
+    // ctx.spec                     this control's entry in layout.json
     // ctx.get(id), ctx.set(id, value), ctx.format(id, value), ctx.param(id)
     // ctx.custom(id), ctx.setCustom(id, json)
     // ctx.noteOn(note, vel), ctx.noteOff(note, vel?)   vel 1–127; noteOff's is the key-up velocity (default 64)
@@ -2359,6 +2065,7 @@ export function register(sk) {
     // ctx.arpGenerate(settings)    a generated arp/sequencer pattern (§4b)
     // ctx.toast(text, kind)
   });
+  // sk.enabledWhen(id, (get) => bool, why)   a greying-out rule in code (above)
 }
 ```
 
@@ -2406,9 +2113,9 @@ export function mount(sk, root) {
   |---|---|
   | `presets` | the preset menu (filter, pick, save, rename, delete, import, export); for a synth with `features.multi`, the sound menu (§5b) |
   | `keyboard` | the on-screen keyboard, wheels, pedals and knobs; computer keys play while it's on the page (`typing: false` to stop that). Its bar also takes the tempo and MIDI controls unless the page placed them (`tempo: false`, `midi: false`). `controllers: false` leaves out the pedals and knobs, for a page with controls of its own (the reed example has treadles). |
-  | `midi`, `tempo`, `output`, `panic`, `bypass`, `theme`, `preferences` | the Connect MIDI control, tempo controls (a readout in the plugin; `space: false` if the page uses Space itself), scope and level, Stop all sound, *Bypass FX* (§8, *Effects*), light/dark switch, the Preferences button (§9) |
-  | `undo` | the undo and redo buttons (§9). Ctrl/⌘+Z works on every page, mounted or not |
-  | `rack` | the rack (§9): the sound's tab, and in a multi the voice tabs, *Add voice*, the selected voice's strip and the Layers and FX popovers (§5b), without the sound menu (mount `presets` for that). The page's own controls follow `sk.part`, so a voice's page shows only its strip. `multi` is the same part, by its old name |
+  | `midi`, `tempo`, `output`, `panic`, `bypass`, `theme`, `preferences` | the Connect MIDI control, tempo controls (a readout in the plugin; `space: false` if the page uses Space itself), scope and level, Stop all sound, *Bypass FX* (§8, *Effects*), light/dark switch, the Preferences button (PAGE.md §2, §7) |
+  | `undo` | the undo and redo buttons (PAGE.md §7). Ctrl/⌘+Z works on every page, mounted or not |
+  | `rack` | the rack (§9): the sound's tab, and in a multi the voice tabs, *Add voice*, the selected voice's strip and the Layers and FX popovers (PAGE.md §4, §5), without the sound menu (mount `presets` for that). The page's own controls follow `sk.part`, so a voice's page shows only its strip. `multi` is the same part, by its old name |
   | `hostbar` | the host bar (below), here instead of at the top of the page |
   | `panels` | panels for a whole layout (`{ sections: [...] }` as in layout.json; default: `ui/layout.json`) |
   | `section` | one panel, from one layout section (`{ title, controls }` or `{ kit: "env1" }`, `"modMatrix"`, `"shape1"`, …); without its reset button, which comes with `panels` |
@@ -2422,7 +2129,7 @@ export function mount(sk, root) {
   | `get(id)`, `set(id, v)`, `norm(id)`, `setNorm(id, n)`, `format(id, v?)`, `parse(id, text)`, `reset(id)`, `param(id)`, `onParam(id, fn)`, `gesture(id, on)` | parameters (wrap a drag in `gesture` so a DAW records one automation move) |
   | `enabledWhen(id, (get) => bool, why?)`, `enabled(id)`, `onEnabled(id, fn)` | greying out (§9): a rule for a parameter (kit controls the page mounts follow it), and following its state for the page's own controls |
   | `custom(id)`, `setCustom(id, v)`, `onCustom(id, fn)` | custom state (§5a) |
-  | `undo()`, `redo()`, `onHistory(fn)`, `batch(label, fn)` | undo and redo (§9): every `set`, `setCustom` and preset load is recorded. `onHistory` gets `{ canUndo, canRedo, undoLabel, redoLabel }` now and on each change; `batch` makes everything `fn` changes one step (`label` shows as "Undo *label*") |
+  | `undo()`, `redo()`, `onHistory(fn)`, `batch(label, fn)` | undo and redo (PAGE.md §7): every `set`, `setCustom` and preset load is recorded. `onHistory` gets `{ canUndo, canRedo, undoLabel, redoLabel }` now and on each change; `batch` makes everything `fn` changes one step (`label` shows as "Undo *label*") |
   | `send(id, ...values)`, `sendTo(part, id, ...values)`, `onMessage(id, fn, opts?)` | messages (§9b; in a multi, `sendTo` and `{ parts: "all" }` reach other parts) |
   | `arpGenerate(settings)` | a generated arpeggiator or sequencer pattern (§4b) |
   | `onMeter(sourceId, fn)` | a mod source's value, ~30 times a second, whether or not anything is playing (a synth's own source makes a good gauge) |
@@ -2437,7 +2144,9 @@ export function mount(sk, root) {
   | `presets.list()`, `current()`, `load(name, kind?, category?)`, `save()`, `saveAs(name)`, `rename(name)`, `remove()`, `revert()`, `init()`, `exportFile()`, `importFile()`, `importPatch(patch)`, `onChange(fn)` | the kit's presets without its bar: `list()` gives `{ name, kind, category }`, `current()` is `{ name, kind, category, dirty }`, `kind` is `factory`, `user` or `session`, `category` is `""` for none (§5 *Categories*). `importPatch` loads a patch object the page built (from an older format, say) and saves it as one of your presets under its name, made unique; it returns `{ ok, name, error, warnings }` |
   | `presets.categories()`, `filter()`, `setFilter(category)`, `setCategory(category)` | categories (§5): the names in the bar's order (`""` for *Other*), the category the bar shows (`null` for all) and picking one (`init()` follows it), and putting the sound into a category (`""` for none; moves one of your presets straight away) |
   | `store.get(key, fallback)`, `store.set(key, value)` | the page's own settings (open drawers, a chosen view): kept per synth in the browser, or in the plugin's shared settings; never in patches |
-  | `toast(text, kind)`, `menu(x, y, items)`, `host` | |
+  | `part`, `onPart(fn)`, `selectPart(i)` | in a multi, the part (0-based) the page's own controls edit, and changing it (§5b); 0 otherwise |
+  | `toast(text, kind)`, `menu(x, y, items)` | a passing message; a context menu at a point |
+  | `host` | `true` in the plugin's window (§12) |
 
 - **The host bar.** What a DAW would provide comes with every page: a prompt
   to start the sound (until it's running), Connect MIDI, the tempo controls
@@ -2662,16 +2371,8 @@ shows up while playing. Diagnostics put what the synth was given, and what it
 made of it, in a report the player can copy and send. Nothing to declare:
 every synth has it.
 
-**For the player.** A small ▾ beside *Stop all sound* opens a menu:
-
-- **Diagnostics on / off** (off by default; remembered like the theme, in
-  the browser or the plugin's shared settings). On, pressing *Stop all
-  sound* also makes a report: that's the moment something just went wrong.
-- **Make a diagnostics report**, on or off.
-
-The report opens in a box, copied to the clipboard where the page may (in
-the plugin, the plugin copies it), selectable otherwise, with Download in the
-browser. It's JSON, one event per line:
+A player makes a report from the ▾ beside *Stop all sound* (PAGE.md §11). It's
+JSON, one event per line:
 
 | Field | What |
 |---|---|
@@ -2731,17 +2432,10 @@ This needs clang 18+, `lld` and the wasm32 sysroot (Linux only). On Ubuntu,
 The result is **one self-contained HTML file** with the synth (WebAssembly),
 the UI, the layout, `ui/style.css`, the synth's own page if it has one (§9a)
 and the presets inside. It runs from a double-click (`file://`), from GitHub
-Pages, or from anywhere else, with no server. The kit's page has the preset
-bar (factory presets, your own presets saved in the browser, import and export
-as files), a keyboard you can play with the mouse, touch or computer keys
-(keys light while they're held, from there or from a MIDI controller, and
-letting go always ends the note, even with a modifier down or the focus moved
-into a text field),
-pitch and mod wheels, soft/sostenuto/sustain pedals and two knobs for aftertouch
-or any controller, Web MIDI input with MIDI learn, a tempo clock (play, BPM,
-time signature), a scope, a spectrum analyser (on the kit's page), a level meter and a voice count; a synth's own page
-has whichever of these it mounts. The current sound is restored when you come
-back.
+Pages, or from anywhere else, with no server. What the page offers a player
+(presets, keyboard, Web MIDI and MIDI learn, the tempo clock, meters, the
+spectrum analyser) is in PAGE.md; a synth's own page has whichever of these
+it mounts.
 
 The audio engine is the same C++ as the plugin's, so the browser plays exactly
 what the plugin will. CI renders a scenario (messages included) through the
@@ -2806,7 +2500,7 @@ and after on your heaviest scenario, and keep the option only if it helps.
 ## 12. Plugins
 
 ```
-cmake -S . -B build-plugin -DSYNTHKIT_PLUGIN=ON -DSYNTHKIT_WEB_UI_DIR=build-web/web
+cmake -S . -B build-plugin -DSYNTHKIT_PLUGIN=ON -DSYNTHKIT_WEB_UI_DIR=$PWD/build-web/web
 cmake --build build-plugin --config Release --target mysynth_plugin_VST3
 ```
 
@@ -2849,6 +2543,36 @@ Nothing in the synth changes for the plugin:
 - **A new instance** starts on `presets/init.json` when there is one (else
   the first `init.json` in a category folder, §5).
 
+**A multi in the plugin.** A synth with `"multi": true` (§5b) is a multi in
+the plugin with nothing to change in it, and the host sees every part's
+parameters and the mix:
+
+| Host parameters | IDs | Names |
+|---|---|---|
+| part 1's parameters | the synth's own IDs | its own names (so a project made before multis still finds its automation) |
+| part *n*'s parameters, listed after part 1's | `p<n>.` + the ID (`p2.master`, `p2.sk.pan`) | `P<n> ` + the name |
+| each part's mute and solo | `mix.p<n>.mute`, `mix.p<n>.solo` | "P<n> Mute", "P<n> Solo" |
+| each part's send to the Room (−40…+6 dB, off at the bottom) | `mix.p<n>.send` | "P<n> Send" |
+| the Room | `mix.bus.on`, `.space`, `.level`, `.decay`, `.size`, `.damping` | "Room On", "Room Space"… |
+| the master | `mix.master.level` (−60…+12 dB, off at the bottom), `.pan`, `.tune` | "Master Level"… |
+| the multi's EQ | `mix.eq.on`, `.hp`, `.hp.slope`, `.lp`, `.lp.slope`, and per band `mix.eq.low.freq`, `.gain`, `.q` (then `mid`, `high`) | "Master EQ On", "Master EQ High-pass", "Master EQ Mid Gain"… (so they don't read like a part's own EQ, §8c) |
+| each entry of `links` (§2) | `mix.link.<id>` (`mix.link.lfo1.depth`) | "Linked " + the parameter's name |
+
+They're listed in the order of the table (the newer ones last, so older
+parameters keep their places), with the same ranges as the page's controls.
+The `mix.*` parameters are kept in step with the layout: the host moving one
+changes the layout (the page follows), and the window changing it moves the
+parameter. A `mix.link.*` parameter sets the parts that follow it at once and
+the layout on the window's next tick; it does nothing while its control isn't
+linked, or Link is off.
+
+Zones, fades and channels, own effects, the Room's pre-delay and filters,
+the multi's key, whether Link is on and who follows what are saved with the
+project, not automatable. Adding a voice in the window (it becomes part 1)
+moves every part down a place, and removing one moves the parts after it up a
+place, their host parameters with them: automation stays with the place
+(`p3.…` drives whatever is now part 3).
+
 **The plugin window is the browser page** (§11) in a web view (WebView2 on
 Windows, WebKit on macOS and Linux). Build the page first and point
 `SYNTHKIT_WEB_UI_DIR` at it; without it the plugin gets JUCE's plain parameter
@@ -2861,12 +2585,9 @@ and messages (§9b) work unchanged. In the plugin:
   `sk.onMidi` sees nothing, since the DAW routes MIDI to the plugin (the
   engine's `cc()` mappings and `ctx.setParam` still work, and the host
   records the moves as automation gestures);
-- your presets, theme, keyboard settings and a page's `sk.store` settings
-  are shared by every instance of the synth on the computer (`%APPDATA%\synthkit\<id>\settings.json`,
-  `~/Library/Application Support/synthkit/<id>/settings.json`), and Export /
-  Import use the system's file dialogs;
-- the on-screen keyboard plays through the plugin; meters and modulation rings
-  show the plugin's output;
+- your presets, the page's preferences and a page's `sk.store` settings are
+  shared by every instance of the synth on the computer, in its settings file
+  (PAGE.md §13);
 - messages reach the engine at its next block, and its posts reach the page
   about 30 times a second.
 

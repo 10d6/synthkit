@@ -15,7 +15,8 @@ testing and the builds.
 For synths that start as Web Audio sketches, it has DSP blocks that match the
 browser's nodes sample for sample, so a sketch ports by translation.
 
-**Start here:** [`API.md`](API.md) describes what a synth looks like to write.
+**Start here:** [`API.md`](API.md) describes what a synth looks like to write,
+and [`PAGE.md`](PAGE.md) what a player gets on the page without any UI code.
 [`examples/basic`](examples/basic) is a complete synth built on it, and
 [`examples/reed`](examples/reed) one with its own page.
 
@@ -36,7 +37,8 @@ CI publishes `main` at <https://10d6.github.io/synthkit/> and each PR at
 server needed.
 
 Click once to start the sound, then play with the mouse, your computer
-keyboard (A–K), or a MIDI keyboard (**Connect MIDI**).
+keyboard (A–K), or a MIDI keyboard (**Connect MIDI**). [`PAGE.md`](PAGE.md)
+describes everything on the page.
 
 To build it yourself (Ubuntu; `tools/ci/deps.sh web` installs clang 18 and the
 wasm32 sysroot):

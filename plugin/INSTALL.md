@@ -46,8 +46,9 @@ Copy the `.vst3` folder to `~/.vst3/`.
 - **The sound** (every setting, the modulation matrix and shapes) is saved in
   your DAW project, as the same JSON the browser version saves.
 - **Your presets**, theme and keyboard settings are shared by every copy of
-  the synth on this computer, in
-  `%APPDATA%\synthkit\` (Windows) or
-  `~/Library/Application Support/synthkit/` (Mac).
+  the synth on this computer, in a folder named after the synth under
+  `%APPDATA%\synthkit\` (Windows),
+  `~/Library/Application Support/synthkit/` (Mac) or
+  `~/.config/synthkit/` (Linux).
 - Use the preset bar's **More → Export to file / Import from file…** to move
   presets between the browser version and the plugin.
