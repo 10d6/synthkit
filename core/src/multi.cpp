@@ -1098,6 +1098,7 @@ void migratePart(Engine& e, const Json& jp, int p, std::vector<std::string>& war
   if (pan != 0 && iPan >= 0) ps.set(iPan, std::clamp(ps.get(iPan) + pan, -1.0, 1.0));
   const double transpose = jp["transpose"].number(0);
   const int iTr = ps.find("sk.transpose");
+  if (transpose != 0 && iTr < 0) warnings.push_back(part + "\"transpose\": this synth has no sk.transpose");
   if (transpose != 0 && iTr >= 0) ps.set(iTr, std::clamp(ps.get(iTr) + std::round(transpose), -48.0, 48.0));
   // Any of the patch's parameters, by ID: a number in real units (a choice's index), or text as
   // the parameter shows it (a choice's name: "1/8.").
@@ -1115,8 +1116,10 @@ void migratePart(Engine& e, const Json& jp, int p, std::vector<std::string>& war
   }
   const double interval = jp["interval"].number(0);
   const int iIv = ps.find("sk.interval");
+  if (interval != 0 && iIv < 0) warnings.push_back(part + "\"interval\": this synth has no sk.interval");
   if (interval != 0 && iIv >= 0) ps.set(iIv, std::clamp(ps.get(iIv) + std::round(interval), -14.0, 14.0));
   const int iScale = ps.find("sk.scale"), iKey = ps.find("sk.scaleKey");
+  if (jp["scale"].isString() && iScale < 0) warnings.push_back(part + "\"scale\": this synth has no sk.scale");
   if (jp["scale"].isString() && iScale >= 0) {
     const int i = multiScaleIndex(jp["scale"].string());
     if (i < 0) warnings.push_back(part + "no scale \"" + jp["scale"].string() + "\"; playing every note");

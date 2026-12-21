@@ -166,6 +166,7 @@ check the synth against it.
 | `shapes` | 0 | drawn, tempo-locked curves (§6a) |
 | `arp` | false | the kit's arpeggiator and step sequencer, with their note and phrase envelopes (§4b) |
 | `fxBypass` | false | the synth's effects follow the A/B bypass (§8, *Effects*) though its layout has no `power` panels (a synth with its own page, say): the page shows *Bypass FX*. A layout with a `power` panel, or a multi, shows it anyway |
+| `transpose`, `scale`, `interval`, `counter`, `echo` | true (`counter` and `echo` false in the template) | the kit's key settings (§4): `sk.transpose`; `sk.scale` and `sk.scaleKey`; `sk.interval`; `sk.counter`; `sk.echo…` (`sk.echoClimb` only with `interval`). `false` leaves those parameters out altogether: not in the host's list, patches or the page. Turning one on later is safe; turning one off once released isn't (patches and projects lose those settings) |
 | `multi` | false (`true` in the template) | the synth can be played as a Multi: parts, each one patch of the synth, with zones that split, layer and velocity-layer them (§5b). On the page, each part is a voice with its own tab (PAGE.md §5) |
 
 ## 3. Parameters
@@ -257,16 +258,16 @@ element.
 | `unisonSpread` | `unison: true` | 0…1 | 0.5 |
 | `sk.a4` | always | 400…480 Hz | 440 |
 | `sk.pan` | always | −1…1: a balance after `master` (§4) | 0 |
-| `sk.transpose` | always | −48…+48 st, integer: moves every key (below) | 0 |
-| `sk.scale` | always | choices: Chromatic, then the sequencer's scales (§4b); out-of-scale keys play the nearest scale note | 0 (Chromatic) |
-| `sk.scaleKey` | always | choices: C … B, the scale's root | 0 (C) |
-| `sk.echo` | always | choices: Off, 1/32, 1/16T, 1/16, 1/8T, 1/16., 1/8, 1/4T, 1/8., 1/4, 1/2T, 1/4., 1/2, 1/2., 1 bar, 2 bars: the keys again this long after (below) | 0 (Off) |
-| `sk.echoRepeats` | always | 1…8, integer: how many echoes | 1 |
-| `sk.echoDecay` | always | −24…0 dB: each one this much quieter than the one before | −6 |
-| `sk.echoDry` | always | toggle: the key plays at once too | off |
-| `sk.echoClimb` | always | toggle: each echo `sk.interval` steps further than the one before | off |
-| `sk.interval` | always | −14…+14 steps, integer: moves every key that many steps along `sk.scale`, else a Multi's key (§5b), else semitones (below) | 0 |
-| `sk.counter` | always | choices: Off, Above, Below, Melody: plays a counter-voice to the keys, above or below them, or a melody over them as a bass, in place of `sk.interval` (below) | 0 (Off) |
+| `sk.transpose` | `transpose` (default on) | −48…+48 st, integer: moves every key (below) | 0 |
+| `sk.scale` | `scale` (default on) | choices: Chromatic, then the sequencer's scales (§4b); out-of-scale keys play the nearest scale note | 0 (Chromatic) |
+| `sk.scaleKey` | `scale` | choices: C … B, the scale's root | 0 (C) |
+| `sk.echo` | `echo` (default on) | choices: Off, 1/32, 1/16T, 1/16, 1/8T, 1/16., 1/8, 1/4T, 1/8., 1/4, 1/2T, 1/4., 1/2, 1/2., 1 bar, 2 bars: the keys again this long after (below) | 0 (Off) |
+| `sk.echoRepeats` | `echo` | 1…8, integer: how many echoes | 1 |
+| `sk.echoDecay` | `echo` | −24…0 dB: each one this much quieter than the one before | −6 |
+| `sk.echoDry` | `echo` | toggle: the key plays at once too | off |
+| `sk.echoClimb` | `echo` and `interval` | toggle: each echo `sk.interval` steps further than the one before | off |
+| `sk.interval` | `interval` (default on) | −14…+14 steps, integer: moves every key that many steps along `sk.scale`, else a Multi's key (§5b), else semitones (below) | 0 |
+| `sk.counter` | `counter` (default on) | choices: Off, Above, Below, Melody: plays a counter-voice to the keys, above or below them, or a melody over them as a bass, in place of `sk.interval` (below) | 0 (Off) |
 | `envN.attack` | per standard envelope | 0.0005…10 s | 0.005 (amp env), 0.01 |
 | `envN.decay` | | 0.001…20 s | 0.3 (amp env), 0.5 |
 | `envN.sustain` | | 0…1 | 0.8 (amp env), 0.3 |
@@ -468,8 +469,10 @@ size (the kit checks this, §10).
   When two keys land on one note the second retriggers it and it stops with the
   last of them released, so the synth sees a single note. At their defaults
   nothing changes. The notes the sequencer adds follow its own scale, not this
-  one. A synth that wants the keys as played can read `sk.transpose` and undo
-  it, or leave these off its page.
+  one. A synth that wants the keys as played turns these off in `synth.json`
+  (`"transpose": false`, `"scale": false`, §2), and then they don't exist.
+  The same goes for the interval, counter and echo below: each is a feature,
+  on by default, and a synth that has no use for one leaves it out.
 - **Interval.** `sk.interval` then moves the note that many **steps along a
   scale**: `sk.scale` in `sk.scaleKey` if it isn't Chromatic, else the key of
   the Multi the engine plays in (§5b, *The key*), else Chromatic, where a step
@@ -1290,7 +1293,8 @@ changes them all. A part with a scale of its own counts in that instead (and,
 as `sk.scale` always does, keeps its keys in it). The multi's key itself never
 moves a key: a part at interval 0 plays what you play. (An adapter sets it on
 a plain `Engine` with `setMultiKey(scale, scaleKey)`; a Multi does that for
-its parts.)
+its parts.) The key works only through `sk.interval`, so a synth with
+`"interval": false` has no use for it, and the page doesn't show it.
 
 **Linked controls.** One knob for a control in every part: LFO 1's depth on
 all of them at once, say. Linking is **absolute**: a part that follows a

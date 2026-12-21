@@ -122,7 +122,8 @@ no tab. The page's first row, as wide as the panels, has:
 - a meter, and M (mute; multi synths only);
 - *Volume*, *Pan* and *Tune* (cents from A4 = 440 Hz);
 - *Transpose* (semitones, with − and +), *Scale* (with its key once it isn't
-  Chromatic), *Interval*, *Counter* and *Echo* (below).
+  Chromatic), *Interval*, *Counter* and *Echo* (below). A synth can leave any
+  of these out (API.md §2), and then they aren't shown.
 
 These are the patch's `master`, `sk.pan`, `sk.a4`, `sk.transpose`,
 `sk.scale`, `sk.scaleKey`, `sk.interval`, `sk.counter` and `sk.echo…`
@@ -147,7 +148,8 @@ the selected voice's page on the right.
 
 **The multi's tab** has its name (the pencil renames it: a multi of yours
 where it's kept, any other until it's saved), a meter, the master's *Volume*,
-*Pan* and *Tune*, its **Key** (a note and a scale, *No key* first), and the
+*Pan* and *Tune*, its **Key** (a note and a scale, *No key* first; only for
+a synth whose voices have *Interval*, since that's what it moves), and the
 buttons **Layers** (*Layers and splits*, below), **FX** (the Room and the
 multi's EQ; lit while either is on) and, for a synth with `links`, **Link**
 (below). Each opens a popover under the tab. One floats at a time and closes

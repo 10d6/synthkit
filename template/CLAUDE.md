@@ -23,7 +23,11 @@ from CI at milestones.
 5. **Verify by rendering** before every PR: `--check` passes, and listen to
    (or look at) the renders when the change is audible.
 6. Escape hatches and custom state (API.md §4, §5a) are the way to do unusual
-   things. A feature moves into the kit when a second synth needs it.
+   things. A feature moves into the kit when a second synth needs it. The
+   kit's key settings are features in `synth.json` (API.md §2): this synth
+   starts with transpose, scale and interval on and counter and echo off.
+   Decide before the first release; turning one off afterwards breaks saved
+   projects.
 7. **Porting a browser sketch?** Use the Web Audio blocks (`sk::wa`, API.md
    §8a), which match the browser's nodes sample for sample, and compare the
    port's renders with the sketch's. Input from the page that isn't a

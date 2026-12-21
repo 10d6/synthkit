@@ -259,6 +259,12 @@ SynthInfo SynthInfo::fromJson(const Json& j) {
   o.fxBypass = f["fxBypass"].boolean(false);
   o.arp = f["arp"].boolean(false);
   o.multi = f["multi"].boolean(false);
+  // The kit's key settings (API.md §4): on unless a synth turns them off.
+  o.transpose = f["transpose"].boolean(true);
+  o.scale = f["scale"].boolean(true);
+  o.interval = f["interval"].boolean(true);
+  o.counter = f["counter"].boolean(true);
+  o.echo = f["echo"].boolean(true);
   if (!s.links.params.empty() && !o.multi) fail("synth.json: \"links\" needs features.multi");
   return s;
 }
@@ -576,23 +582,24 @@ struct Core {
     }
     pA4 = b.count(); b.addKit("sk.a4").name("A4 Tuning").range(400, 480).def(440).unit("Hz").group("Tuning");
     pPan = b.count(); b.addKit("sk.pan").name("Pan").range(-1, 1).def(0).group("Master");
-    pTranspose = b.count(); b.addKit("sk.transpose").name("Transpose").range(-48, 48).integer().def(0).unit("st").group("Tuning");
-    {
+    if (f.transpose) { pTranspose = b.count(); b.addKit("sk.transpose").name("Transpose").range(-48, 48).integer().def(0).unit("st").group("Tuning"); }
+    if (f.scale) {
       std::vector<std::string> scales;
       for (int i = 0; i < detail::arpScaleCount(); ++i) scales.emplace_back(detail::arpScale(i).name);
       pScale = b.count(); b.addKit("sk.scale").name("Scale").choices(scales).group("Tuning");
       pScaleKey = b.count(); b.addKit("sk.scaleKey").name("Scale Key").choices({"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}).group("Tuning");
-      pInterval = b.count(); b.addKit("sk.interval").name("Interval").range(-14, 14).integer().def(0).unit("steps").group("Tuning");
-      pCounter = b.count(); b.addKit("sk.counter").name("Counter").choices({"Off", "Above", "Below", "Melody"}).group("Tuning");
     }
-    {
+    if (f.interval) { pInterval = b.count(); b.addKit("sk.interval").name("Interval").range(-14, 14).integer().def(0).unit("steps").group("Tuning"); }
+    if (f.counter) { pCounter = b.count(); b.addKit("sk.counter").name("Counter").choices({"Off", "Above", "Below", "Melody"}).group("Tuning"); }
+    if (f.echo) {
       std::vector<std::string> times{"Off"};
       for (const auto& t : kEchoTimes) times.emplace_back(t.name);
       pEcho = b.count(); b.addKit("sk.echo").name("Echo").choices(times).group("Echo");
       pEchoRepeats = b.count(); b.addKit("sk.echoRepeats").name("Echo Repeats").range(1, kEchoMax).integer().def(1).group("Echo");
       pEchoDecay = b.count(); b.addKit("sk.echoDecay").name("Echo Decay").range(-24, 0).def(-6).unit("dB").smoothing(0).group("Echo");   // read as each key starts
       pEchoDry = b.count(); b.addKit("sk.echoDry").name("Echo Dry").toggle().def(0).group("Echo");
-      pEchoClimb = b.count(); b.addKit("sk.echoClimb").name("Echo Climb").toggle().def(0).group("Echo");
+      // Climb moves each echo by the Interval: only with one.
+      if (f.interval) { pEchoClimb = b.count(); b.addKit("sk.echoClimb").name("Echo Climb").toggle().def(0).group("Echo"); }
     }
     for (int e = 1; e <= f.standardEnvelopes; ++e) {
       std::string p = "env" + std::to_string(e) + ".";
@@ -884,7 +891,7 @@ struct Core {
 
     // Echo (API.md §4): at its default (Off) with nothing under way, nothing changes.
     {
-      const int et = static_cast<int>(std::lround(values[static_cast<std::size_t>(pEcho)]));
+      const int et = stepped(pEcho);
       if (et > 0 || echoBusy()) runEcho(n);
     }
 
@@ -1238,19 +1245,22 @@ struct Core {
     off.note = note;
     inEv[static_cast<std::size_t>(inCount++)] = off;
   }
+  // A stepped kit setting (transpose, scale, interval, counter, echo), or 0
+  // when the synth has turned that feature off.
+  int stepped(int p) const { return p < 0 ? 0 : static_cast<int>(std::lround(values[static_cast<std::size_t>(p)])); }
   int mapNote(int key) const {
     // Stepped parameters: values[] already holds this block's setting.
-    int note = std::clamp(key + static_cast<int>(std::lround(values[static_cast<std::size_t>(pTranspose)])), 0, 127);
-    const int sc = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScale)]));
-    const int sk = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScaleKey)]));
+    int note = std::clamp(key + stepped(pTranspose), 0, 127);
+    const int sc = stepped(pScale);
+    const int sk = stepped(pScaleKey);
     if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, sk), 0, 127);
     // The interval, in steps of the patch's own scale, else of a Multi's key.
-    const int steps = static_cast<int>(std::lround(values[static_cast<std::size_t>(pInterval)]));
+    const int steps = stepped(pInterval);
     return stepInKey(note, steps);
   }
   // sk.counter: Above (1), Below (2) or Melody (3) plays a counter-voice to the keys in
   // place of the Interval.
-  bool counterOn() const { return std::lround(values[static_cast<std::size_t>(pCounter)]) > 0; }
+  bool counterOn() const { return stepped(pCounter) > 0; }
   // The note a key plays as the counter-voice: after the transpose and scale,
   // against that note, in the patch's scale, else the Multi's key.
   // A key on a strong beat (for sk.counter): within a 32nd note of the bar's
@@ -1266,18 +1276,18 @@ struct Core {
     return near(0) || (transport.timeSigNum % 2 == 0 && near(bar / 2));
   }
   int counterNote(int key, bool strong) {
-    int note = std::clamp(key + static_cast<int>(std::lround(values[static_cast<std::size_t>(pTranspose)])), 0, 127);
-    const int sc = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScale)]));
-    const int sk = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScaleKey)]));
+    int note = std::clamp(key + stepped(pTranspose), 0, 127);
+    const int sc = stepped(pScale);
+    const int sk = stepped(pScaleKey);
     if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, sk), 0, 127);
-    const auto cmode = static_cast<CounterMode>(std::clamp(static_cast<int>(std::lround(values[static_cast<std::size_t>(pCounter)])), 1, 3));
+    const auto cmode = static_cast<CounterMode>(std::clamp(stepped(pCounter), 1, 3));
     return sc > 0 ? counterStep(note, cmode, sc, sk, counter, strong) : counterStep(note, cmode, multiScale, multiScaleKey, counter, strong);
   }
   // `steps` along the patch's scale, else the Multi's key (sk.interval).
   int stepInKey(int note, int steps) const {
     if (steps == 0) return note;
-    const int sc = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScale)]));
-    const int sk = static_cast<int>(std::lround(values[static_cast<std::size_t>(pScaleKey)]));
+    const int sc = stepped(pScale);
+    const int sk = stepped(pScaleKey);
     return std::clamp(sc > 0 ? multiScaleStep(note, steps, sc, sk) : multiScaleStep(note, steps, multiScale, multiScaleKey), 0, 127);
   }
 
@@ -1291,7 +1301,7 @@ struct Core {
   }
   void runEcho(int n) {
     const uint64_t now = samplesDone + static_cast<uint64_t>(blockOffset);
-    const int time = static_cast<int>(std::lround(values[static_cast<std::size_t>(pEcho)]));
+    const int time = stepped(pEcho);
     const bool echoOn = time > 0 && time <= kEchoTimeCount;
     int m = 0;
     const int cap = static_cast<int>(echoTmp.size());
@@ -1382,14 +1392,14 @@ struct Core {
         continue;
       }
       if (k.on) release(k, e);   // pressed again before its note-off
-      int reps = echoOn ? static_cast<int>(std::lround(values[static_cast<std::size_t>(pEchoRepeats)])) : 0;
+      int reps = echoOn ? stepped(pEchoRepeats) : 0;
       reps = std::clamp(reps, 0, kEchoMax);
       // Room for every echo and, later, its note-off; else just the key.
       if (echoCount + echoReserved + 2 * reps > kEchoQueue) { reps = 0; statDropped.fetch_add(1); }
-      const bool dry = reps == 0 || values[static_cast<std::size_t>(pEchoDry)] >= 0.5f;
-      const bool climb = values[static_cast<std::size_t>(pEchoClimb)] >= 0.5f;
-      const int interval = static_cast<int>(std::lround(values[static_cast<std::size_t>(pInterval)]));
-      const float decay = dsp::dbToGain(values[static_cast<std::size_t>(pEchoDecay)]);
+      const bool dry = reps == 0 || stepped(pEchoDry) > 0;
+      const bool climb = stepped(pEchoClimb) > 0;
+      const int interval = stepped(pInterval);
+      const float decay = dsp::dbToGain(pEchoDecay >= 0 ? values[static_cast<std::size_t>(pEchoDecay)] : -6.f);
       double beats = echoOn ? kEchoTimes[time - 1].beats : 0;
       if (echoOn && kEchoTimes[time - 1].bars) beats *= transport.beatsPerBar();
       const uint64_t delay = static_cast<uint64_t>(std::max(1.0, std::round(beats * spb)));
