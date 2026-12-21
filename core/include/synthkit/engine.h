@@ -47,6 +47,12 @@ struct SynthInfo {
     bool fxBypass = false;       // its effects follow the A/B bypass (API.md §8): the page shows Bypass FX
     bool arp = false;            // the kit's arpeggiator (API.md §4b)
     bool multi = false;          // the synth can be played as a Multi: parts and zones (API.md §5b)
+    // The kit's key settings (API.md §4), each on unless the synth turns it off.
+    bool transpose = true;       // sk.transpose
+    bool scale = true;           // sk.scale, sk.scaleKey
+    bool interval = true;        // sk.interval (and the multi's Key, which counts it)
+    bool counter = true;         // sk.counter
+    bool echo = true;            // sk.echo… (sk.echoClimb only with interval)
   } features;
 
   static SynthInfo fromJson(const Json& j);  // throws std::invalid_argument

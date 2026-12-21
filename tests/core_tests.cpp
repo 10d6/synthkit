@@ -4138,6 +4138,69 @@ TEST(eq_stays_clean_while_its_settings_move) {
   CHECK(s.band[0].freqHz == 20.f && s.band[0].gainDb == 18.f && s.band[0].q == 0.3f);
 }
 
+// The kit's key settings can be turned off per synth (API.md §2, §4): their
+// parameters are then absent, keys play as they come, and nothing else changes.
+TEST(key_settings_can_be_turned_off) {
+  // All five off: no parameters, and a key plays itself.
+  {
+    Harness h(256, R"(,"transpose":false,"scale":false,"interval":false,"counter":false,"echo":false)");
+    for (const char* id : {"sk.transpose", "sk.scale", "sk.scaleKey", "sk.interval", "sk.counter",
+                           "sk.echo", "sk.echoRepeats", "sk.echoDecay", "sk.echoDry", "sk.echoClimb"})
+      CHECK(h.param(id) < 0);
+    CHECK(h.param("sk.pan") >= 0 && h.param("sk.a4") >= 0 && h.param("env1.attack") >= 0);
+    h.eng->setMultiKey(multiScaleIndex("Major"), 0);   // a multi's key: nothing to count in it
+    h.run(2000, {{0, on(61)}});
+    CHECK(gLog.starts.size() == 1 && gLog.starts[0].note == 61);
+    h.run(4800, {{0, on(61)}});                         // a re-press still clears a stuck key
+    h.run(96000, {{0, off(61)}});
+    CHECK(activeNow(h) == 0);
+    // A patch that sets them loads with a warning (so --check catches a preset that does).
+    auto r = h.eng->loadPatch(Json::parse(R"({"synth":"test","patchVersion":2,"params":{"sk.echo":3,"sk.transpose":5}})"));
+    CHECK(r.ok && r.warnings.size() == 2);
+  }
+  // Echo without Interval: echo works, and Climb (which moves by the Interval) isn't there.
+  {
+    Harness h(256, R"(,"interval":false,"counter":false)");
+    CHECK(h.param("sk.echo") >= 0 && h.param("sk.echoClimb") < 0 && h.param("sk.interval") < 0);
+    auto& p = h.eng->params();
+    CHECK(p.spec(h.param("sk.echo")).choices[9] == std::string("1/4"));
+    p.set(h.param("sk.echo"), 9);
+    p.set(h.param("sk.echoDry"), 1);
+    h.run(30000, {{0, on(60)}, {6000, off(60)}});
+    CHECK(gLog.starts.size() == 2 && gLog.starts[0].note == 60 && gLog.starts[1].note == 60);
+    CHECK(activeNow(h, 96000) == 0);
+  }
+  // Transpose and scale still work without the rest.
+  {
+    Harness h(256, R"(,"interval":false,"counter":false,"echo":false)");
+    h.eng->params().set(h.param("sk.transpose"), 2);
+    h.eng->params().set(h.param("sk.scale"), multiScaleIndex("Major"));
+    h.run(2000, {{0, on(61)}});                         // C# + 2 = D# → D in C major
+    CHECK(gLog.starts.size() == 1 && gLog.starts[0].note == 62);
+    h.run(96000, {{0, off(61)}});
+    CHECK(activeNow(h) == 0);
+  }
+  // The defaults keep them all, in the same order as before.
+  {
+    Harness h;
+    CHECK(h.param("sk.transpose") >= 0 && h.param("sk.echoClimb") >= 0);
+    CHECK(h.param("sk.pan") < h.param("sk.transpose") && h.param("sk.transpose") < h.param("sk.scale") &&
+          h.param("sk.interval") < h.param("sk.counter") && h.param("sk.counter") < h.param("sk.echo") &&
+          h.param("sk.echoDry") < h.param("sk.echoClimb"));
+  }
+}
+
+TEST(multi_part_settings_warn_without_their_parameter) {
+  std::string ex = std::string(kMulti) + R"(,"transpose":false,"scale":false,"interval":false)";
+  MultiRig r(2, ex.c_str());
+  auto res = r.m->load(Json::parse(R"({"format":"sk.multi","version":1,"synth":"test",
+    "parts":[{"patch":{"synth":"test","patchVersion":2},"transpose":12,"interval":2,"scale":"Major"}]})"));
+  CHECK(res.ok);
+  int n = 0;
+  for (auto& w : res.warnings) n += w.find("this synth has no") != std::string::npos;
+  CHECK(n == 3);
+}
+
 int main() {
   for (auto& [name, fn] : registry()) {
     int before = gFail;

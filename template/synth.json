@@ -13,6 +13,8 @@
     "standardLfos": 1,
     "modSlots": 4,
     "tempoInPatch": true,
-    "multi": true
+    "multi": true,
+    "counter": false,
+    "echo": false
   }
 }

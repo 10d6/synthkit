@@ -938,7 +938,8 @@ class MultiTab {
     const popBtn = (id, label, d) => h("button", { type: "button", class: "pop-toggle pop-toggle-" + id, "aria-expanded": "false", "aria-controls": "", title: label,
       onclick: () => rack.togglePop(id) }, skIcon(d, { size: 18 }), h("span", { text: id === "fx" ? "FX" : "Layers" }));
     this.btns = { layers: popBtn("layers", "Layers and splits", SK_ICON.layers), fx: popBtn("fx", "FX: the Room and EQ", SK_ICON.fx) };
-    this.key = this.keyField(rack.model);
+    // The multi's key only matters to a voice's Interval: none without one.
+    this.key = rack.model.param(SK_STRIP.interval) ? this.keyField(rack.model) : null;
     // Link (API.md §5b, links.js): one knob for a control in every voice.
     const links = app.links;
     this.linkBtn = links ? h("button", { type: "button", class: "pop-toggle pop-toggle-link", "aria-pressed": "false",
@@ -948,7 +949,7 @@ class MultiTab {
       h("div", { class: "tab-id" }, this.kicker, this.name.root),
       this.meter.root,
       h("div", { class: "tab-knobs" }, knob("level", "Volume"), knob("pan", "Pan"), knob("tune", "Tune")),
-      this.key.root,
+      this.key ? this.key.root : null,
       h("span", { class: "tab-sep", "aria-hidden": "true" }),
       this.btns.layers, this.btns.fx, this.linkBtn);
     this.unsub = sound ? (() => { const fn = () => this.show(); sound.listeners.add(fn); return () => sound.listeners.delete(fn); })() : () => {};
@@ -1004,7 +1005,7 @@ class MultiTab {
     b.classList.toggle("is-open", open);
     b.setAttribute("aria-expanded", String(open));
   }
-  destroy() { this.unsub(); this.key.unsub(); if (this.unsubLink) this.unsubLink(); if (this.lm.destroy) this.lm.destroy(); }
+  destroy() { this.unsub(); if (this.key) this.key.unsub(); if (this.unsubLink) this.unsubLink(); if (this.lm.destroy) this.lm.destroy(); }
 }
 
 // A voice's tab in a multi: its name (select it), mute, solo, volume, pan,
