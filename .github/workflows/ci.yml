@@ -55,7 +55,7 @@ jobs:
           python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 sk.echo=6 sk.echoRepeats=4 sk.echoDry=1 sk.echoClimb=1 sk.interval=2 --tail 6 --out stuck
           python3 tools/stress.py build/examples/basic/basic_render 40 --multi examples/basic/tests/multis/pluck-echo-a-fifth-up.json --tail 6 --out stuck
           python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 sk.transpose=9 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 sk.counter=2 sk.scale=1 --out stuck
+          python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap --patch seq-dorian-riff delay.mix=0 arp.on=0 sk.scaleLock=1 sk.counter=2 --out stuck
           python3 tools/stress.py build/examples/basic/basic_render 40 --multi examples/basic/multis/pluck-counterpoint.json delay.mix=0 --tail 4 --out stuck
           python3 tools/stress.py build/examples/basic/basic_render 40 delay.mix=0 osc1.wave=4 rotary.on=1 rotary.speed=1 chorus.on=1 chorus.mode=1 --out stuck
           python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 osc1.wave=3 fm.amount=0.8 --out stuck
