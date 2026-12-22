@@ -598,6 +598,7 @@ uses the result.
 per control block after the voices are mixed, and edits `io` in place (reverb,
 delay, chorus…). `GlobalContext` has `get/choice/on/ramp`, `modwheel()`,
 `cc(n)`, `activeVoices()`, `lfo(n)`, `shape(n)`, `setSource(src, v)` (§6),
+`events()` (what the voices were just given, §4a),
 `post(message, {values})` (§9b), `bus()` and `send()` (a multi's shared
 effects bus, §5b), `fxBypassed()` (the A/B bypass, §8),
 `diag(finding, note, value, channel)` (§10a), `transport()`, `sampleRate()`,
@@ -701,6 +702,43 @@ a synth builds or schedules don't. The voice stage treats only these as keys
 - MIDI output to the host is not planned (Live 11 handles MIDI out from
   instruments poorly).
 
+### A synth that sounds in `processGlobal`
+
+A physical model whose strings share a bridge can't be one voice per note: it
+keeps silent voices as key trackers and plays in `processGlobal`. It takes its
+notes from **`ctx.events()`** there: the events the voices were just given, in
+order, starting at this block's first sample.
+
+```cpp
+void processGlobal(GlobalContext& ctx, Buffer& io) override {
+  for (auto& e : ctx.events()) {
+    if (e.isNoteOn()) strings.pluck(e.note, e.vel, e.gain);
+    else if (e.isNoteOff()) strings.damp(e.note);
+    else if (e.isCC(123)) strings.dampAll();
+  }
+  strings.render(io);
+}
+```
+
+- It comes **after** `processEvents` and the arpeggiator and sequencer (§4b),
+  so it has their notes (`e.arp`, `e.arpLane`), scheduled ones and played ones.
+  `processEvents` sees only the keys: a synth that plays from there holds the
+  chord while the arpeggiator runs through it unheard. What `processEvents`
+  keeps to itself isn't here, and in Arp mode neither are the held keys.
+- Blocks are cut at events, so an event is heard at exactly its own sample.
+  Each is in one block only. `e.sample` counts from the start of the audio
+  block, not this one: don't use it as an offset into `io`. `e.beat` is the
+  event's position in beats.
+- **Notes of the same pitch can overlap.** With `arp.gate` over 100 %, or two
+  sequencer lanes on one pitch, a note starts before the last one's note-off.
+  Count the `e.arp` note-ons of each pitch and let it go when as many
+  note-offs have come, or the late note-off cuts the new note short.
+- Controllers are here too, so all notes off and stop all sound (CC 123, 120)
+  come in order with the notes. The voice stage's own handling isn't applied:
+  a doubled key press (§4) is still two note-ons, a note-off comes as the key
+  goes up even while a pedal holds the voice, and the arpeggiator's note and
+  phrase envelopes shape only voices.
+
 ### Real-time rules (checked by the render tool)
 
 In `start`, `release`, `render`, `processGlobal`, `processEvents`, `tune` and
@@ -743,6 +781,10 @@ tuning, voice allocation, unison and modulation all apply, and the
 arpeggiator's notes follow the voice mode too: in Mono or Legato, a gate over
 100% makes overlapping notes, so Legato glides between steps. (The
 sequencer's notes get voices of their own: below.)
+
+A synth that makes its sound in `processGlobal` must take its notes from
+`ctx.events()` there (§4a), not from `processEvents`, or it won't hear the
+arpeggiator or sequencer at all.
 
 **Parameters** (choices in index order):
 
@@ -1200,16 +1242,16 @@ sequenced note keeps the level of the key that started it. A synth's
 **A synth that sounds in `processGlobal`** (its voices silent, as key
 trackers for a physical model) gets no zone level from the engine: the voices
 it would scale make no sound. It reads `e.gain` on each note-on in
-`processEvents` and applies it itself, **as a level, not a velocity**, so a
+`ctx.events()` (§4a) and applies it itself, **as a level, not a velocity**, so a
 crossfade keeps the timbre: scale what that note puts out (a string's output,
 say) by its gain, ramped if it can change while the note sounds. `--check`
 (§10) plays every preset through a zone at −12 dB and fails unless it's at
 least 9 dB quieter than at 0 dB, so a synth that forgets is caught.
 
 ```cpp
-void processEvents(EventContext& ctx) override {
-  for (auto& e : ctx.in())
-    if (e.isNoteOn()) strings[stringFor(e)].noteLevel = e.gain;   // applied in processGlobal
+void processGlobal(GlobalContext& ctx, Buffer& io) override {
+  for (auto& e : ctx.events())
+    if (e.isNoteOn()) strings[stringFor(e)].noteLevel = e.gain;
   // …
 }
 ```

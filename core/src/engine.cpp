@@ -933,7 +933,10 @@ struct Core {
         auto& m = ccMoves[static_cast<std::size_t>(mi++)];
         moveParam(m.param, m.value);
       }
+      const int first = oi;
       while (oi < outCount && outEv[static_cast<std::size_t>(oi)].sample <= pos) handle(outEv[static_cast<std::size_t>(oi++)]);
+      gctx.eventsBegin_ = outEv.data() + first;   // ctx.events() in processGlobal
+      gctx.eventsEnd_ = outEv.data() + oi;
       int next = std::min(n, pos + kControlBlock);
       if (oi < outCount) next = std::min(next, outEv[static_cast<std::size_t>(oi)].sample);
       if (mi < ccMoveCount) next = std::min(next, ccMoves[static_cast<std::size_t>(mi)].sample);
