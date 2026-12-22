@@ -1,12 +1,12 @@
 {
-  "comment": "A multi in slendro, its keys locked to it, with one voice following it an interval up and one in piano tuning.",
+  "comment": "A multi in slendro, its keys locked to it, with one voice following it an interval up and one chromatic.",
   "multi": {
     "format": "sk.multi", "version": 1, "synth": "sk-basic", "name": "Slendro layers",
     "master": { "scale": "Slendro", "key": 0, "lock": true },
     "parts": [
       { "preset": "Plucks/pluck", "pan": -0.3 },
       { "preset": "Plucks/pluck", "pan": 0.3, "level": -4, "interval": 2 },
-      { "preset": "Bass/mono-bass", "scale": "Piano tuning" }
+      { "preset": "Bass/mono-bass", "scale": "Chromatic" }
     ],
     "zones": [{ "part": 0, "key": [48, 127] }, { "part": 1, "key": [48, 127] }, { "part": 2, "key": [0, 47] }]
   },

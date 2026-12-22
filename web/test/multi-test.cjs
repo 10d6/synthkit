@@ -426,8 +426,7 @@ async function main() {
     "the strip's Interval sets the voice's sk.interval; with no key, steps are semitones", await ivName());
   check(await ev(() => document.querySelector(".multi-tab .scale-name").textContent === "None" && document.querySelector(".multi-tab .scale-root").hidden), "the multi starts with no scale, and no root to pick");
   await page.click(".multi-tab .scale-name");
-  await page.click('.scale-pop .scale-row:has(.scale-row-name:text-is("Dorian"))');
-  await page.click(".scale-pop .scale-done");
+  await page.click('.scale-pop .scale-row:text-is("Dorian")');
   await page.selectOption(".multi-tab .scale-root", { label: "D" });
   check(await ev(() => { const m = (window.synthkit.model.layout().master || {}).scale; return !!m && m.scale.name === "Dorian" && m.root === 2; }),
     "the multi tab's Scale sets the layout's master scale and root");
@@ -661,11 +660,10 @@ async function main() {
 
   // ---- a part in a scale -----------------------------------------------------------------------------
   // (The voice's patch's own scales, on the selected voice's strip.)
-  check(await ev(() => document.querySelector(".voice-strip .scale-name").textContent === "Piano tuning" && document.querySelector(".voice-strip .scale-root").hidden),
-    "voices start in piano tuning, with no root to pick");
+  check(await ev(() => document.querySelector(".voice-strip .scale-name").textContent === "Chromatic" && document.querySelector(".voice-strip .scale-root").hidden),
+    "voices start chromatic, with no root to pick");
   await page.click(".voice-strip .scale-name");
-  await page.click('.scale-pop .scale-row:has(.scale-row-name:text-is("Major Pentatonic"))');
-  await page.click(".scale-pop .scale-done");
+  await page.click('.scale-pop .scale-row:text-is("Major Pentatonic")');
   await page.selectOption(".voice-strip .scale-root", "2");
   check(await ev(() => { const x = window.synthkit.model.custom("sk.scale").slots[0]; return !!x && x.scale.name === "Major Pentatonic" && x.root === 2; }),
     "a scale and root for the selected part's patch", await ev(() => window.synthkit.model.custom("sk.scale")));

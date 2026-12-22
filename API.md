@@ -1080,7 +1080,7 @@ never changes when the library does:
 the first `[0, 0]`. In a file written by hand `scale` can be a library name.
 A scale that can't be read is left empty, with a warning. `original` holds the
 cents before the player shaded any notes. A preset for the piano's own tuning
-in a multi with a scale names `"Piano tuning"`; an empty slot follows the multi.
+in a multi with a scale names `"Chromatic"`; an empty slot follows the multi.
 
 **The library** is `sk::scaleLibrary()` (`core/src/scale.cpp`), and the page's
 `info.scales`. Each entry says what its numbers are: `"theory"` (as written),

@@ -3386,7 +3386,9 @@ TEST(scale_library_is_sound) {
   CHECK_NEAR(scalePitch(scaleOf("19 equal steps"), 2, 62 - 19), 50, 1e-6);   // rooted on D, an octave down
   CHECK_NEAR(scalePitch(scaleOf("Slendro"), 0, 72), 72.08, 1e-4);
   CHECK_NEAR(scalePitch(scaleOf("Slendro"), 0, 48), 47.92, 1e-4);
-  CHECK(scaleOf("Carlos Alpha").octaveKeys() == 15 && scaleOf("Bohlen-Pierce").octaveKeys() == 13 && scaleOf("Rast").octaveKeys() == 12);
+  ScaleSetting step;   // one step over and over, with no octave (Wendy Carlos's Alpha)
+  CHECK(scaleFromJson(Json::parse(R"({"scale":{"keys":1,"period":78,"notes":[[0,0]]}})"), step) && step.scale.octaveKeys() == 15);
+  CHECK(scaleOf("Bohlen-Pierce").octaveKeys() == 13 && scaleOf("Rast").octaveKeys() == 12);
   // Every piano scale leaves every key's pitch exactly where it was.
   for (auto& s : scaleLibrary())
     if (s.group == "Western") for (int root = 0; root < 12; ++root) for (int k = 0; k < 128; ++k) CHECK(scalePitch(s.scale, root, k) == k);
@@ -3501,7 +3503,7 @@ TEST(scale_in_a_multi) {
   CHECK(near(pitches(kMulti, [](MultiRig&, MultiLayout&) {}, 64), 63.5, 63.5));                     // both follow
   CHECK(near(pitches(kMulti, [](MultiRig&, MultiLayout&) {}, 71), 71, 71));                         // not locked
   CHECK(near(pitches(kMulti, [](MultiRig&, MultiLayout& l) { l.master.scaleLock = true; }, 71), 70, 70));
-  CHECK(near(pitches(kMulti, [](MultiRig& r, MultiLayout&) { useScale(r.m->part(1), "Piano tuning"); }, 64), 63.5, 64));   // its own
+  CHECK(near(pitches(kMulti, [](MultiRig& r, MultiLayout&) { useScale(r.m->part(1), "Chromatic"); }, 64), 63.5, 64));   // its own
   // A synth with no scale controls still plays in tune with the rest; one that isn't tuned doesn't.
   const std::string none = std::string(kMulti) + R"(,"scale":"none")", drums = std::string(kMulti) + R"(,"tuning":false)";
   CHECK(near(pitches(none.c_str(), [](MultiRig&, MultiLayout&) {}, 64), 63.5, 63.5));

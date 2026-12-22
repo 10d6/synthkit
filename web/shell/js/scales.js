@@ -4,10 +4,11 @@
 //
 // Everything works on "settings" as patches and multis store them:
 // { root, scale: { name, group, kind, source, keys, period, notes: [[key, cents]…], original? } },
-// or null for none (piano tuning, or in a multi the multi's scale).
+// or null for none (chromatic, or in a multi the multi's scale).
 
 const SK_SCALE_KEYS = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 const SK_SCALE_LETTERS = "ABCD";
+const SK_CHROMATIC = "Chromatic";   // the library's name for the piano's own twelve keys
 const SK_SCALE_STORE = "synthkit:scales";   // the player's own, shared by every synth
 const skCopy = (v) => JSON.parse(JSON.stringify(v));
 const skSigned = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v);
@@ -170,7 +171,7 @@ class ScaleField {
     this.slotsEl.hidden = used.length < 2;
     this.slotsEl.replaceChildren(...(used.length < 2 ? [] : used.map((i) => h("button", { type: "button", class: "scale-slot" + (i === n ? " is-on" : ""), "aria-pressed": String(i === n),
       title: slots[i] ? skScaleName(slots[i]) : "No scale", onclick: () => at.pickSlot(i) }, SK_SCALE_LETTERS[i]))));
-    this.nameBtn.textContent = s ? s.scale.name + (s.scale.original ? " *" : "") : inh ? `Multi: ${skScaleName(inh)}` : at.kind === "multi" ? "None" : "Piano tuning";
+    this.nameBtn.textContent = s ? s.scale.name + (s.scale.original ? " *" : "") : inh ? `Multi: ${skScaleName(inh)}` : at.kind === "multi" ? "None" : SK_CHROMATIC;
     this.nameBtn.title = s ? `${s.scale.source || s.scale.name}${s.scale.original ? " (notes shaded)" : ""}. Click to choose another.` : inh ? "Follows the multi's scale. Click to give this voice one of its own." : "Click to choose a scale or tuning";
     const on = !!s && !skIsPiano(s);
     this.root_.hidden = this.lockLabel.hidden = !on;
@@ -182,76 +183,62 @@ class ScaleField {
 
 // ---- the picker and the editor -------------------------------------------------------
 
-// One pop-over for the page. It floats over the page and leaves the keyboard
-// in view, so a scale can be played while it's being chosen.
+// One pop-over for the page. The editor leaves the keyboard in view, so a
+// scale can be played while it's being shaded; the picker takes the room it needs.
 function skScalePop(app) { return app.scalePop || (app.scalePop = new ScalePop(app)); }
-
-const SK_KIND_TEXT = {
-  theory: "Theory: how it's written down, not how everyone plays it.",
-  measured: "Measured from real instruments.",
-  composed: "Composed: designed by its inventor.",
-};
 
 // What the pop-over and the panel share: the player's scales, and drawing the
 // picker and the editor for `this.at` (a place a scale lives, above).
 class ScaleViews {
-  constructor(app) { this.app = app; this.busy = false; }
+  constructor(app) { this.app = app; this.busy = false; this.into = null; this.category = null; }
   mine() { const a = skStore.get(SK_SCALE_STORE, []); return Array.isArray(a) ? a.filter((s) => s && Array.isArray(s.notes)) : []; }
   library() { return [...(this.app.model.info.scales || []), ...this.mine().map((s) => ({ ...s, group: "Yours" }))]; }
 
-  // Choosing: a click plays in that scale at once; Cancel puts the old one back.
+  // Choosing: every scale under its tradition, with the sound picker's filter.
+  // A click picks it and closes.
   pickView() {
-    const at = this.at, cur = at.current(), lib = this.library(), groups = ["All", ...new Set(lib.map((s) => s.group || "Other"))];
-    if (!groups.includes(this.group)) this.group = "All";
+    const at = this.at, cur = this.into === null ? at.current() : null, lib = this.library(), inh = this.into === null ? at.inherited() : null;
+    const groups = [...new Set(lib.map((s) => s.group || "Other"))];
+    if (!groups.includes(this.category)) this.category = null;
     const list = h("div", { class: "scale-list", role: "listbox", "aria-label": "Scales" });
-    const detail = h("div", { class: "scale-detail" });
-    const inh = at.inherited();
-    const none = at.kind === "multi" ? "None" : inh ? `Follow the multi: ${skScaleName(inh)}` : null;
-    const fill = () => {
-      const q = this.query.trim().toLowerCase();
-      const rows = lib.filter((s) => (this.group === "All" || (s.group || "Other") === this.group) && `${s.name} ${s.group}`.toLowerCase().includes(q));
-      const row = (on, name, note, pick) => h("button", { type: "button", class: "scale-row" + (on ? " is-on" : ""), role: "option", "aria-selected": String(on), onclick: pick },
-        h("span", { class: "scale-row-name", text: name }), h("span", { class: "scale-row-note", text: note }));
-      const els = [];
-      // Piano tuning in a plain patch is no scale at all; in a multi it's a choice of its own.
-      if (none && !q && this.group === "All") els.push(row(!cur, none, "", () => this.choose(null)));
-      for (const s of rows) {
-        const plain = s.name === "Piano tuning";
+    const item = (on, name, pick) => h("button", { type: "button", class: "scale-row" + (on ? " is-on" : ""), role: "option", "aria-selected": String(on), onclick: () => { this.choose(pick); this.close(); } }, name);
+    // No scale at all: chromatic in a plain patch, but in a multi a choice of its own.
+    const none = this.into !== null ? null : at.kind === "multi" ? "None" : inh ? `Follow the multi: ${skScaleName(inh)}` : null;
+    if (none) list.append(h("div", { class: "scale-group is-none" }, item(!cur, none, null)));
+    for (const g of groups) {
+      if (this.category !== null && g !== this.category) continue;
+      const rows = [];
+      for (const s of lib.filter((x) => (x.group || "Other") === g)) {
+        const plain = s.name === SK_CHROMATIC;
         if (plain && at.kind === "multi") continue;
-        const on = cur ? cur.scale.name === s.name : plain && !inh;
-        els.push(row(on, s.name, plain ? "" : `${s.notes.length} ${s.notes.length === 1 ? "note" : "notes"}`, () => this.choose(plain && !at.model.multi ? null : s)));
+        rows.push(item(cur ? cur.scale.name === s.name : plain && !inh && this.into === null, s.name, plain && !at.model.multi && this.into === null ? null : s));
       }
-      list.replaceChildren(...(els.length ? els : [h("p", { class: "scale-empty", text: "No scale matches that." })]));
-    };
-    fill();
-    const s = cur && !skIsPiano(cur) ? cur : null;
-    if (s) detail.append(h("p", { class: "scale-about" }, h("strong", { text: skScaleName(s) }), ` ${SK_KIND_TEXT[s.scale.kind] || ""} ${s.scale.source || ""}`,
-      s.scale.keys === 12 ? "" : ` Every step has its own key: it repeats every ${s.scale.keys * Math.max(1, Math.round(s.scale.period < 600 ? 1200 / s.scale.period : 1))} keys.`), this.ruler(s.scale));
-    else detail.append(h("p", { class: "scale-about", text: "Click a scale and play: the keyboard is in it straight away." }));
-    const search = h("input", { type: "search", class: "scale-search", placeholder: "Search", "aria-label": "Search scales", value: this.query, oninput: () => { this.query = search.value; fill(); } });
-    const cat = h("select", { class: "voice-sel scale-group", "aria-label": "Tradition", onchange: () => { this.group = cat.value; fill(); } }, ...groups.map((g) => h("option", { value: g, text: g })));
-    cat.value = this.group;
+      if (rows.length) list.append(h("div", { class: "scale-group", role: "group", "aria-label": g }, h("h3", { class: "scale-group-name", text: g }), ...rows));
+    }
+    const filter = skFilterButton({
+      app: this.app, category: this.category, categories: () => groups, catLabel: (c) => c,
+      entries: () => lib.filter((s) => at.kind !== "multi" || s.name !== SK_CHROMATIC).map((s) => ({ category: s.group || "Other" })),
+      pickCategory: (v) => { this.category = v === "*" ? null : v.slice(2); this.draw(); this.place(); this.root.querySelector(".sound-filter").focus(); },
+    });
+    filter.show();
+    filter.root.hidden = groups.length < 2;
     return [
-      this.head("Choose a scale"),
-      h("div", { class: "scale-find" }, search, cat, h("button", { type: "button", class: "btn scale-import", title: "Add a scale from a Scala (.scl) file", onclick: () => this.file.click() }, "Import…")),
-      list, detail,
-      h("div", { class: "scale-foot" }, h("span", { class: "pop-spacer" }),
-        h("button", { type: "button", class: "btn scale-cancel", onclick: () => this.cancel() }, "Cancel"),
-        h("button", { type: "button", class: "btn btn-primary scale-done", onclick: () => this.close() }, "Done")),
+      this.head(this.into === null ? "Choose a scale" : "Add another scale", filter.root,
+        h("button", { type: "button", class: "btn scale-import", title: "Add a scale from a Scala (.scl) file", onclick: () => this.file.click() }, "Import…")),
+      list,
     ];
   }
+  // Puts a scale (null: none) where the picker is choosing for: what plays now, or a free slot.
   choose(scale) {
-    const was = this.at.current() || this.back.slots[this.back.slot];
+    const at = this.at, was = at.current();
     const { root, ...rest } = scale ? { root: was ? was.root : 0, ...skCopy(scale) } : {};
     delete rest.original;
-    this.at.set(scale ? { root, scale: rest } : null);
-  }
-  cancel() {
-    const at = this.at, b = this.back;
-    if (JSON.stringify([at.slots(), at.slot()]) !== JSON.stringify([b.slots, b.slot])) {
-      if (at.setSlots) at.setSlots(b.slots, b.slot); else at.set(b.slots[0]);
-    }
-    this.close();
+    const v = scale ? { root, scale: rest } : null;
+    if (this.into === null) { at.set(v); return; }
+    const a = at.slots(), n = this.into;
+    a[n] = v;
+    this.into = null;
+    at.setSlots(a, n);
   }
   // The scale's notes against the piano's.
   ruler(sc) {
@@ -268,6 +255,7 @@ class ScaleViews {
     const at = this.at, m = at.model, s = at.current(), sc = s.scale, base = sc.original || sc.notes.map((n) => n[1]);
     const piano = sc.keys === 12;
     const nameOf = ([k], i) => (piano ? SK_SCALE_KEYS[(s.root + k) % 12] : i === 0 ? SK_SCALE_KEYS[s.root] : String(i));
+    let ruler = this.ruler(sc);
     const strip = h("div", { class: "scale-notes" + (sc.notes.length > 12 ? " is-many" : "") });
     sc.notes.forEach((n, i) => {
       const cents = h("span", { class: "scale-note-cents" }), off = h("span", { class: "scale-note-off" });
@@ -290,6 +278,9 @@ class ScaleViews {
         at.set(now);
         this.busy = false;
         text(c);
+        const r2 = this.ruler(now.scale);
+        ruler.replaceWith(r2);
+        ruler = r2;
         reset.disabled = !now.scale.original;
       });
       r.addEventListener("change", () => { m.history.end("scale"); r.value = String(Math.round(at.current().scale.notes[i][1] - base[i])); });
@@ -299,7 +290,8 @@ class ScaleViews {
     const reset = h("button", { type: "button", class: "btn scale-reset", disabled: !sc.original,
       onclick: () => { const now = skCopy(at.current()); now.scale.notes.forEach((x, i) => { x[1] = base[i]; }); delete now.scale.original; at.set(now); } }, "Reset notes");
     const out = [this.head ? this.head(skScaleName(s)) : h("p", { class: "scale-panel-name", text: skScaleName(s) }),
-      h("p", { class: "scale-about", text: `${SK_KIND_TEXT[sc.kind] || ""} ${sc.source || ""}`.trim() }),
+      h("p", { class: "scale-about", text: (sc.source || "") + (piano ? "" : `${/[^.]$/.test(sc.source || "") ? "." : ""} Every step has its own key: it repeats every ${sc.keys * Math.max(1, Math.round(sc.period < 600 ? 1200 / sc.period : 1))} keys.`) }),
+      ruler,
       h("div", { class: "scale-notes-box" }, strip)];
     const row = h("div", { class: "scale-tools" }, reset,
       h("button", { type: "button", class: "btn scale-save", title: "Keep it under your own name, to use in other sounds", onclick: () => this.save() }, "Save as…"),
@@ -307,12 +299,12 @@ class ScaleViews {
     if (at.kind === "patch") {
       if (piano && !skIsPiano(s)) {
         const val = h("span", { class: "scale-depth-value" });
-        const showD = () => { const v = Math.round(m.get("sk.scaleDepth")); val.textContent = v === 0 ? "piano tuning" : `${v}%`; };
+        const showD = () => { const v = Math.round(m.get("sk.scaleDepth")); val.textContent = `${v}%`; };
         const d = h("input", { type: "range", class: "scale-depth", min: 0, max: 100, step: 1, value: m.get("sk.scaleDepth"), "aria-label": "Depth",
           onpointerdown: () => m.gesture("sk.scaleDepth", true), onchange: () => m.gesture("sk.scaleDepth", false),
           oninput: () => { this.busy = true; m.set("sk.scaleDepth", Number(d.value), "ui"); this.busy = false; showD(); } });
         showD();
-        row.prepend(h("label", { class: "scale-depth-label", title: "From piano tuning (0%) to the full scale" }, "Depth", d, val));
+        row.prepend(h("label", { class: "scale-depth-label", title: "From equal temperament (0%) to the full scale" }, "Depth", d, val));
       }
       const slots = at.slots(), n = at.slot(), free = slots.findIndex((x) => !x), used = slots.filter(Boolean).length;
       row.append(...[h("span", { class: "pop-spacer" }),
@@ -321,10 +313,7 @@ class ScaleViews {
           at.setSlots(a, 0);
         } }, "Remove this scale") : null,
         free >= 0 ? h("button", { type: "button", class: "btn scale-add", title: "A second scale to switch to while you play (or from the DAW)", onclick: () => {
-          const was = at.slots(), a = skCopy(was), from = at.slot();   // (as they are now: a note may have been shaded since this was drawn)
-          a[free] = skCopy(at.current());
-          at.setSlots(a, free);
-          this.pick({ slots: was, slot: from });
+          this.pick(free);
         } }, "Add another scale") : null].filter(Boolean));
     }
     out.push(row);
@@ -353,8 +342,6 @@ class ScalePop extends ScaleViews {
   constructor(app) {
     super(app);
     this.field = null;
-    this.group = "All";
-    this.query = "";
     this.file = h("input", { type: "file", accept: ".scl", hidden: true, onchange: () => this.importFile() });
     this.body = h("div", { class: "scale-pop-body" });
     this.root = h("div", { class: "scale-pop", role: "dialog", "aria-label": "Scale", hidden: true }, this.body, this.file);
@@ -366,29 +353,28 @@ class ScalePop extends ScaleViews {
     document.body.append(this.root);
     // A click elsewhere closes it; the keyboard is for trying the scale out.
     document.addEventListener("pointerdown", (e) => {
-      if (this.root.hidden || this.root.contains(e.target) || e.target.closest(".keyboard, .scale-field, .sk-dialog-back, .info-pop, .toasts")) return;
+      if (this.root.hidden || this.root.contains(e.target) || e.target.closest(".keyboard, .scale-field, .sk-dialog-back, .menu, .info-pop, .toasts")) return;
       this.close();
     });
     window.addEventListener("resize", () => { if (!this.root.hidden) this.place(); });
   }
-  // `back`: what Cancel goes back to, if not what's there now.
-  open(field, view, back = null) {
+  // `into`: the free slot being chosen for, when it's another scale.
+  open(field, view, into = null) {
     if (!this.root.hidden && this.field === field && this.view === view) { this.close(); return; }
     this.unwatch && this.unwatch();
     this.field = field;
     this.at = field.at;
     this.view = view;
-    this.back = back || { slots: this.at.slots(), slot: this.at.slot() };
-    this.query = "";
+    this.into = into;
     this.root.hidden = false;
     this.draw();
     this.place();
     // Undo, another voice, a preset: show what's there now.
     this.unwatch = this.at.watch(() => { if (!this.busy && !this.root.hidden) this.draw(); });
     const f = this.root.querySelector(view === "pick" ? ".scale-row.is-on" : ".scale-pop-close");
-    if (f) f.focus({ preventScroll: true });
+    if (f) { f.focus({ preventScroll: true }); if (view === "pick") f.scrollIntoView({ block: "nearest" }); }
   }
-  pick(back) { this.open(this.field, "pick", back); }
+  pick(into) { this.open(this.field, "pick", into); }
   close() {
     if (this.root.hidden) return;
     this.root.hidden = true;
@@ -396,33 +382,28 @@ class ScalePop extends ScaleViews {
     const b = this.field && (this.view === "pick" ? this.field.nameBtn : this.field.editBtn);
     if (b && b.isConnected && this.root.contains(document.activeElement)) b.focus();
   }
-  // Under the control, inside the window, and above the keyboard when there's room.
+  // Under the control, inside the window; the editor above the keyboard when there's room.
   place() {
     const r = this.field.el.getBoundingClientRect(), kb = document.querySelector(".keyboard"), m = 8;
     const k = kb && kb.offsetParent !== null ? kb.getBoundingClientRect().top : window.innerHeight;
-    const bottom = (k > 440 ? k : window.innerHeight) - m;   // (on a phone, over it)
+    const pick = this.view === "pick", bottom = (!pick && k > 440 ? k : window.innerHeight) - m;   // (on a phone, over it)
     const w = this.root.offsetWidth;
     this.root.style.left = Math.max(m, Math.min(window.innerWidth - w - m, r.left)).toFixed(0) + "px";
     let top = r.bottom + 6;
-    if (bottom - top < 300) top = Math.max(m, bottom - 420);
+    const need = this.body.scrollHeight + 2;
+    if (bottom - top < (pick ? need : 300)) top = Math.max(m, bottom - (pick ? need : 420));
     this.root.style.top = top.toFixed(0) + "px";
-    this.root.style.maxHeight = Math.max(200, Math.min(560, bottom - top)).toFixed(0) + "px";
+    this.root.style.maxHeight = Math.max(200, Math.min(pick ? need : 560, bottom - top)).toFixed(0) + "px";
   }
   draw() {
-    const keep = this.root.querySelector(".scale-list"), y = keep ? keep.scrollTop : null;
+    this.root.classList.toggle("is-pick", this.view === "pick");
     if (this.view === "edit" && !this.at.current()) { this.close(); return; }
     this.body.replaceChildren(...(this.view === "pick" ? this.pickView() : this.editView()));
-    const list = this.root.querySelector(".scale-list");
-    if (list) {
-      if (y !== null) list.scrollTop = y;
-      else { const on = list.querySelector(".is-on"); if (on) list.scrollTop = on.offsetTop - list.clientHeight / 2; }
-    }
   }
   head(title, ...extra) {
-    return h("div", { class: "pop-head" }, h("h2", { class: "pop-title", text: title }), h("span", { class: "pop-spacer" }), ...extra,
+    return h("div", { class: "pop-head" }, h("h2", { class: "pop-title", text: title }), ...extra.slice(0, 1), h("span", { class: "pop-spacer" }), ...extra.slice(1),
       h("button", { type: "button", class: "btn btn-quiet btn-icon scale-pop-close", title: "Close", "aria-label": "Close", onclick: () => this.close() }, skIcon(SK_ICON.close)));
   }
-
 
   async importFile() {
     const f = this.file.files && this.file.files[0];
@@ -433,6 +414,7 @@ class ScalePop extends ScaleViews {
       sc.name = skUniqueName(sc.name, (n) => this.library().some((x) => x.name === n));
       skStore.set(SK_SCALE_STORE, [...this.mine(), sc]);
       this.choose(sc);
+      this.close();
       this.app.toast(`Imported “${sc.name}”`);
     } catch (err) { this.app.toast(`Couldn't read ${f.name}: ${err.message}.`, "warn"); }
   }
@@ -451,6 +433,6 @@ class ScalePanel extends ScaleViews {
     this.at.watch(() => { if (!this.busy) this.draw(); });
     this.draw();
   }
-  pick(back) { skScalePop(this.app).open(this.field, "pick", back); }
+  pick(into) { skScalePop(this.app).open(this.field, "pick", into); }
   draw() { this.body.replaceChildren(...(this.at.current() ? this.editView() : [])); }
 }

@@ -131,19 +131,18 @@ below that row, which takes the place of the Output panel. A layout with
 `"voiceStrip": false` (API.md §9) turns the row off: the panels are the page,
 with the Output panel.
 
-- **Scale** (API.md §4c) starts as *Piano tuning*. Its name opens the
-  **picker** over the page, clear of the keyboard: a search, a menu of
-  traditions, and the list. A click plays in that scale at once; *Done* keeps
-  it, *Cancel* puts the old one back, and Escape or a click elsewhere keeps it
-  too. Under the list: whether its numbers are theory, measured or composed,
-  their source, and its notes against the piano's. *Import…* adds a Scala
-  (`.scl`) file to your own scales. With a scale chosen, its **root**, **Lock
-  keys** (a key outside it plays the nearest note in it) and **Edit** appear.
-  - *Edit* opens the **editor**: a slider for each note, up to 50 cents either
-    way (the name then has a *), *Depth* from piano tuning to the scale,
-    *Reset notes*, *Save as…* (into your scales, for other sounds) and
-    *Export* (a Scala file).
-  - *Add another scale* there gives the sound a second (up to four). Then A,
+- **Scale** (API.md §4c) starts as *Chromatic*. Its name opens the **picker**
+  over the page: every scale at once, under its tradition, with the sound
+  menu's filter button to show one tradition. A click picks a scale and closes
+  the picker; Escape or a click elsewhere leaves things as they were. *Import…*
+  adds a Scala (`.scl`) file to your own scales. With a scale chosen, its
+  **root**, **Lock keys** (a key outside it plays the nearest note in it) and
+  **Edit** appear.
+  - *Edit* opens the **editor**: where the scale is from, its notes against the
+    piano's, a slider for each note, up to 50 cents either way (the name then
+    has a *), *Depth* from equal temperament to the scale, *Reset notes*,
+    *Save as…* (into your scales, for other sounds) and *Export* (a Scala file).
+  - *Add another scale* there opens the picker for a second (up to four). Then A,
     B, C, D switch between them, as `sk.scaleSlot` does from a DAW; *Remove
     this scale* takes the one playing away.
   - The on-screen keyboard tints the root, dims the keys outside the scale and

@@ -209,7 +209,7 @@ struct Builder {
   void commas(const char* name, std::initializer_list<std::pair<int, int>> notes) {
     Notes v;
     for (auto& [k, c] : notes) v.emplace_back(k, 1200.0 * c / 53.0);
-    add(name, "Turkish makam", "theory", "Written theory, in 53rds of an octave. Players place several of these notes differently.", v);
+    add(name, "Turkish makam", "theory", "In 53rds of an octave. Players place several of these notes differently.", v);
   }
 };
 
@@ -218,7 +218,7 @@ struct Builder {
 const std::vector<ScaleSetting>& scaleLibrary() {
   static const std::vector<ScaleSetting> lib = [] {
     Builder b;
-    b.piano("Piano tuning", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
+    b.piano("Chromatic", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
     b.piano("Major", {0, 2, 4, 5, 7, 9, 11});
     b.piano("Minor", {0, 2, 3, 5, 7, 8, 10});
     b.piano("Dorian", {0, 2, 3, 5, 7, 9, 10});
@@ -259,7 +259,7 @@ const std::vector<ScaleSetting>& scaleLibrary() {
           {{0, 0}, {2, ratio(9, 8)}, {4, ratio(10, 8)}, {6, ratio(11, 8)}, {7, ratio(12, 8)}, {8, ratio(13, 8)}, {10, ratio(14, 8)}, {11, ratio(15, 8)}});
 
     const char* arab = "Arab maqam";
-    const char* arabSource = "Written quarter tones. Players shade them by region and by phrase.";
+    const char* arabSource = "Players shade these notes by region and by phrase.";
     b.add("Rast", arab, "theory", arabSource, {{0, 0}, {2, 200}, {4, 350}, {5, 500}, {7, 700}, {9, 900}, {11, 1050}});
     b.add("Bayati", arab, "theory", arabSource, {{0, 0}, {2, 150}, {3, 300}, {5, 500}, {7, 700}, {8, 800}, {10, 1000}});
     b.add("Sikah", arab, "theory", arabSource, {{0, 0}, {1, 150}, {3, 350}, {5, 550}, {7, 700}, {8, 850}, {10, 1050}});
@@ -287,14 +287,9 @@ const std::vector<ScaleSetting>& scaleLibrary() {
           {{0, 0}, {2, 1200.0 / 7}, {3, 2400.0 / 7}, {5, 3600.0 / 7}, {7, 4800.0 / 7}, {9, 6000.0 / 7}, {10, 7200.0 / 7}});
 
     const char* xp = "Experimental";
-    b.equal("17 equal steps", xp, "theory", "The octave in 17 equal parts", 17);
     b.equal("19 equal steps", xp, "theory", "The octave in 19 equal parts", 19);
-    b.equal("22 equal steps", xp, "theory", "The octave in 22 equal parts", 22);
     b.equal("24 equal steps", xp, "theory", "Quarter tones: the octave in 24 equal parts", 24);
     b.equal("31 equal steps", xp, "theory", "The octave in 31 equal parts", 31);
-    b.equal("41 equal steps", xp, "theory", "The octave in 41 equal parts", 41);
-    b.equal("53 equal steps", xp, "theory", "The octave in 53 equal parts, or commas", 53);
-    b.equal("72 equal steps", xp, "theory", "The octave in 72 equal parts", 72);
     {
       const int r[][2] = {{1, 1}, {81, 80}, {33, 32}, {21, 20}, {16, 15}, {12, 11}, {11, 10}, {10, 9}, {9, 8}, {8, 7}, {7, 6}, {32, 27}, {6, 5}, {11, 9}, {5, 4},
                           {14, 11}, {9, 7}, {21, 16}, {4, 3}, {27, 20}, {11, 8}, {7, 5}, {10, 7}, {16, 11}, {40, 27}, {3, 2}, {32, 21}, {14, 9}, {11, 7}, {8, 5},
@@ -305,9 +300,6 @@ const std::vector<ScaleSetting>& scaleLibrary() {
       b.add("Partch 43 tones", xp, "composed", "Harry Partch, Genesis of a Music", n, i);
     }
     b.equal("Bohlen-Pierce", xp, "composed", "Heinz Bohlen; John Pierce and Max Mathews. Repeats at 3/1, an octave and a fifth.", 13, ratio(3, 1));
-    b.equal("Carlos Alpha", xp, "composed", "Wendy Carlos. 78 cents a step, with no octave.", 1, 78.0);
-    b.equal("Carlos Beta", xp, "composed", "Wendy Carlos. 63.8 cents a step, with no octave.", 1, 63.8);
-    b.equal("Carlos Gamma", xp, "composed", "Wendy Carlos. 35.1 cents a step, with no octave.", 1, 35.1);
     return b.all;
   }();
   return lib;
