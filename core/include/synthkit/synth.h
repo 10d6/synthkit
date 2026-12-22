@@ -139,6 +139,17 @@ class GlobalContext {
   // effect off. A synth's effects follow it (with dsp::FxSwitch); what's the
   // sound itself (a body, a bellows) doesn't. Not saved; off by default.
   bool fxBypassed() const;
+  // The events the voices were just given, in order: they take effect at this
+  // block's first sample (API.md §4a). After processEvents and the arpeggiator,
+  // so the way for a synth that sounds here to hear the arpeggiator's,
+  // sequencer's and scheduled notes. Each event is in one block only.
+  struct Events {
+    const MidiEvent* b; const MidiEvent* e;
+    const MidiEvent* begin() const { return b; }
+    const MidiEvent* end() const { return e; }
+    std::size_t size() const { return static_cast<std::size_t>(e - b); }
+  };
+  Events events() const { return {eventsBegin_, eventsEnd_}; }
   // Logs a finding of the synth's own into its diagnostics report (API.md §10a).
   void diag(DiagId id, int note = 0, float value = 0, int channel = 0);
   const Transport& transport() const;
@@ -149,6 +160,8 @@ class GlobalContext {
   friend struct detail::Core;
   const float* values_ = nullptr;
   const float* prev_ = nullptr;
+  const MidiEvent* eventsBegin_ = nullptr;
+  const MidiEvent* eventsEnd_ = nullptr;
   int frames_ = 0;
   detail::Core* core_ = nullptr;
 };

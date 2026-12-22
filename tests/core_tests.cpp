@@ -106,7 +106,15 @@ struct TestSynth : Synth {
     seenBus = ctx.bus();
     seenBypass = ctx.fxBypassed();
     if (ownSend) ctx.send();
+    for (auto& e : ctx.events())
+      if (heard.size() < heard.capacity()) heard.push_back({clock, e});
+    clock += ctx.frames();
   }
+  // What the voices were given (ctx.events(), when reserved), and when: the
+  // samples played before the block that brought it.
+  struct Heard { long at; MidiEvent e; };
+  std::vector<Heard> heard;
+  long clock = 0;
   std::vector<int> lastHeld;
   int allocateVoice(const NoteOn& n, VoicePool& pool) override {
     int i = pool.defaultAllocate(n);
@@ -2668,6 +2676,120 @@ TEST(note_gain_scales_the_note) {
     CHECK_NEAR(level(0.25f, type) - level(1.f, type), -12.04, 0.5);
   }
   CHECK(level(0.f, 0) < -100);                 // gain 0 is silent
+}
+
+// ------------------------------------------------------------ ctx.events() in processGlobal (API.md §4a)
+
+using Heard = TestSynth::Heard;
+static bool sameHeard(const std::vector<Heard>& a, const std::vector<Heard>& b) {
+  if (a.size() != b.size()) return false;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const MidiEvent &x = a[i].e, &y = b[i].e;
+    if (a[i].at != b[i].at || x.type != y.type || x.note != y.note || x.vel != y.vel || x.gain != y.gain || x.cc != y.cc ||
+        x.arp != y.arp || x.arpLane != y.arpLane || x.input != y.input || std::fabs(x.beat - y.beat) > 1e-6) return false;
+  }
+  return true;
+}
+
+TEST(global_events_are_what_the_voices_get) {
+  Harness h;
+  h.synth->heard.reserve(64);
+  h.synth->scheduleFifth = true;
+  h.run(48000, {{100, on(60)}, {5000, CC{11, 0.5f}}, {5000, on(64)}, {5001, off(64)}, {9000, off(60)}});
+  std::vector<std::pair<long, int>> ons, offs;
+  int ccs = 0;
+  for (auto& x : h.synth->heard) {
+    if (x.e.isNoteOn()) ons.push_back({x.at, x.e.note});
+    if (x.e.isNoteOff()) offs.push_back({x.at, x.e.note});
+    if (x.e.isCC(11)) { ++ccs; CHECK(x.at == 5000 && ons.size() == 1); }   // before the note at its sample
+    CHECK(x.e.input == (x.e.isCC(11) || x.e.note == 60 || x.e.note == 64));
+    CHECK_NEAR(x.e.beat, static_cast<double>(x.at) / 24000, 1.0 / 24000);
+  }
+  CHECK(ccs == 1);
+  // Each once, at its own sample; the scheduled fifths too (1/8 grid + half a beat).
+  CHECK((ons == std::vector<std::pair<long, int>>{{100, 60}, {5000, 64}, {24000, 67}, {24000, 71}}));
+  CHECK((offs == std::vector<std::pair<long, int>>{{5001, 64}, {9000, 60}, {30000, 67}, {30000, 71}}));
+
+  // What processEvents keeps to itself never arrives.
+  Harness q;
+  q.synth->heard.reserve(8);
+  q.synth->swallowInput = true;
+  q.run(4800, {{0, on(60)}, {2000, off(60)}});
+  CHECK(q.synth->heard.empty());
+}
+
+TEST(global_events_hear_the_arpeggiator) {
+  Harness h(256, kArp);
+  h.synth->heard.reserve(64);
+  arpOn(h);   // 1/16 at 120 bpm: a step every 6000 samples, each 3000 long
+  MidiEvent soft = on(64);
+  soft.gain = 0.5f;
+  h.run(24000, {{0, on(60)}, {10, soft}, {20, on(67)}});
+  std::vector<std::pair<long, int>> ons, offs;
+  for (auto& x : h.synth->heard) {
+    CHECK(x.e.arp && x.e.arpLane < 0 && !x.e.input);   // the keys themselves aren't there
+    if (x.e.isNoteOn()) {
+      ons.push_back({x.at, x.e.note});
+      CHECK(x.e.gain == (x.e.note == 64 ? 0.5f : 1.f));   // the key's level comes along
+      CHECK_NEAR(x.e.vel, soft.vel, 1e-6);
+    } else {
+      offs.push_back({x.at, x.e.note});
+    }
+  }
+  CHECK((ons == std::vector<std::pair<long, int>>{{0, 60}, {6000, 64}, {12000, 67}, {18000, 60}}));
+  CHECK((offs == std::vector<std::pair<long, int>>{{3000, 60}, {9000, 64}, {15000, 67}, {21000, 60}}));
+
+  // The sequencer: the key as played, and its lane's notes.
+  Harness s(256, kArp);
+  s.synth->heard.reserve(64);
+  seqOn(s);
+  s.run(13000, {{0, on(60)}});
+  int keys = 0;
+  std::vector<std::pair<long, int>> seq;
+  for (auto& x : s.synth->heard) {
+    if (!x.e.isNoteOn()) continue;
+    if (x.e.arp) { seq.push_back({x.at, x.e.note}); CHECK(x.e.arpLane >= 0); }
+    else { ++keys; CHECK(x.e.note == 60 && x.e.input && x.at == 0); }
+  }
+  CHECK(keys == 1);
+  CHECK((seq == std::vector<std::pair<long, int>>{{0, 72}, {12000, 67}}));
+}
+
+TEST(global_events_dont_depend_on_the_block_size) {
+  for (int type : {0, 1, 2}) {
+    std::vector<Heard> want;
+    for (int block : {256, 1, 31, 32, 100, 441, 1024}) {
+      Harness h(block, kArp);
+      h.synth->heard.reserve(512);
+      h.synth->scheduleFifth = true;
+      if (type) arpOn(h, {{"arp.gate", 130}});   // overlapping notes
+      h.eng->params().set(h.param("arp.on"), type);
+      h.run(50000, {{7, on(60)}, {900, on(64)}, {901, CC{1, 0.3f}}, {20011, off(60)}, {33333, off(64)}, {40000, on(50)}, {45000, off(50)}}, block);
+      auto& got = h.synth->heard;
+      int ons = 0, offs = 0;
+      for (auto& x : got) { ons += x.e.isNoteOn(); offs += x.e.isNoteOff(); }
+      CHECK(ons > 3 && offs > 3 && got.size() < 512);
+      if (want.empty()) want = got;
+      else CHECK(sameHeard(got, want));
+    }
+  }
+}
+
+TEST(global_events_all_notes_off_ends_the_arpeggio) {
+  Harness h(256, kArp);
+  h.synth->heard.reserve(64);
+  arpOn(h, {{"arp.gate", 100}, {"arp.latch", 1}});
+  h.run(7000, {{0, on(60)}, {10, on(64)}, {5000, off(60)}, {5000, off(64)}});   // latched: still playing
+  h.eng->allNotesOff();
+  h.run(48000);
+  int sounding = 0;
+  bool allOff = false;
+  for (auto& x : h.synth->heard) {
+    if (x.e.isCC(123)) { allOff = true; CHECK(sounding == 0); }   // its note-offs come first
+    if (allOff) CHECK(!x.e.isNoteOn());
+    sounding += x.e.isNoteOn() ? 1 : x.e.isNoteOff() ? -1 : 0;
+  }
+  CHECK(allOff && sounding == 0);
 }
 
 // ------------------------------------------------------------ Multi (API.md §5b)
