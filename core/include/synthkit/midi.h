@@ -26,6 +26,14 @@ struct MidiEvent {
   bool input = false;   // came in from outside (host, page, MIDI keyboard): set by the kit, kept by ctx.out(e)
   bool keyswitch = false;  // a key in synth.json's "keyswitches" range (API.md §4): untransposed, unzoned, not arpeggiated
 
+  // The note's exact pitch, as a fractional MIDI note: `note` tuned by the
+  // patch's or multi's scale (API.md §4c). The kit fills it in for events in
+  // ctx.in() and ctx.events(). setPitch() gives a note a pitch of its own; one
+  // made or moved to another `note` without that gets the scale's again.
+  double pitch = 60;
+  int pitchNote = -1;   // the note `pitch` was set for (-1: not set)
+  void setPitch(double p) { pitch = p; pitchNote = note; }
+
   bool isNoteOn() const { return type == Type::NoteOn && vel > 0; }
   bool isNoteOff() const { return type == Type::NoteOff || (type == Type::NoteOn && vel <= 0); }
   bool isCC(int n) const { return type == Type::CC && cc == n; }

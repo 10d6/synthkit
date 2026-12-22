@@ -1,5 +1,5 @@
 {
-  "patch": "pedal-pump",
+  "patch": "tests/sounds/pedal-pump.json",
   "params": {
     "delay.mix": 0,
     "drift": 0

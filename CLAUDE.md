@@ -58,10 +58,11 @@ core/include/synthkit/   public headers
   reverb.h                 dsp::Reverb (§8b, from 10d6/piano)
   webaudio/…               sk::wa: Web Audio's nodes (§8a)
 core/src/
+  scale.cpp                scales: pitches, steps, the library (§4c)
   engine.cpp               voices, events, transport, echo, interval, counter
   multi.cpp                a Multi: parts, zones, router, mix
   modulation.cpp           sources, matrix, LFOs, shapes
-  arp.cpp, seq.cpp         arpeggiator (pattern banks, scales); step sequencer (a lane per key)
+  arp.cpp, seq.cpp         arpeggiator (pattern banks); step sequencer (a lane per key)
   arpgen.cpp               pattern generator, Evolve
   eventlog.h               the diagnostics log (§10a)
   metronome.h              the metronome's sounds and timing
@@ -73,6 +74,7 @@ web/shell/               the page: template.html, style.css, worklet.js,
   app.js                   boot, header, the bridge for a synth's own page (§9a)
   model.js, audio.js, host.js (plugin bridge), wasi.js
   controls.js, panels.js, modulation.js, reset.js, history.js (undo), dialog.js
+  scales.js                the Scale control, picker, editor, Scala files, the keyboard's marks
   arp.js                   the piano roll and pattern generator
   presets.js, sound.js     the preset menu; the sound menu (single/multi, Make Multi)
   rack.js                  the rack: a voice's row and strip, voice tabs, Add voice, popovers, meters
@@ -104,7 +106,8 @@ tools/ci/                deps.sh, plugin.sh: CI steps shared by synthkit and
 tests/core_tests.cpp     kit unit tests (no framework; TEST/CHECK macros)
 tests/webaudio/          sk::wa parity scenarios
 
-examples/basic/          subtractive synth exercising the whole API
+examples/basic/          subtractive synth exercising the whole API; a few sounds to try
+                         multis with (what only tests play is in tests/sounds, tests/multis)
 examples/reed/           pump organ with its own page (ui/page.*), messages
                          (treadles) and sk::wa blocks
 template/                a new synth repo ({{PLACEHOLDERS}}), filled in by
@@ -167,6 +170,7 @@ node web/test/multi-test.cjs build-web/web/basic.html build-web/test/multi examp
 ./build/examples/basic/basic_render examples/basic/tests/multi-split.json --block 128 --out build-web/test/multi/native.wav
 python3 web/test/compare.py build-web/test/multi/web-render.f32 build-web/test/multi/native.wav
 node web/test/record-test.cjs build-web/web/basic.html build-web/test/record   # recording: the WAV and MIDI files
+node web/test/scale-test.cjs build-web/web/basic.html build-web/test/scale   # scales: the controls, Scala files, the pitch heard
 node web/test/bench-web.cjs build-web/web/basic.html examples/basic/tests/demo-pump.json   # browser speed
 ```
 

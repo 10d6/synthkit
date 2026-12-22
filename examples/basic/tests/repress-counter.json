@@ -1,6 +1,7 @@
 {
   "comment": "As repress-mapped, with the counter-voice, whose note can move when a held key is struck again, and two keys sharing its note.",
-  "params": { "delay.mix": 0, "sk.counter": 2, "sk.scale": 1 },
+  "params": { "delay.mix": 0, "sk.counter": 2 },
+  "custom": { "sk.scale": { "slots": [{ "root": 0, "scale": "Major" }] } },
   "length": 4.5,
   "events": [
     { "t": 0.63, "on": 25, "vel": 59 },

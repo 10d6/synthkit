@@ -311,13 +311,13 @@ void Seq::step(int li, int sample) {
     const double gate = get(P.gate) / 100.0;
     const bool fixed = choice(P.velMode) == 1;
     const float fv = std::clamp(get(P.velFixed), 1.f, 127.f) / 127.f;
-    const int scale = choice(P.scale), root = choice(P.scaleKey);
+    const bool inScale = choice(P.rows) == 1;
     const Beats minLen = t_->seconds(0.003);
     for (int i = 0; i < std::min(pat->count, kArpMaxPatternNotes); ++i) {
       const ArpPatternNote& n = pat->notes[static_cast<std::size_t>(i)];
       if (n.step != p) continue;
       if (n.chance < 100 && l.rng.uniform() * 100.f >= static_cast<float>(n.chance)) continue;
-      const int pitch = arpScalePitch(l.key, n.row, scale, root);
+      const int pitch = inScale ? scaleRow(l.key, n.row, *scale_, root_) : l.key + n.row;
       if (pitch < 0 || pitch > 127) continue;
       const Beats dur = std::max((std::max<int>(n.len, 1) - 1 + (xf ? 1.0 : gate)) * len, minLen);
       if (xf) {

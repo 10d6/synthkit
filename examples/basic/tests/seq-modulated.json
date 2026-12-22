@@ -1,5 +1,5 @@
 {
-  "patch": "seq-breathing",
+  "patch": "tests/sounds/seq-breathing.json",
   "transport": {
     "bpm": 100,
     "playing": true

@@ -1,5 +1,5 @@
 {
- "patch": "tonewheel-organ",
+ "patch": "tests/sounds/tonewheel-organ.json",
  "transport": {
   "bpm": 96,
   "playing": true

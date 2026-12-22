@@ -1,5 +1,5 @@
 {
- "multi": "organ-chorale",
+ "multi": "tests/multis/organ-chorale",
  "length": 14,
  "events": [
   {

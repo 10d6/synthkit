@@ -1,5 +1,5 @@
 {
-  "patch": "pedal-pump",
+  "patch": "tests/sounds/pedal-pump.json",
   "transport": {
     "bpm": 84,
     "timeSig": [

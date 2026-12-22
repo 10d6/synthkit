@@ -404,6 +404,13 @@ button, input, select { font: inherit; color: inherit; }
 .kb-knob-side { display: flex; flex-direction: column; gap: 3px; }
 .kb-assign { max-width: 11rem; font-size: 12px; }
 .kb-knob-value { font-size: 11px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+/* The scale being played (scales.js): its root, keys outside it, cents from piano pitch */
+.key-white.is-root:not(.is-down) { background-color: color-mix(in srgb, var(--accent) 26%, var(--key)); }
+.key-black.is-root:not(.is-down) { background: color-mix(in srgb, var(--accent) 45%, var(--key-black)); }
+.key-white.is-out:not(.is-down) { background-color: color-mix(in srgb, #000 24%, var(--key)); }
+.key-black.is-out:not(.is-down) { background: color-mix(in srgb, #fff 18%, var(--key-black)); }
+.key-cents { position: absolute; bottom: 20px; left: -4px; right: -4px; text-align: center; font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; color: #1f2a2e; pointer-events: none; }
+.key-black .key-cents { bottom: 6px; color: #f1f3ef; }
 .key-name { position: absolute; bottom: 6px; left: 0; right: 0; text-align: center; font-size: 10px; color: #6b736f; pointer-events: none; }
 
 /* ---- menus, toasts, errors ------------------------------------------- */
@@ -662,15 +669,65 @@ button, input, select { font: inherit; color: inherit; }
 .interval-name { min-width: 5.5em; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
 .multi-key { align-self: center; }
 @media (max-width: 720px) { .multi-tab .multi-key { order: 10; flex-basis: 100%; } }
-.multi-key .voice-sel { max-width: 10em; }
+.multi-key .play-label { min-width: 0; }
 .play-label { min-width: 4.4em; }
 .stepper { display: inline-flex; align-items: center; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); }
 .stepper .voice-num { width: 3.4em; border: 0; background: transparent; text-align: center; padding: 3px 0; -moz-appearance: textfield; }
 .stepper .voice-num::-webkit-inner-spin-button, .stepper .voice-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .step-btn { min-width: 22px; padding: 2px 6px; border: 0; color: var(--ink-soft); }
 .voice-num, .voice-sel { padding: 3px 6px; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; }
-.voice-key { width: 3.6em; }
-.voice-scale { max-width: 12em; }
+/* The Scale control, its picker and editor (scales.js) */
+.scale-field { flex-wrap: wrap; }
+.scale-name { max-width: 17em; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 600; color: var(--ink); padding: 3px 9px; }
+.scale-root { width: 3.9em; }
+.scale-lock-label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }
+.scale-lock { margin: 0; accent-color: var(--accent); }
+.scale-edit { padding: 3px 7px; font-size: 12px; color: var(--ink-soft); }
+.scale-lock-label[hidden], .scale-slots[hidden] { display: none; }
+.scale-slots { display: inline-flex; border: 1px solid var(--edge); border-radius: 7px; overflow: hidden; background: var(--field); }
+.scale-slot { border: 0; background: none; padding: 3px 9px; font: inherit; font-size: 12px; font-weight: 700; color: var(--ink); cursor: pointer; }
+.scale-slot + .scale-slot { border-left: 1px solid var(--edge); }
+.scale-slot.is-on { background: var(--accent); color: #fff; }
+:root[data-theme="dark"] .scale-slot.is-on { color: #0f1316; }
+.scale-pop { position: fixed; z-index: 18; width: min(560px, calc(100vw - 16px)); display: flex; flex-direction: column; overflow: hidden;
+  background: var(--panel); border: 1px solid var(--ink-soft); border-radius: 12px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45); }
+.scale-pop[hidden] { display: none; }
+.scale-pop-body { display: flex; flex-direction: column; min-height: 0; padding: 12px 16px 14px; overflow-y: auto; }
+.scale-find { display: flex; gap: 8px; margin-bottom: 8px; }
+.scale-search { flex: 1; min-width: 0; padding: 5px 9px; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; }
+.scale-list { flex: 1 1 200px; min-height: 90px; overflow-y: auto; border: 1px solid var(--edge); border-radius: 8px; background: var(--field); padding: 4px; }
+.scale-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.scale-row:hover { background: var(--panel); }
+.scale-row.is-on { background: var(--accent); color: #fff; }
+:root[data-theme="dark"] .scale-row.is-on { color: #0f1316; }
+.scale-row-name { flex: 1; font-weight: 600; }
+.scale-row-note { font-size: 12px; opacity: 0.8; }
+.scale-empty { margin: 14px 10px; color: var(--ink-soft); }
+.scale-about { margin: 9px 0 0; font-size: 12px; line-height: 1.45; color: var(--ink-soft); }
+.scale-about strong { color: var(--ink); }
+.scale-detail { flex: none; min-height: 84px; }
+.scale-ruler { position: relative; height: 40px; margin: 8px 14px 0; }
+.scale-ruler::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 1px; background: var(--ink-soft); opacity: 0.6; }
+.scale-tick { position: absolute; top: 0; width: 3px; height: 22px; margin-left: -1px; border-radius: 1px; background: var(--accent); }
+.scale-tick.is-piano { top: 8px; width: 1px; height: 7px; margin-left: 0; background: var(--ink-soft); }
+.scale-tick-text { position: absolute; top: 25px; width: 40px; margin-left: -20px; text-align: center; font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.scale-foot { display: flex; gap: 8px; position: sticky; bottom: -14px; margin: 10px 0 -14px; padding: 6px 0 14px; background: var(--panel); }
+.scale-notes-box { overflow-x: auto; margin-top: 10px; }
+.scale-notes { display: flex; gap: 4px; }
+.scale-note { flex: 1 1 0; min-width: 40px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 0; border-radius: 7px; background: var(--field); }
+.scale-notes.is-many .scale-note { flex: 0 0 42px; }
+.scale-note.is-root { background: color-mix(in srgb, var(--accent) 24%, var(--field)); }
+.scale-note input { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 84px; margin: 0; accent-color: var(--accent); }
+.scale-note input:disabled { opacity: 0.35; }
+.scale-note-name { font-weight: 700; }
+.scale-note-cents { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.scale-note-off { min-height: 1.35em; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.scale-panel .scale-panel-name { display: none; }
+.scale-panel .scale-field { font-size: 12px; }
+.scale-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.scale-depth-label { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink-soft); flex-basis: 100%; }
+.scale-depth { width: 150px; accent-color: var(--accent); }
+.scale-depth-value { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 /* The multi's tab: the Layers and FX buttons */
 .pop-toggle {
   display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;

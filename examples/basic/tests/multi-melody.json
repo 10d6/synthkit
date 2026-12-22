@@ -1,5 +1,5 @@
 {
-  "multi": "melody-over-bass",
+  "multi": "tests/multis/melody-over-bass",
   "length": 12,
   "events": [
     {"t": 0.0, "on": 36}, {"t": 0.45, "off": 36},

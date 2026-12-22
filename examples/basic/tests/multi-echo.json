@@ -1,5 +1,5 @@
 {
-  "multi": "pluck-echo-a-fifth-up",
+  "multi": "tests/multis/pluck-echo-a-fifth-up",
   "length": 7,
   "events": [
     { "t": 0.0, "on": 60 }, { "t": 0.3, "off": 60 },

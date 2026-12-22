@@ -1,5 +1,5 @@
 {
- "patch": "electric-piano",
+ "patch": "tests/sounds/electric-piano.json",
  "transport": {
   "bpm": 96,
   "playing": true

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "arp.h"
+#include "synthkit/scale.h"
 
 namespace sk::detail {
 
@@ -25,6 +26,8 @@ class Seq {
   void prepare(double sampleRate, int maxBlock);
   void reset();
   void requestAllOff() { allOff_ = true; }
+  // The scale its rows count in (arp.rows), valid until process() returns.
+  void setScale(const Scale* s, int root) { scale_ = s; root_ = root; }
 
   void process(const ArpParams& P, const MidiEvent* in, int nIn, MidiEvent* out, int& outCount, int outCap, int& dropped,
                const float* vals, Beats blockStart, double spb, int frames, const Transport& t, bool jumped);
@@ -68,6 +71,8 @@ class Seq {
   int heldKeys() const;
 
   const ArpParams* P_ = nullptr;
+  const Scale* scale_ = &pianoScale();
+  int root_ = 0;
   const CustomSlot<ArpBank>* bank_ = nullptr;
   double sr_ = 48000;
   int maxBlock_ = 1;

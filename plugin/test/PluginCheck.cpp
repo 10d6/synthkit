@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
   const auto* presets = sk::embeddedPresets(nPresets);
   sk::Json preset;
   for (int i = 0; i < nPresets; ++i)
-    if (juce::String(presets[i].path).contains("pump") || preset.isNull()) sk::Json::tryParse(presets[i].json, preset);
+    if (juce::String(presets[i].path).contains("dorian") || preset.isNull()) sk::Json::tryParse(presets[i].json, preset);
   {
     setPluginState(*plugin, preset.dump(2));
     sk::Json state;

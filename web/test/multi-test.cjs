@@ -109,7 +109,7 @@ async function main() {
   check(!rs.multi && rs.mode === "single" && rs.tabs === 0 && await ev(() => !document.querySelector(".add-voice") || document.querySelector(".add-voice").offsetParent === null) &&
     await ev(() => !!document.querySelector(".rack .sound-body .panels")),
     "a single voice: its tab and the synth's panels, no voice tabs or Add voice", rs);
-  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 10, "factory multis are embedded in the page");
+  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 6, "factory multis are embedded in the page");
   check(await ev(() => !!document.querySelector("header.top .sound-menu .sound") && !!document.querySelector("header.top .sound-menu .undo") &&
     !document.querySelector(".rack .sound") && !document.querySelector(".rack .undo")),
     "the sound menu and undo are in the page's header, beside the synth's name");
@@ -129,7 +129,7 @@ async function main() {
   const order = await ev(() => {
     const t = document.querySelector(".single-tab");
     const at = (sel) => { const el = t.querySelector(sel); return el ? [...t.querySelectorAll("*")].indexOf(el) : -1; };
-    return [".name-text", ".name-edit", ".meter", ".voice-mute", '[data-param="master"]', '[data-param="sk.pan"]', '[data-param="sk.a4"]', ".voice-num", ".voice-key", ".voice-scale", '[aria-label="Interval, in steps"]', ".interval-name"].map(at);
+    return [".name-text", ".name-edit", ".meter", ".voice-mute", '[data-param="master"]', '[data-param="sk.pan"]', '[data-param="sk.a4"]', ".voice-num", ".scale-name", ".scale-root", '[aria-label="Interval, in steps"]', ".interval-name"].map(at);
   });
   check(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), "the single tab: name, rename, meter, M, Volume, Pan, Tune, Transpose, Scale, Interval", order);
   check(await ev(() => !document.querySelector(".single-tab .voice-solo") && document.querySelector(".single-tab .name-text").textContent === "Init"),
@@ -331,8 +331,9 @@ async function main() {
   {
     const near = (a, b) => Math.abs(a - b) < 1e-3;
     const depth = await ev(() => window.synthkit.model.history.undoStack.length);
-    const strip = { "sk.pan": -0.4, "sk.a4": 442, "sk.transpose": -12, "sk.scale": 2, "sk.scaleKey": 9, "sk.interval": 2, "sk.echo": 6, "sk.echoRepeats": 3, "master": -6 };
-    await ev((st) => { for (const [id, v] of Object.entries(st)) window.synthkit.model.setIn(0, id, v, "ui"); }, strip);
+    const strip = { "sk.pan": -0.4, "sk.a4": 442, "sk.transpose": -12, "sk.scaleSlot": 1, "sk.scaleLock": 0, "sk.interval": 2, "sk.echo": 6, "sk.echoRepeats": 3, "master": -6 };
+    await ev((st) => { for (const [id, v] of Object.entries(st)) window.synthkit.model.setIn(0, id, v, "ui");
+      window.synthkit.model.setCustom("sk.scale", { slots: [null, { root: 9, scale: "Rast" }] }); }, strip);
     const lv = await ev(() => { const pr = window.synthkit.app.presets, f = (n) => pr.entries().find((e) => e.kind === "factory" && e.name === n).patch.params;
       return { bass: f("Mono Bass").master ?? 0, pad: f("Warm Pad").master ?? 0, padCut: f("Warm Pad")["filter.cutoff"] }; });
     await page.selectOption(pickSel, await pickOpt("Warm Pad"));
@@ -341,7 +342,8 @@ async function main() {
     check(await ev(() => !document.querySelector(".sk-dialog") && window.synthkit.model.nameOf(0) === "Warm Pad"),
       "changes only to what a swap keeps don't ask before replacing the voice");
     check(Object.keys(strip).filter((id) => id !== "master").every((id) => near(got[id], strip[id])),
-      "the new preset keeps the voice's pan, tune, transpose, scale and key, interval and echo", got);
+      "the new preset keeps the voice's pan, tune, transpose, interval and echo", got);
+    check(await ev(() => { const x = window.synthkit.model.custom("sk.scale").slots[1]; return !!x && x.root === 9 && x.scale.name === "Rast"; }), "…and its scales");
     check(near(got.master, lv.pad + (strip.master - lv.bass)) && near(got["filter.cutoff"], lv.padCut),
       "…keeps its volume as a change from its preset's level, and takes the rest of the sound from the preset", { got, lv });
     check(await ev(() => window.synthkit.model.dirtyParts[0] === true), "…and shows as changed from the preset");
@@ -422,13 +424,15 @@ async function main() {
   await page.keyboard.press("Tab");
   check(await ev(() => window.synthkit.model.getIn(1, "sk.interval")) === 2 && await ivName() === "maj 2nd above",
     "the strip's Interval sets the voice's sk.interval; with no key, steps are semitones", await ivName());
-  check(await ev(() => document.querySelector(".multi-tab .multi-key-root").disabled), "with no key, the key note waits for a scale");
-  await page.selectOption(".multi-tab .multi-key-scale", { label: "Dorian" });
-  await page.selectOption(".multi-tab .multi-key-root", { label: "D" });
-  check(await ev(() => { const m = window.synthkit.model.layout().master || {}; return m.scale === "Dorian" && m.key === 2; }),
-    "the multi tab's Key sets the layout's master scale and key");
-  check(await ivName() === "3rd above" && await ev(() => document.querySelector(".voice-strip .voice-scale").options[0].textContent) === "Multi · D Dorian",
-    "a Chromatic voice follows the multi's key: its Interval reads as a 3rd", await ivName());
+  check(await ev(() => document.querySelector(".multi-tab .scale-name").textContent === "None" && document.querySelector(".multi-tab .scale-root").hidden), "the multi starts with no scale, and no root to pick");
+  await page.click(".multi-tab .scale-name");
+  await page.click('.scale-pop .scale-row:has(.scale-row-name:text-is("Dorian"))');
+  await page.click(".scale-pop .scale-done");
+  await page.selectOption(".multi-tab .scale-root", { label: "D" });
+  check(await ev(() => { const m = (window.synthkit.model.layout().master || {}).scale; return !!m && m.scale.name === "Dorian" && m.root === 2; }),
+    "the multi tab's Scale sets the layout's master scale and root");
+  check(await ivName() === "3rd above" && await ev(() => document.querySelector(".voice-strip .scale-name").textContent) === "Multi: Dorian on D",
+    "a voice without a scale follows the multi's: its Interval reads as a 3rd", await ivName());
   await page.click('.voice-strip [aria-label="Interval up a step"]');
   await page.click('.voice-strip [aria-label="Interval up a step"]');
   check(await ivName() === "5th above", "+ steps along the key");
@@ -436,7 +440,7 @@ async function main() {
   await page.keyboard.press("Tab");
   check(await ivName() === "octave below", "seven steps down is an octave below");
   // The voice's own scale wins.
-  await ev(() => window.synthkit.model.setIn(1, "sk.scale", window.synthkit.model.info.scales.indexOf("Major Pentatonic"), "ui"));
+  await ev(() => window.synthkit.model.setCustom("sk.scale", { slots: [{ root: 0, scale: "Major Pentatonic" }] }));
   await page.fill('.voice-strip [aria-label="Interval, in steps"]', "2");
   await page.keyboard.press("Tab");
   check(await ivName() === "2 steps above", "a voice's own scale counts the steps instead (a pentatonic has no 3rd)", await ivName());
@@ -460,7 +464,7 @@ async function main() {
   check(await ev(() => { const m = window.synthkit.model; return m.getIn(1, "sk.echoRepeats") === 3 && m.getIn(1, "sk.echoDecay") === -9 && m.getIn(1, "sk.echoClimb") === 1 && m.getIn(1, "sk.echoDry") === 0 && m.getIn(0, "sk.echo") === 0; }),
     "repeats, decay and Climb set the voice's echo (and only that voice's)");
   await ev((d) => { const hi = window.synthkit.model.history; while (hi.undoStack.length > d) hi.undo(); }, depth);
-  check(await ev(() => !window.synthkit.model.layout().master && window.synthkit.model.getIn(1, "sk.interval") === 0 && window.synthkit.model.getIn(1, "sk.scale") === 0 && window.synthkit.model.getIn(1, "sk.echo") === 0),
+  check(await ev(() => !window.synthkit.model.layout().master && window.synthkit.model.getIn(1, "sk.interval") === 0 && window.synthkit.model.custom("sk.scale").slots.length === 0 && window.synthkit.model.getIn(1, "sk.echo") === 0),
     "undo takes back the key, the interval and the echo", await ev(() => [window.synthkit.model.layout().master, window.synthkit.model.getIn(1, "sk.interval")]));
 
   // Renaming: the pencil, then ✓ (or Enter), ✗ (or Escape).
@@ -656,27 +660,27 @@ async function main() {
   await select(1);
 
   // ---- a part in a scale -----------------------------------------------------------------------------
-  // (The voice's patch's own sk.scale and sk.scaleKey, on the selected voice's strip.)
-  const scaleSel = ".voice-strip .voice-scale", keySel = ".voice-strip .voice-key";
-  check(await ev((q) => document.querySelector(q).selectedOptions[0].textContent === "Chromatic", scaleSel) && await ev((q) => document.querySelector(q).disabled, keySel),
-    "voices start chromatic, with no key to pick");
-  const penta = await ev((q) => [...document.querySelector(q).options].find((o) => o.textContent === "Major Pentatonic").value, scaleSel);
-  await page.selectOption(scaleSel, penta);
-  await page.selectOption(keySel, "2");
-  check(await ev(() => window.synthkit.model.format("sk.scale") === "Major Pentatonic" && Math.round(window.synthkit.model.get("sk.scaleKey")) === 2),
-    "a scale and key for the selected part's patch", await ev(() => window.synthkit.model.format("sk.scale")));
+  // (The voice's patch's own scales, on the selected voice's strip.)
+  check(await ev(() => document.querySelector(".voice-strip .scale-name").textContent === "Piano tuning" && document.querySelector(".voice-strip .scale-root").hidden),
+    "voices start in piano tuning, with no root to pick");
+  await page.click(".voice-strip .scale-name");
+  await page.click('.scale-pop .scale-row:has(.scale-row-name:text-is("Major Pentatonic"))');
+  await page.click(".scale-pop .scale-done");
+  await page.selectOption(".voice-strip .scale-root", "2");
+  check(await ev(() => { const x = window.synthkit.model.custom("sk.scale").slots[0]; return !!x && x.scale.name === "Major Pentatonic" && x.root === 2; }),
+    "a scale and root for the selected part's patch", await ev(() => window.synthkit.model.custom("sk.scale")));
   const snapped = await ev(async () => {
     const sk = window.synthkit;
     const patch = sk.model.savePatch();
-    patch.params["sk.scale"] = 0;                               // (the part's own scale, set above, out of the way)
-    const one = (scale) => ({ format: "sk.multi", version: 1, synth: sk.model.info.synth.id, parts: [{ patch, ...(scale ? { scale, scaleKey: 0 } : {}) }] });
+    patch.custom["sk.scale"] = { slots: [] };                    // (the part's own scale, set above, out of the way)
+    const one = (scale) => ({ format: "sk.multi", version: 1, synth: sk.model.info.synth.id, parts: [{ patch, ...(scale ? { scale, key: 0 } : {}) }] });
     const play = async (multi, note) => (await sk.renderOffline({ multi: JSON.stringify(multi), seconds: 0.6, events: [{ t: 0, d: [0x90, note, 100] }, { t: 0.4, d: [0x80, note, 64] }] })).left;
     const a = await play(one("Major"), 61), b = await play(one(null), 60), c = await play(one(null), 61);
     let dab = 0, dac = 0, e = 0;
     for (let i = 0; i < a.length; i++) { dab = Math.max(dab, Math.abs(a[i] - b[i])); dac = Math.max(dac, Math.abs(a[i] - c[i])); e = Math.max(e, Math.abs(b[i])); }
     return { dab, dac, e };
   });
-  check(snapped.e > 0.01 && snapped.dab < 1e-6 && snapped.dac > 1e-3, "in C major, C♯ plays C (rendered in the worklet; an older multi's part scale moves into its patch)", snapped);
+  check(snapped.e > 0.01 && snapped.dab < 1e-6 && snapped.dac > 1e-3, "in C major, C♯ plays C (rendered in the worklet; a part's scale moves into its patch)", snapped);
 
   // ---- saving ----------------------------------------------------------------------------------
   await ev(() => window.synthkit.app.sound.storeAs("My split"));
@@ -808,11 +812,11 @@ async function main() {
   check(ksPage.tinted.join() === "true,true,false" && /Arp \/ Seq \u2192 off/.test(ksPage.title), "the keyboard marks the keyswitch keys and names them", ksPage);
   check(ksPage.band, "the zone map shows the keyswitch range");
 
-  // Basic's keyswitches, played: C1 turns Seq Breathing's sequencer off, and
+  // Basic's keyswitches, played: C1 turns Seq Dorian Riff's sequencer off, and
   // C#1 brings the sequencer back (not the arpeggiator, with its own pattern).
   const ksPlay = await ev(async () => {
     const sk = window.synthkit, m = sk.model;
-    const e = sk.app.presets.entries().find((x) => x.name === "Seq Breathing");
+    const e = sk.app.presets.entries().find((x) => x.name === "Seq Dorian Riff");
     m.loadPatch(JSON.parse(JSON.stringify(e.patch)));
     const until = async (want) => { for (let i = 0; i < 60 && Math.round(m.get("arp.on")) !== want; i++) await new Promise((r) => setTimeout(r, 50)); return Math.round(m.get("arp.on")); };
     const start = Math.round(m.get("arp.on"));
@@ -827,7 +831,7 @@ async function main() {
     return { start, off, back, found, count: part.counts.synth && part.counts.synth["arp.switched"] };
   });
   check(ksPlay.start === 2 && ksPlay.off === 0 && ksPlay.back === 2,
-    "Seq Breathing: C1 turns the sequencer off and C#1 back on (the sequencer, as it was), and the page follows", ksPlay);
+    "Seq Dorian Riff: C1 turns the sequencer off and C#1 back on (the sequencer, as it was), and the page follows", ksPlay);
   check(JSON.stringify(ksPlay.found.slice(-2)) === "[[24,0],[25,2]]" && ksPlay.count >= 2,
     "the synth's own findings (ctx.diag) are in the diagnostics report: arp.switched for C1 and C#1, counted", ksPlay);
 
@@ -1131,6 +1135,7 @@ async function main() {
   // for comparison with the native renderer.
   for (const [si, scenarioPath] of scenarioPaths.entries()) {
     const sc = JSON.parse(fs.readFileSync(scenarioPath, "utf8"));
+    if (typeof sc.multi === "string" && sc.multi.includes("/")) sc.multi = JSON.parse(fs.readFileSync(path.join(path.dirname(scenarioPath), "..", `${sc.multi}.json`), "utf8"));
     const out = await ev(async (sc) => {
       const sk = window.synthkit;
       // A factory multi by name, or the multi itself (as the render tool takes either).

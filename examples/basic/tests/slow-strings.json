@@ -1,5 +1,5 @@
 {
- "patch": "slow-strings",
+ "patch": "tests/sounds/slow-strings.json",
  "transport": {
   "bpm": 96,
   "playing": true

@@ -1,5 +1,5 @@
 {
- "patch": "string-machine",
+ "patch": "tests/sounds/string-machine.json",
  "transport": {
   "bpm": 96,
   "playing": true

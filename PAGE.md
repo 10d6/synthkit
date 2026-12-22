@@ -121,23 +121,42 @@ no tab. The page's first row, as wide as the panels, has:
   with ✓ and ✗ (Enter and Escape too);
 - a meter, and M (mute; multi synths only);
 - *Volume*, *Pan* and *Tune* (cents from A4 = 440 Hz);
-- *Transpose* (semitones, with − and +), *Scale* (with its key once it isn't
-  Chromatic), *Interval*, *Counter* and *Echo* (below). A synth can leave any
+- *Transpose* (semitones, with − and +), *Scale*, *Interval*, *Counter* and *Echo* (below). A synth can leave any
   of these out (API.md §2), and then they aren't shown.
 
 These are the patch's `master`, `sk.pan`, `sk.a4`, `sk.transpose`,
-`sk.scale`, `sk.scaleKey`, `sk.interval`, `sk.counter` and `sk.echo…`
+its scales, `sk.interval`, `sk.counter` and `sk.echo…`
 (API.md §3, §4), so they're saved with the patch. The synth's panels (§6) are
 below that row, which takes the place of the Output panel. A layout with
 `"voiceStrip": false` (API.md §9) turns the row off: the panels are the page,
 with the Output panel.
 
+- **Scale** (API.md §4c) starts as *Piano tuning*. Its name opens the
+  **picker** over the page, clear of the keyboard: a search, a menu of
+  traditions, and the list. A click plays in that scale at once; *Done* keeps
+  it, *Cancel* puts the old one back, and Escape or a click elsewhere keeps it
+  too. Under the list: whether its numbers are theory, measured or composed,
+  their source, and its notes against the piano's. *Import…* adds a Scala
+  (`.scl`) file to your own scales. With a scale chosen, its **root**, **Lock
+  keys** (a key outside it plays the nearest note in it) and **Edit** appear.
+  - *Edit* opens the **editor**: a slider for each note, up to 50 cents either
+    way (the name then has a *), *Depth* from piano tuning to the scale,
+    *Reset notes*, *Save as…* (into your scales, for other sounds) and
+    *Export* (a Scala file).
+  - *Add another scale* there gives the sound a second (up to four). Then A,
+    B, C, D switch between them, as `sk.scaleSlot` does from a DAW; *Remove
+    this scale* takes the one playing away.
+  - The on-screen keyboard tints the root, dims the keys outside the scale and
+    shows how many cents each retuned key is from piano pitch.
+  - A synth can leave *Scale* out, offer fewer scales, or keep the editor
+    always open in a panel (API.md §2, §4c).
 - **Interval** is `sk.interval`, with − and +, named after the interval it
-  plays in the voice's key ("3rd above", "octave below"; "2 steps above" in a
-  scale without seven notes, "maj 3rd above" in semitones with no key).
+  plays in the voice's scale ("3rd above", "octave below"; "2 steps above" in a
+  scale without seven notes, "maj 3rd above" in semitones with no scale).
 - **Counter** is Off, Above, Below or Melody (a second line against the keys,
   API.md §4); while it's on, *Interval* shows as overridden, since the
-  counter replaces it.
+  counter replaces it. A scale far from piano tuning plays without it, and
+  the menu is greyed.
 - **Echo** is the time (*Off* first), and once it's on, the repeats (×1…×8),
   the decay (dB), and *Dry* and *Climb*.
 
@@ -148,8 +167,8 @@ the selected voice's page on the right.
 
 **The multi's tab** has its name (the pencil renames it: a multi of yours
 where it's kept, any other until it's saved), a meter, the master's *Volume*,
-*Pan* and *Tune*, its **Key** (a note and a scale, *No key* first; only for
-a synth whose voices have *Interval*, since that's what it moves), and the
+*Pan* and *Tune*, its **Scale** (as a voice's, but one: every voice without
+its own is tuned to it), and the
 buttons **Layers** (*Layers and splits*, below), **FX** (the Room and the
 multi's EQ; lit while either is on) and, for a synth with `links`, **Link**
 (below). Each opens a popover under the tab. One floats at a time and closes
@@ -168,10 +187,10 @@ voice.
 
 **A voice's page** has its **strip** above the synth's panels: a picker,
 ‹ the presets ›, *Save as new voice…*, *Duplicate*, *Own FX* and ×, and under
-them *Transpose*, *Scale* and key, *Interval*, *Counter* and *Echo* (as for a
-single voice, §4). A Chromatic voice in a multi with a key shows its *Scale*
-as *Multi · D Dorian*: it follows the multi's key, and picking a scale gives
-it its own. *Own FX* plays the voice through its own effects, not the Room.
+them *Transpose*, *Scale*, *Interval*, *Counter* and *Echo* (as for a
+single voice, §4). A voice without a scale in a multi that has one shows
+*Multi: Dorian on D*: it follows the multi's, and picking a scale (or *Piano
+tuning*) gives it its own. *Own FX* plays the voice through its own effects, not the Room.
 
 **Voices and their presets.** A voice in a multi is **the multi's own**: it
 holds a copy of the patch, not a link to the preset it came from, so editing
@@ -190,7 +209,7 @@ it changes only that multi, and *Save* keeps it with the multi.
   and refused if the copied zones would pass 64.
 - **The strip's picker** swaps the voice for another preset and keeps its
   place in the multi: its zones, mute, solo and *Send*, and its *Pan*, *Tune*,
-  *Transpose*, *Scale* and key, *Interval*, *Counter* and *Echo*. Its *Volume*
+  *Transpose*, scales, *Interval*, *Counter* and *Echo*. Its *Volume*
   keeps the change you made from its preset's level: a voice turned 4 dB down
   stays 4 dB under the new preset's own level (a voice whose preset isn't
   known keeps its volume as it is; one that's off stays off). The rest of the

@@ -151,11 +151,11 @@ void ReedVoice::prepare(const PrepareInfo& info) {
   tone.setType(wa::BiquadFilter::Type::Highshelf);
 }
 
-void ReedVoice::start(const NoteOn& n, const StartInfo& s) {
+void ReedVoice::start(const NoteOn&, const StartInfo& s) {
   released = false;
   t = 0;
   // Low reeds take longer to speak (about 60 ms at the bottom, 8 ms at the top).
-  const float hz = dsp::mtof(n.note);
+  const float hz = dsp::mtof(s.pitch);
   tau = std::clamp(0.02f * std::sqrt(220.f / hz), 0.004f, 0.03f);
   if (!s.sounding) { osc.reset(rng().uniform()); tone.reset(); level = 0; }
 }

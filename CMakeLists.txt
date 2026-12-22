@@ -23,6 +23,7 @@ add_library(synthkit_core STATIC
   core/src/error.cpp
   core/src/json.cpp
   core/src/params.cpp
+  core/src/scale.cpp
   core/src/engine.cpp
   core/src/multi.cpp
   core/src/modulation.cpp

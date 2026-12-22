@@ -1,5 +1,5 @@
 {
-  "patch": "glide-lead",
+  "patch": "tests/sounds/glide-lead.json",
   "params": {
     "arp.on": 2,
     "arp.keyLevel": 0,
