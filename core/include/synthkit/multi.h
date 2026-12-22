@@ -189,6 +189,11 @@ class Multi {
   // Any thread; not saved with the multi. Off by default.
   void setMetronome(const MetronomeSettings& settings);
   MetronomeSettings metronome() const;
+  // The click apart from the sound, for an adapter that records the output
+  // (API.md §7): process() then writes it to these (its `frames` long, zeros
+  // when there's no click) instead of mixing it in. Call between process()
+  // calls; nullptr, the default, mixes it in ahead of the safety limiter.
+  void setClickOutput(float* left, float* right);
 
   // The layout. Safe to change while playing: the audio thread picks the new
   // one up at the next block. A note keeps going to the parts it started on

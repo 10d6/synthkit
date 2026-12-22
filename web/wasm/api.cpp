@@ -29,6 +29,8 @@ int gPart = 0;
 std::string gStr;
 std::vector<sk::MidiEvent> gEvents;
 std::vector<float> gL, gR;
+std::vector<float> gClickL, gClickR;   // the metronome apart from the sound (sk_separate_click)
+bool gClickApart = false;
 float gStats[8] = {};
 float gPartPeaks[sk::kMaxParts] = {};
 // Mod meters, sized once in sk_init so reading them on the audio thread doesn't allocate.
@@ -215,6 +217,12 @@ SK_EXPORT(sk_info) const char* sk_info() {
 SK_EXPORT(sk_prepare) void sk_prepare(double sampleRate, int maxBlock) {
   gL.assign(static_cast<std::size_t>(maxBlock), 0.f);
   gR.assign(static_cast<std::size_t>(maxBlock), 0.f);
+  gClickL.assign(static_cast<std::size_t>(maxBlock), 0.f);
+  gClickR.assign(static_cast<std::size_t>(maxBlock), 0.f);
+  float* cl = gClickApart ? gClickL.data() : nullptr;
+  float* cr = gClickApart ? gClickR.data() : nullptr;
+  if (gMulti) gMulti->setClickOutput(cl, cr);
+  else gEngine->setClickOutput(cl, cr);
   if (gMulti) gMulti->prepare(sampleRate, maxBlock);
   else gEngine->prepare(sampleRate, maxBlock);
 }
@@ -412,6 +420,12 @@ SK_EXPORT(sk_set_metronome) void sk_set_metronome(int on, int sound, float volum
   if (gMulti) gMulti->setMetronome(m);
   else gEngine->setMetronome(m);
 }
+
+// The metronome's click in sk_click_left/right instead of the output, so a
+// recording can leave it out (the page's Record). Before sk_prepare.
+SK_EXPORT(sk_separate_click) void sk_separate_click(int on) { gClickApart = on != 0; }
+SK_EXPORT(sk_click_left) float* sk_click_left() { return gClickL.data(); }
+SK_EXPORT(sk_click_right) float* sk_click_right() { return gClickR.data(); }
 
 // Diagnostics (API.md §10a): the engine's recent events and counts, as JSON.
 // A Multi's is {"parts": [...]}; a plain engine's is put in the same form.

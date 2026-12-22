@@ -22,6 +22,8 @@ class Audio {
     this.onLog = null;
     this.onMessages = null;   // ([[index, values], …]) from the synth
     this.onParams = null;     // ([[index, value], …]) parameters the engine moved
+    this.onRecord = null;     // (message) from a take being recorded (recorder.js)
+    this.onSend = null;       // (message) about to go to the synth (recorder.js)
     this.starting = null;
   }
 
@@ -41,9 +43,10 @@ class Audio {
       await this.ctx.audioWorklet.addModule(skWorkletUrl());
       this.node = new AudioWorkletNode(this.ctx, "synthkit", {
         numberOfInputs: 0,
-        numberOfOutputs: 1,
-        outputChannelCount: [2],
+        numberOfOutputs: 2,   // the sound, and the metronome (so Record can leave it out)
+        outputChannelCount: [2, 2],
         processorOptions: {
+          separateClick: true,
           wasm: this.wasm.slice().buffer,
           // A multi carries every part's patch; otherwise the one patch.
           patch: model.multi ? undefined : JSON.stringify(model.savePatch()),
@@ -58,11 +61,13 @@ class Audio {
         if (m.t === "meter" && this.onMeter) this.onMeter(m);
         else if (m.t === "msgs" && this.onMessages) this.onMessages(m.list);
         else if (m.t === "params" && this.onParams) this.onParams(m.changes);
+        else if (m.t === "rec") { if (this.onRecord) this.onRecord(m); }
         else if (m.t === "diag") this.diagReply(m);
         else if (m.t === "log") { console.error("[synth]", m.msg); if (this.onLog) this.onLog(m.msg); }
       };
       this.node.onprocessorerror = () => { if (this.onLog) this.onLog("The synth stopped with an error. Reload the page to restart it."); };
-      this.node.connect(this.ctx.destination);
+      this.node.connect(this.ctx.destination, 0);
+      this.node.connect(this.ctx.destination, 1);
       if (this.ctx.state !== "running") await this.ctx.resume();
     })();
     this.starting = attempt.catch((err) => {
@@ -76,7 +81,11 @@ class Audio {
     return this.starting;
   }
 
-  send(msg) { if (this.node) this.node.port.postMessage(msg); }
+  send(msg) {
+    if (!this.node) return;
+    if (this.onSend) this.onSend(msg);
+    this.node.port.postMessage(msg);
+  }
   midi(bytes) { this.send({ t: "midi", d: bytes }); }
 
   // Diagnostics (API.md §10a): the engine's recent events and counts, or

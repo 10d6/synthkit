@@ -364,9 +364,9 @@ button, input, select { font: inherit; color: inherit; }
 .kb-main { flex: 1; min-width: 0; }
 .kb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-bottom: 8px; }
 .kb-octave { display: flex; align-items: center; gap: 6px; }
-.kb-spacer { flex: 1; }
+.kb-spacer { flex: 0; }
 .kb-range { font-variant-numeric: tabular-nums; min-width: 5.5em; text-align: center; font-weight: 600; }
-.kb-hint { color: var(--ink-soft); font-size: 12px; flex: 1 1 14rem; }
+.kb-hint { color: var(--ink-soft); font-size: 12px; flex: 1 1 8.5rem; text-align: right; }
 .kb-vel { color: var(--ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 .keys { --black-w: min(2.2%, 20px); position: relative; height: 112px; touch-action: none; user-select: none; }
 .key { position: absolute; top: 0; cursor: pointer; }
@@ -977,3 +977,22 @@ button, input, select { font: inherit; color: inherit; }
 .metro-volume { flex: 1; accent-color: var(--accent); }
 .metro-db { width: 46px; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--ink-soft); }
 .metro-hint { color: var(--ink-soft); font-size: 12px; }
+
+/* Record and its takes (PAGE.md §9), beside Play. */
+.rec { display: inline-flex; align-items: center; gap: 2px; }
+.rec-btn { display: inline-flex; align-items: center; gap: 6px; min-width: 88px; }
+.rec-label { font-variant-numeric: tabular-nums; }
+.rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--error); flex: none; }
+.rec-btn.is-on { background: #b3261e; border-color: #b3261e; color: #fff; }
+.rec-btn.is-on .rec-dot { background: #fff; border-radius: 2px; }
+.rec-btn.is-finishing { border-color: var(--error); }
+.rec-pop { width: min(390px, calc(100vw - 16px)); padding: 4px 12px; }
+.rec-take { padding: 10px 0; }
+.rec-take + .rec-take { border-top: 1px solid var(--edge); }
+.rec-head { display: flex; align-items: center; gap: 10px; }
+.rec-what { min-width: 0; flex: 1; }
+.rec-name { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.rec-info, .rec-note { color: var(--ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rec-note { margin: 8px 0 0; }
+.rec-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.rec-gap { flex: 1; }

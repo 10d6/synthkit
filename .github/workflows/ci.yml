@@ -126,6 +126,8 @@ jobs:
           python3 web/test/compare.py web-test/multi/web-render-multi-linked.f32 web-test/multi/native-linked.wav
           ./build/examples/basic/basic_render examples/basic/tests/multi-melody.json --block 128 --out web-test/multi/native-melody.wav
           python3 web/test/compare.py web-test/multi/web-render-multi-melody.f32 web-test/multi/native-melody.wav
+      - name: Recording (the WAV and MIDI files a take makes)
+        run: node web/test/record-test.cjs build-web/web/basic.html web-test/record
       - name: A synth's own page (examples/reed), compared with native
         run: |
           node web/test/page-test.cjs build-web/web/reed.html web-test/reed

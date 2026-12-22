@@ -21,6 +21,8 @@ class SynthkitProcessor extends AudioWorkletProcessor {
     for (const [id, json] of Object.entries(o.custom || {})) this.w.withStrings([id, json], (a, b) => this.x.sk_set_custom(a, b));
     this.part = this.x.sk_select_part(o.part || 0);   // the part edits go to (a multi's selected part)
     this.block = 128;
+    this.click = !!o.separateClick;   // the metronome on its own output, so a recording leaves it out
+    this.x.sk_separate_click(this.click ? 1 : 0);
     this.x.sk_prepare(sampleRate, this.block);
     // The metronome (API.md §7), for offline renders; live, the page sends it.
     const mt = o.metronome;
@@ -46,6 +48,7 @@ class SynthkitProcessor extends AudioWorkletProcessor {
     this.meterEvery = Math.round(sampleRate / 30);
     this.sinceMeter = 0;
     this.meters = o.meters !== false;
+    this.tap = new SkRecorderTap((m, move) => this.port.postMessage(m, move), sampleRate);   // recorder-worklet.js
     this.port.onmessage = (e) => this.onMessage(e.data);
   }
 
@@ -86,8 +89,9 @@ class SynthkitProcessor extends AudioWorkletProcessor {
         x.sk_message_to(m.to !== undefined ? m.to : this.part, m.i, Math.min(4, v.length), v[0] || 0, v[1] || 0, v[2] || 0, v[3] || 0);
         break;
       }
-      case "allOff": x.sk_all_notes_off(); break;
-      case "panic": x.sk_panic(); break;
+      case "allOff": x.sk_all_notes_off(); this.tap.letGo(this.pos); break;
+      case "panic": x.sk_panic(); this.tap.panic(this.pos); break;
+      case "rec": this.tap.request(m.cmd); break;
       case "fxBypass": x.sk_set_fx_bypass(m.on ? 1 : 0); break;
       case "metronome": x.sk_set_metronome(m.on ? 1 : 0, m.sound | 0, +m.volume || 0, m.accent ? 1 : 0); break;
       // Diagnostics (API.md §10a): between blocks, so the engine is idle.
@@ -101,7 +105,9 @@ class SynthkitProcessor extends AudioWorkletProcessor {
     const n = L.length;
     const x = this.x;
     const sched = this.schedule;
-    for (const d of this.queue) x.sk_midi(0, d[0], d[1] | 0, d[2] | 0);
+    const click = this.click && outputs[1] && outputs[1].length > 1 ? outputs[1] : null;
+    this.tap.before(this.pos, { bpm: this.bpm, num: this.num, den: this.den, playing: this.playing, beat: this.beat });
+    for (const d of this.queue) { this.tap.midi(this.pos, d); x.sk_midi(0, d[0], d[1] | 0, d[2] | 0); }
     this.queue.length = 0;
     // Offline renders may schedule messages ({sample, m: [index, values]})
     // and the FX bypass ({sample, b}); the block is split at each, as the
@@ -130,6 +136,10 @@ class SynthkitProcessor extends AudioWorkletProcessor {
       const buf = this.x.memory.buffer;
       L.set(new Float32Array(buf, x.sk_left(), len), done);
       if (R !== L) R.set(new Float32Array(buf, x.sk_right(), len), done);
+      if (click) {
+        click[0].set(new Float32Array(buf, x.sk_click_left(), len), done);
+        click[1].set(new Float32Array(buf, x.sk_click_right(), len), done);
+      }
       if (this.playing) {
         this.beat += (len / sampleRate) * (this.bpm / 60);
         if (this.clockCorr !== 0) {
@@ -141,6 +151,7 @@ class SynthkitProcessor extends AudioWorkletProcessor {
       }
       done = end;
     }
+    this.tap.after(this.pos, L, R, n);
     this.pos += n;
     const l = L, r = R;
 

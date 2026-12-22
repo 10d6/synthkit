@@ -344,6 +344,7 @@ class App {
     this.beats = h("div", { class: "beats", "aria-hidden": "true" });
     this.buildBeats();
     this.metronome = new Metronome(this);   // beside Play (API.md §7)
+    this.recorder = this.host ? null : new Recorder(this);   // beside Play (recorder.js); a DAW records the plugin
 
     this.scope = h("canvas", { class: "scope", width: 240, height: 64, "aria-label": "Output waveform", role: "img" });
     this.levelFill = h("div", { class: "level-fill" });
@@ -408,7 +409,10 @@ class App {
     // Playing controls (tempo, MIDI) live with the keyboard. In the plugin the
     // DAW sets the tempo, so they become a readout.
     if (this.host) this.keyboard.addToBar(this.tempoEl());
-    else this.keyboard.addToBar(this.tempoEl(), this.midi.root);
+    else {
+      this.keyboard.addToBar(this.tempoEl(), this.midi.root);
+      this.play.after(this.recorder.place());
+    }
     // The sound menu (filter, list, Save, More) and undo sit beside the synth's
     // name; the sound's own controls are on its tab, in the rack (rack.js).
     // Beside the output, the spectrum analyser's button (spectrum.js): it
@@ -421,7 +425,7 @@ class App {
       h("div", { class: "sound-menu" }, (this.sound || this.presets).root, this.undoEl),
       this.outputEl,
       this.spectrum.btn,
-      h("div", { class: "top-actions" }, this.hasEffects() ? this.bypassBtn : null, this.panicEl, this.prefsBtn, this.themeBtn));
+      h("div", { class: "top-actions" }, this.recorder && this.layout.keyboard === false ? this.recorder.place() : null, this.hasEffects() ? this.bypassBtn : null, this.panicEl, this.prefsBtn, this.themeBtn));
   }
 
   buildBeats() {
