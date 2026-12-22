@@ -463,6 +463,8 @@ struct Core {
   // The metronome (API.md §7): off unless an adapter turns it on for this engine.
   Metronome metronome;
   std::vector<float> clickL, clickR;
+  float* clickOutL = nullptr;   // setClickOutput: the click apart from the sound
+  float* clickOutR = nullptr;
   std::atomic<bool> ksMark{true};   // mark keyswitch keys as they come in (a Multi's router does it instead)
   std::vector<MidiEvent> ksEv;      // keyswitches set aside while the arpeggiator runs
   bool isKeyswitch(const MidiEvent& e) const {
@@ -739,6 +741,8 @@ struct Core {
     ScopedNoDenormals nd;
     epoch.blocks.fetch_add(1, std::memory_order_acq_rel);
     if (sends) for (int c = 0; c < 2; ++c) std::memset(sends[c], 0, sizeof(float) * static_cast<std::size_t>(total));
+    if (clickOutL) std::memset(clickOutL, 0, sizeof(float) * static_cast<std::size_t>(total));
+    if (clickOutR) std::memset(clickOutR, 0, sizeof(float) * static_cast<std::size_t>(total));
     if (!prepared) {
       for (int c = 0; c < nOut; ++c) std::memset(outs[c], 0, sizeof(float) * static_cast<std::size_t>(total));
       return;
@@ -1131,7 +1135,15 @@ struct Core {
     Ramp panL{side(pan0, false), side(pan1, false), len}, panR{side(pan0, true), side(pan1, true), len};
     float peak = 0;
     const bool limit = limiterOn.load(std::memory_order_relaxed);
-    const bool clicks = metronome.render(clickL.data(), clickR.data(), len, transport, spb);
+    bool clicks = metronome.render(clickL.data(), clickR.data(), len, transport, spb);
+    if (clickOutL && clickOutR) {   // apart from the sound (setClickOutput)
+      if (clicks)
+        for (int i = 0; i < len; ++i) {
+          clickOutL[blockOffset + pos + i] = clickL[static_cast<std::size_t>(i)];
+          clickOutR[blockOffset + pos + i] = clickR[static_cast<std::size_t>(i)];
+        }
+      clicks = false;
+    }
     if (sendOut) {
       // The part's send (API.md §5b): the synth's own (ctx.send()) or its
       // output, through the same master and pan, so the send is post-fader.
@@ -2122,6 +2134,7 @@ void Engine::setMultiKey(int scale, int scaleKey) { core_->multiScale = scale; c
 void Engine::allNotesOff() { core_->reqAllOff.store(1); }
 void Engine::setMetronome(const MetronomeSettings& s) { core_->metronome.set(s); }
 MetronomeSettings Engine::metronome() const { return core_->metronome.get(); }
+void Engine::setClickOutput(float* left, float* right) { core_->clickOutL = left; core_->clickOutR = right; }
 void Engine::setLimiterEnabled(bool on) { core_->limiterOn.store(on, std::memory_order_relaxed); }
 void Engine::setKeyswitchMarking(bool on) { core_->ksMark.store(on, std::memory_order_relaxed); }
 void Engine::advanceClock(int frames, const HostTransport& transport) { core_->advanceClock(frames, transport); }

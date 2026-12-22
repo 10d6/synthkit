@@ -118,6 +118,11 @@ class Engine {
   // default; a Multi's parts leave it off (the Multi has its own).
   void setMetronome(const MetronomeSettings& settings);
   MetronomeSettings metronome() const;
+  // The click apart from the sound, for an adapter that records the output
+  // (API.md §7): process() then writes it to these (its `frames` long, zeros
+  // when there's no click) instead of mixing it in. Call between process()
+  // calls; nullptr, the default, mixes it in ahead of the safety limiter.
+  void setClickOutput(float* left, float* right);
   void process(float* const* outs, int numOutputs, int frames,
                const MidiEvent* events, int numEvents, const HostTransport& transport,
                float* const* sends);

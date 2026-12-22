@@ -1636,7 +1636,9 @@ whatever makes the output, `Engine::setMetronome` or `Multi::setMetronome`
 (any thread; a Multi's parts never click). The click is added after the
 master and the level meters and before the safety limiter, so it can't clip
 and the meters show the sound alone. The page's controls for it are in
-PAGE.md §9. A render scenario turns it on with `"metronome"` (§10).
+PAGE.md §9. `setClickOutput(left, right)` on the same object keeps the click
+out of the sound, in buffers of its own: the browser plays it that way, so a
+recording doesn't have it (and it isn't limited with the sound there). A render scenario turns it on with `"metronome"` (§10).
 
 Synced values use `sk::Division`: `Division::Whole`, `Half`, `Quarter`,
 `Eighth`, `Sixteenth`, `ThirtySecond` and `Bar`, with `.triplet()` and

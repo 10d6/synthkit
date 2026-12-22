@@ -3002,6 +3002,60 @@ TEST(metronome_in_multi_clicks_once) {
   CHECK(!r.m->part(0).metronome().on && !r.m->part(1).metronome().on);
 }
 
+// setClickOutput: the click goes to its own buffers, on the beat, and the
+// output is exactly what it is with the metronome off, at any block size.
+TEST(metronome_click_apart_from_the_sound) {
+  auto play = [](Harness& h, int block, bool click, bool apart, std::vector<float>& clicks) {
+    MetronomeSettings ms;
+    ms.on = click;
+    ms.volumeDb = 0;
+    h.eng->setMetronome(ms);
+    h.ht.playing = true;
+    h.ht.bpm = 120;
+    std::vector<float> l(static_cast<std::size_t>(block)), r(l), out;
+    if (apart) h.eng->setClickOutput(l.data(), r.data());
+    std::vector<std::pair<long, MidiEvent>> on, nothing;
+    on.emplace_back(0, NoteOn{60, 0.8f});
+    for (long at = 0; at < 60000; at += block) {
+      const auto x = h.run(block, at == 0 ? on : nothing, block);
+      out.insert(out.end(), x.begin(), x.end());
+      clicks.insert(clicks.end(), l.begin(), l.end());
+    }
+    h.eng->setClickOutput(nullptr, nullptr);
+    return out;
+  };
+  for (int block : {256, 37, 700}) {   // 700: more than the engine's own block
+    std::vector<float> none, clicks, mixed;
+    Harness a(256), b(256), c(256);
+    const auto off = play(a, block, false, false, none);
+    const auto apart = play(b, block, true, true, clicks);
+    const auto in = play(c, block, true, false, mixed);
+    CHECK(off == apart);
+    CHECK(off != in);
+    const auto on = clickOnsets(clicks);
+    CHECK(on.size() == 3);
+    for (std::size_t k = 0; k < on.size(); ++k) CHECK(std::labs(on[k] - static_cast<long>(k) * 24000) <= 1);
+  }
+  // A Multi the same.
+  {
+    MetronomeSettings ms;
+    ms.on = true;
+    std::vector<float> l(256), r(256), x, clicks;
+    MultiRig rig(1);
+    rig.m->setMetronome(ms);
+    rig.m->setClickOutput(l.data(), r.data());
+    rig.ht.playing = true;
+    for (long at = 0; at < 30000; at += 256) {
+      rig.ht.beat = at / 48000.0 * 2.0;
+      const auto part = rig.run(256);
+      x.insert(x.end(), part.begin(), part.end());
+      clicks.insert(clicks.end(), l.begin(), l.end());
+    }
+    CHECK(clickOnsets(x).empty());
+    CHECK(clickOnsets(clicks).size() == 2);
+  }
+}
+
 // sk.counter's chooser: consonances on its side, in the key, no parallel 5ths
 // or octaves, and mostly contrary or oblique motion against a moving line.
 TEST(counter_step_rules) {

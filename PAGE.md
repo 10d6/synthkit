@@ -16,7 +16,7 @@ own page (API.md §9a) shows whichever of these parts it mounts.
 6. [Panels and controls](#6-panels-and-controls)
 7. [Undo, unsaved changes and preferences](#7-undo-unsaved-changes-and-preferences)
 8. [The keyboard, wheels, pedals and knobs](#8-the-keyboard-wheels-pedals-and-knobs)
-9. [Tempo and the metronome](#9-tempo-and-the-metronome)
+9. [Tempo, the metronome and recording](#9-tempo-the-metronome-and-recording)
 10. [Editors: piano roll, shapes, EQ](#10-editors-piano-roll-shapes-eq)
 11. [Diagnostics](#11-diagnostics)
 12. [In the plugin window](#12-in-the-plugin-window)
@@ -361,7 +361,7 @@ wheel, so a CC can be mapped without any hardware. The wheels, pedals and
 aftertouch knob also follow MIDI that comes in from a controller. In the
 plugin they play through the plugin, but the DAW doesn't record them.
 
-## 9. Tempo and the metronome
+## 9. Tempo, the metronome and recording
 
 The tempo bar has Play, BPM and the time signature, and *MIDI clock* (next to
 the time signature) follows incoming MIDI clock: start, stop, continue and song
@@ -374,6 +374,42 @@ and accent. It clicks on the meter's beats (each quarter in x/4, each eighth in
 x/8), with the bar's first beat accented. It isn't part of any sound. In the
 plugin it follows the DAW's transport and clicks only while the window is
 open.
+
+**Recording** (browser only; in the plugin, the DAW records). *Record*, beside
+Play, or Shift+R records what you play until you press it again: the button
+shows the time. The notes end there, and the take goes on until the sound has
+faded (at most 10 seconds; the button says *Finishing*). Pressing it again, or
+playing a new note, ends it at once. A synth without the keyboard bar has the
+button in the header; a synth's own page doesn't have it yet.
+
+Each take is three files with one name (the sound's, the date and time, and
+the tempo):
+
+- **WAV**: what you heard, without the metronome. Stereo, 24-bit, at the
+  browser's sample rate.
+- **MIDI**: the notes with their press and release velocity, pedals, wheels,
+  controllers and aftertouch, and the tempo and time signature, a track per
+  MIDI channel used. Every note is closed. What was held when the take began
+  is there from its start.
+- **Sound**: the preset or multi as the take's first note met it, as *Export*
+  writes it.
+
+The WAV and the MIDI start together. With the tempo clock running that's on
+the bar line at or before Record, so both sit on a DAW's grid (the WAV is
+silent up to where you pressed it); started after Record but before the first
+note, the clock's start is bar 1. With the clock stopped they start at the
+first note, or at once if something is already sounding.
+
+The takes are listed, newest first, under the ▾ that appears beside Record:
+listen, *Save all*, *WAV*, *MIDI*, *Sound* and *Discard*. They're kept in
+memory only, 20 minutes in all: save the ones you want before closing the page
+(it asks first if there are unsaved ones). With 20 minutes used, recording
+stops; no take is dropped to make room.
+
+What the MIDI doesn't have: moves of the page's controls and of controls
+that are MIDI-learned (they're in the WAV; the take says so), and the notes
+the arpeggiator and sequencer make (it has the keys you held, and the same
+synth and sound play the pattern from them).
 
 ## 10. Editors: piano roll, shapes, EQ
 
@@ -434,8 +470,8 @@ browser. Send it with a description of what went wrong. What's in it: API.md
 The plugin's window is this page, including a synth's own page. The
 differences:
 
-- The tempo area shows the DAW's tempo and time signature: no Play button, no
-  Web MIDI, no MIDI learn (map controllers with the DAW's own MIDI mapping).
+- The tempo area shows the DAW's tempo and time signature: no Play or Record
+  button, no Web MIDI, no MIDI learn (map controllers with the DAW's own MIDI mapping).
 - The on-screen keyboard plays through the plugin; meters and modulation rings
   show the plugin's output.
 - Export and Import use the system's file dialogs.
@@ -451,6 +487,7 @@ differences:
 | The sound (every setting, the matrix, shapes, patterns) | the session, restored on return | the DAW project |
 | Your presets and multis | this browser's storage | the synth's settings file |
 | Theme, Preferences, diagnostics on/off, the metronome | this browser, shared by every synthkit synth on the site | the synth's settings file |
+| Recorded takes (§9) | nowhere: gone when the page closes, unless saved | – |
 | Spectrum pinned (`synthkit:spectrumPinned`), the EQ's spectrum (`synthkit:eqSpectrum`) | this browser | the synth's settings file |
 | Per synth: chosen tabs, folded panels, Advanced switches, the keyboard's knob choices, the preset filter, a page's own settings (`sk.store`) | this browser | the synth's settings file |
 

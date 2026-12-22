@@ -21,7 +21,7 @@ SHELL = os.path.join(HERE, "shell")
 
 # Page scripts, concatenated in this order into one module script.
 PAGE_JS = ["wasi.js", "model.js", "history.js", "audio.js", "host.js", "controls.js", "dialog.js", "panels.js",
-           "reset.js", "modulation.js", "arp.js", "presets.js", "controllers.js", "keyboard.js", "midi.js", "clock.js", "multi.js", "bus.js", "links.js", "eq.js", "rack.js", "sound.js", "diagnostics.js", "spectrum.js", "metronome.js", "app.js"]
+           "reset.js", "modulation.js", "arp.js", "presets.js", "controllers.js", "keyboard.js", "midi.js", "clock.js", "multi.js", "bus.js", "links.js", "eq.js", "rack.js", "sound.js", "diagnostics.js", "spectrum.js", "metronome.js", "recorder.js", "app.js"]
 
 
 def read(path):
@@ -172,7 +172,7 @@ def main():
         sys.exit("pack.py: " + str(e))
     page_html = read(os.path.join(ui, "page.html")) if os.path.exists(os.path.join(ui, "page.html")) else ""
     synth_css = read(os.path.join(ui, "style.css")) if os.path.exists(os.path.join(ui, "style.css")) else ""
-    worklet = read(os.path.join(SHELL, "js", "wasi.js")) + "\n" + read(os.path.join(SHELL, "worklet.js"))
+    worklet = read(os.path.join(SHELL, "js", "wasi.js")) + "\n" + read(os.path.join(SHELL, "recorder-worklet.js")) + "\n" + read(os.path.join(SHELL, "worklet.js"))
     data = {"wasm": wasm, "layout": layout}
 
     html = read(os.path.join(SHELL, "template.html"))

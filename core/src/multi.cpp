@@ -415,6 +415,8 @@ struct Multi::Impl {
   // The metronome (API.md §7): the multi's own; its parts never click.
   Metronome metronome;
   std::vector<float> clickL, clickR;
+  float* clickOutL = nullptr;   // setClickOutput: the click apart from the sound
+  float* clickOutR = nullptr;
   // The multi's EQ, on the mix (parts and bus) before the master level: an
   // insert, faded in and out (its power and the A/B bypass).
   dsp::Eq eq;
@@ -787,6 +789,8 @@ bool Multi::fxBypass() const { return impl_->fxBypass.load(std::memory_order_rel
 
 void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* ev, int nEv, const HostTransport& host) {
   Impl& m = *impl_;
+  if (m.clickOutL) std::memset(m.clickOutL, 0, sizeof(float) * static_cast<std::size_t>(frames));
+  if (m.clickOutR) std::memset(m.clickOutR, 0, sizeof(float) * static_cast<std::size_t>(frames));
   if (!m.prepared) {
     for (int c = 0; c < nOut; ++c) std::memset(outs[c], 0, sizeof(float) * static_cast<std::size_t>(frames));
     return;
@@ -898,7 +902,15 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
     tp.beat = t.beat;
     const double bpb = tp.beatsPerBar();
     tp.barStart = t.barStart + std::floor((t.beat - t.barStart) / bpb + 1e-9) * bpb;
-    const bool clicks = m.metronome.render(m.clickL.data(), m.clickR.data(), n, tp, m.sr * 60.0 / bpm);
+    bool clicks = m.metronome.render(m.clickL.data(), m.clickR.data(), n, tp, m.sr * 60.0 / bpm);
+    if (m.clickOutL && m.clickOutR) {   // apart from the sound (setClickOutput)
+      if (clicks)
+        for (int i = 0; i < n; ++i) {
+          m.clickOutL[done + i] = m.clickL[static_cast<std::size_t>(i)];
+          m.clickOutR[done + i] = m.clickR[static_cast<std::size_t>(i)];
+        }
+      clicks = false;
+    }
     for (int i = 0; i < n; ++i) {
       float l = m.mixL[static_cast<std::size_t>(i)], r = m.mixR[static_cast<std::size_t>(i)];
       if (!masterUnity) {
@@ -935,6 +947,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
 
 void Multi::setMetronome(const MetronomeSettings& s) { impl_->metronome.set(s); }
 MetronomeSettings Multi::metronome() const { return impl_->metronome.get(); }
+void Multi::setClickOutput(float* left, float* right) { impl_->clickOutL = left; impl_->clickOutR = right; }
 
 void Multi::takePartPeaks(float* peaks, int count) {
   Impl& m = *impl_;

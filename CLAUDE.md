@@ -68,7 +68,8 @@ core/src/
   params.cpp, json.cpp, error.cpp, make_engine.cpp
 
 web/wasm/                C API exported to JavaScript
-web/shell/               the page: template.html, style.css, worklet.js, js/:
+web/shell/               the page: template.html, style.css, worklet.js,
+                         recorder-worklet.js (stamps a take's audio and MIDI), js/:
   app.js                   boot, header, the bridge for a synth's own page (§9a)
   model.js, audio.js, host.js (plugin bridge), wasi.js
   controls.js, panels.js, modulation.js, reset.js, history.js (undo), dialog.js
@@ -77,13 +78,15 @@ web/shell/               the page: template.html, style.css, worklet.js, js/:
   rack.js                  the rack: a voice's row and strip, voice tabs, Add voice, popovers, meters
   multi.js, bus.js, eq.js, links.js   Layers and splits; the Room; the EQ; Link and the Linked bar
   keyboard.js, controllers.js, midi.js, clock.js, metronome.js
+  recorder.js              Record and its takes (WAV, MIDI, sound)
   spectrum.js, diagnostics.js
 web/pack.py              inlines everything into one <synth>.html (and joins a
                          synth's ui/page.js modules into one scope)
 web/test/                headless Chromium: browser-test.cjs (the page),
                          plugin-ui-test.cjs (the page in plugin mode),
                          multi-test.cjs (sound menu, rack, zones), page-test.cjs
-                         (a synth's own page), webaudio-parity.cjs,
+                         (a synth's own page), record-test.cjs (recording),
+                         webaudio-parity.cjs,
                          bench-web.cjs (browser speed); compare.py (browser vs native)
 
 plugin/                  JUCE adapter: Processor (engine, params, state,
@@ -163,6 +166,7 @@ node web/test/plugin-ui-test.cjs build-web/web/basic.html build-web/test   # the
 node web/test/multi-test.cjs build-web/web/basic.html build-web/test/multi examples/basic/tests/multi-split.json   # sound menu, rack, zones
 ./build/examples/basic/basic_render examples/basic/tests/multi-split.json --block 128 --out build-web/test/multi/native.wav
 python3 web/test/compare.py build-web/test/multi/web-render.f32 build-web/test/multi/native.wav
+node web/test/record-test.cjs build-web/web/basic.html build-web/test/record   # recording: the WAV and MIDI files
 node web/test/bench-web.cjs build-web/web/basic.html examples/basic/tests/demo-pump.json   # browser speed
 ```
 
@@ -260,7 +264,7 @@ publishes `main` at https://10d6.github.io/synthkit/ and each PR at
 `/pr/<number>/` (with examples/reed at `…/reed.html`), and comments the link
 on the PR. On every PR: Linux build + tests (release and sanitizers, both
 examples' `--check` and `tools/stress.py`), the browser build, the kit's page,
-plugin-mode and multi tests, the reed's own-page test, browser-vs-native
+plugin-mode, multi and recording tests, the reed's own-page test, browser-vs-native
 comparisons for both examples and several multis, the
 opt-in SIMD browser build (matches native and the plain build bit for bit), and
 the `sk::wa` parity check against Chromium. Plugin
