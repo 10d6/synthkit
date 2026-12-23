@@ -449,6 +449,11 @@ pattern: edit it, save it with the patch.
 **Edit…** changes the notes and leaves the automation (below) alone, except
 that copy and paste take it along and doubling repeats it.
 
+**Held key: on/off**, in the sequencer's piano roll bar (*Key sound* in the Arp /
+Sequencer panel, the same switch), silences the key you hold and leaves its
+sequence playing. It can be switched while you hold it, and is saved with the
+sound; *Key level* sets how loud it is when on.
+
 **Automation** (the sequencer's; what it is: API.md §4b) sits under its piano
 roll, step for step. **Add automation** picks what a curve moves: one control,
 or *Mod source* for several through the Modulation panel (**Add route…** adds
@@ -476,6 +481,15 @@ pattern has its own curves.
   moving with the curve. For pitch it keeps its pitch, unless changed.
 - Right-click a point for its line or to delete it, or anywhere to clear the
   curve.
+
+- **Room to draw:** drag the bar under the curve for a taller one (the page
+  remembers), or press **Expand** to fill the window above the keyboard (Esc or
+  **Shrink** goes back). **Zoom** ↕ and ↔ look closer up and down or in time;
+  Ctrl and the wheel, or a pinch, does ↕ around the pointer, Alt and the wheel
+  ↔. Zoomed in, the wheel scrolls, as does dragging the numbers at the side or
+  the top; **All** shows everything again. Closer in time, points snap to finer
+  parts of a step. The strip along the top numbers the steps and shows where
+  the pattern's notes are; the pitch under the pointer is lit.
 
 While keys play, each one's playhead crosses the strips, the newest brightest.
 A control with a curve on it wears its number, and its ring shows where the

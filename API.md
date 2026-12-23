@@ -798,6 +798,7 @@ arpeggiator or sequencer at all.
 | `arp.rows` | Sequencer: 0 **Semitones**, 1 **Scale steps** (of the scale being played, §4c): what a row counts from each key | Semitones |
 | `arp.seqSync` | Sequencer: 0 **Grid**, 1 **Key** (below) | Key |
 | `arp.quantize`, `arp.quantizeTo` | Sequencer, with Key sync: lock each key's sequence to the nearest increment of `arp.quantizeTo` (the `arp.rate` values, 0 1/1 … 11 1/32) | off, 1/4 |
+| `arp.keyOn` | Sequencer: whether the keys you play sound. Off, a key only runs its sequence; switched while held, it fades in or out | on |
 | `arp.keyLevel`, `arp.seqLevel` | Sequencer: −60 (silent) … +6 dB: the keys you play, and the notes the sequencer adds. The master level applies to both | 0 dB, 0 dB |
 
 `arp.mode`, `arp.octaves` and `arp.sync` are the arpeggiator's; the
@@ -921,7 +922,7 @@ lanes at once (a 17th reuses the oldest released lane, else the oldest).
   they share one voice and glide); the lanes' notes always get voices of
   their own, so they play over the key instead of taking its voice. (The
   arpeggiator's notes do use the single voice: they're the melody.)
-- **Levels:** `arp.keyLevel` scales the keys and `arp.seqLevel` the lanes'
+- **Levels:** `arp.keyOn` silences the keys, `arp.keyLevel` scales the keys and `arp.seqLevel` the lanes'
   notes, only while the sequencer is on.
 - The pattern bank is the sequencer's own (`"sk.seq"`, below), separate from
   the arpeggiator's; `arp.pattern` picks from whichever is in use. Its

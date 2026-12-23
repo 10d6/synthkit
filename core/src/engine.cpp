@@ -334,6 +334,7 @@ struct Slot {
   ModVoice mv;
   bool arp = false;                           // played by the arpeggiator or sequencer
   int arpLane = -1;                           // the sequencer's lane (-1: the arpeggiator)
+  float keyOn = -1;                           // the sequencer's Key sound switch, faded (-1: not started)
   Seq::AutoVoice automation;                  // where it is along the sequencer's automation
   AutoValues autoValues;                      // and what that makes of its parameters
   bool played = false;                        // started by a key from outside (MidiEvent::input), not arp or synth
@@ -1650,6 +1651,15 @@ struct Core {
       auto g = [](float db) { return db <= -59.9f ? 0.f : std::pow(10.f, db / 20.f); };
       seqGain = Ramp{g(vp[p]), g(vv[p]), len};
     }
+    // Key sound off: the held key is silent but still runs its sequence.
+    // Switched while it's held, it fades over about 10 ms.
+    Ramp keyOn{1.f, 1.f, len};
+    if (hasArp && !s.arp) {
+      const float to = arpType() == ArpTypeSeq && store->get(arp.params().keyOn) < 0.5 ? 0.f : 1.f;
+      const float from = s.keyOn < 0 ? to : s.keyOn, most = len / static_cast<float>(0.010 * sr);
+      s.keyOn = from + std::clamp(to - from, -most, most);
+      keyOn = Ramp{from, s.keyOn, len};
+    }
     float peak = 0;
     Ramp noteGain{s.noteGainPrev, s.noteGain, len};
     s.noteGainPrev = s.noteGain;
@@ -1658,7 +1668,7 @@ struct Core {
       float env = amp && !replace ? s.envBuf[0][si] : 1.f;
       if (useArpEnv) env *= s.arpBuf[si];
       if (phrase) env *= phrase[i];
-      float g = gain * level.at(i) * seqGain.at(i) * noteGain.at(i) * env;
+      float g = gain * level.at(i) * seqGain.at(i) * keyOn.at(i) * noteGain.at(i) * env;
       if (s.state == St::Fading) { s.fade = std::max(0.f, s.fade - s.fadeStep); g *= s.fade; }
       float l = scratchL[static_cast<std::size_t>(i)] * g * gl;
       float r = scratchR[static_cast<std::size_t>(i)] * g * gr;
@@ -1724,6 +1734,7 @@ struct Core {
     for (auto& env : s.envs) env.gate(true);
     s.arp = e.arp;
     s.arpLane = e.arpLane;
+    s.keyOn = -1;
     startAutomation(s, e.sample);
     s.played = e.input && !e.arp && e.arpLane < 0;
     if (e.arp) { s.arpEnv.gate(true); startCrossfade(s); }

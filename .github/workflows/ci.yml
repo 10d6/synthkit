@@ -14,9 +14,12 @@ on:
 permissions:
   contents: read
 
+# A PR labelled "windows-only" skips the macOS and Linux jobs (the browser build
+# and its preview still run: the plugin needs the page). Label it before pushing.
 jobs:
   linux:
     name: Linux (${{ matrix.name }})
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'windows-only') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -172,6 +175,7 @@ jobs:
   # native checks, the page in Chromium vs native, and the Linux plugin.
   template:
     name: Template synth
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'windows-only') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -208,16 +212,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows
-            os: windows-2022
-            slug: windows
-          - name: macOS
-            os: macos-15
-            slug: macos
-          - name: Linux
-            os: ubuntu-24.04
-            slug: linux
+        # (As JSON, because an entry of a plain `include` can't be left out by a condition.)
+        include: >-
+          ${{ fromJSON(contains(github.event.pull_request.labels.*.name, 'windows-only')
+            && '[{"name":"Windows","os":"windows-2022","slug":"windows"}]'
+            || '[{"name":"Windows","os":"windows-2022","slug":"windows"},
+                 {"name":"macOS","os":"macos-15","slug":"macos"},
+                 {"name":"Linux","os":"ubuntu-24.04","slug":"linux"}]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7

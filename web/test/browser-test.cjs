@@ -671,15 +671,19 @@ async function main() {
           m.set("arp.on", 2);
           await new Promise((r) => setTimeout(r, 50));
           const r = {
-            controls: shown("arp.rows") && shown("arp.keyLevel") && !shown("arp.mode") && !shown("arp.octaves"),
+            controls: shown("arp.rows") && shown("arp.keyLevel") && shown("arp.keyOn") && shown("arp.keyOn") === !document.querySelector(".arp-key-sound").hidden && !shown("arp.mode") && !shown("arp.octaves"),
             title: document.querySelector(".arp-pattern-panel .panel-title").textContent,
             key: [...document.querySelectorAll(".arp-row-label")].some((e) => e.textContent === "Key"),
             notes: document.querySelectorAll(".arp-note").length === m.custom("sk.seq").patterns[0].notes.length,
           };
+          document.querySelector(".arp-key-sound").click();
+          r.keyOff = m.get("arp.keyOn") === 0 && document.querySelector(".arp-key-sound").textContent === "Held key: off";
+          document.querySelector(".arp-key-sound").click();
+          r.keyOn = m.get("arp.keyOn") === 1;
           m.set("arp.on", 0);
           return r;
         });
-        if (!seqView.controls || seqView.title !== "Sequencer pattern" || !seqView.key || !seqView.notes) fail(`sequencer view: ${JSON.stringify(seqView)}`);
+        if (!seqView.controls || seqView.title !== "Sequencer pattern" || !seqView.key || !seqView.notes || !seqView.keyOff || !seqView.keyOn) fail(`sequencer view: ${JSON.stringify(seqView)}`);
         else pass("sequencer: its own controls, interval rows and pattern bank");
       }
 
@@ -705,7 +709,7 @@ async function main() {
         const spot = async (id, x, v) => {
           await page.locator(`.auto-c${id} .auto-area`).evaluate((e) => e.scrollIntoView({ block: "center" }));
           const b = await page.locator(`.auto-c${id} .auto-svg`).boundingBox();
-          return [b.x + 52 + (x * (b.width - 56)) / 8, b.y + 9 + (1 - v) * (b.height - 18)];
+          return [b.x + 52 + (x * (b.width - 56)) / 8, b.y + 27 + (1 - v) * (b.height - 36)];
         };
         const drag = async (id, from, to, n = 12) => {
           const a = await spot(id, ...from), z = await spot(id, ...to);
@@ -746,6 +750,38 @@ async function main() {
         if (!moved || !kept || bank2.steps !== 16 || bank2.notes.length !== 4 || !same) fail(`automation: after editing notes: moved ${moved}, kept ${kept}, doubled ${same}`);
         else pass("automation: editing notes keeps the curves, and doubling the pattern repeats them");
         await ev(() => window.synthkit.app.history.undo());
+        // Room to draw: a taller curve, zoom, and the whole window.
+        await page.locator(".auto-c1").evaluate((e) => e.scrollIntoView({ block: "center" }));
+        const box = (sel) => page.locator(sel).boundingBox();
+        const h0 = (await box(".auto-c1 .auto-svg")).height, grip = await box(".auto-c1 .auto-grip");
+        await page.mouse.move(grip.x + grip.width / 2, grip.y + 6); await page.mouse.down(); await page.mouse.move(grip.x + grip.width / 2, grip.y + 66, { steps: 4 }); await page.mouse.up();
+        const h1 = (await box(".auto-c1 .auto-svg")).height, kept1 = await ev(() => Number(localStorage.getItem("synthkit:auto-height")));
+        const labels = () => ev(() => [...document.querySelectorAll(".auto-c1 .auto-svg > .arp-row-label")].map((t) => t.textContent));
+        const before = JSON.stringify(await curve(1));
+        await page.locator(".auto-c1 .auto-svg").evaluate((e) => e.scrollIntoView({ block: "center" }));
+        const area = await box(".auto-c1 .auto-svg");
+        await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+        await page.keyboard.down("Control"); for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -100); await page.keyboard.up("Control");
+        for (let i = 0; i < 2; i++) await page.locator('.auto-c1 [data-k="1-zx+"]').click();
+        const view = await ev(() => window.synthkit.app.automation.views.get(1)), rows = await labels();
+        // Zoomed, a point goes where the pointer is: the middle of what's shown.
+        await page.locator('.auto [data-tool="steps"]').click();
+        await page.mouse.click(area.x + 52 + (area.width - 56) / 2, area.y + 27 + (area.height - 36) / 2);
+        const mid = await ev((v) => { const a = window.synthkit.app.automation, x = (v.x0 + v.x1) / 2; return { want: Math.round(((v.v0 + v.v1) / 2 - 0.5) * 24), got: a.evaluate(a.points(1), Math.floor(x) + 0.5) }; }, view);
+        await ev(() => window.synthkit.app.history.undo());
+        await page.locator('.auto-c1 [data-k="1-zall"]').click();
+        const all = await ev(() => window.synthkit.app.automation.views.size === 0);
+        if (Math.abs(h1 - h0 - 60) > 2 || kept1 !== Math.round(h1) || !(view.v1 - view.v0 < 0.4) || !(view.x1 - view.x0 < 5) || !rows.includes("+1 st") || mid.want !== mid.got || !all || JSON.stringify(await curve(1)) !== before)
+          fail(`automation: zoom ${JSON.stringify({ h0, h1, kept1, view, rows, mid, all })}`);
+        else pass("automation: the curve can be made taller and zoomed, and draws where the pointer is");
+        await page.locator(".auto-c1 button", { hasText: "Expand" }).click();
+        await wait(150);
+        const big = await ev(() => { const r = document.querySelector(".auto-c1 .auto-svg").getBoundingClientRect(), k = document.querySelector(".keyboard").getBoundingClientRect(); return { w: r.width / innerWidth, h: r.height, clear: r.bottom <= k.top + 1 }; });
+        await page.screenshot({ path: path.join(outDir, "automation-expanded.png") });
+        await page.locator(".auto-c1 .auto-area").focus(); await page.keyboard.press("Escape");
+        const small = await ev(() => !document.querySelector(".auto.is-expanded"));
+        if (big.w < 0.9 || !(big.h > 200) || !big.clear || !small) fail(`automation: expand ${JSON.stringify(big)}, back ${small}`);
+        else pass("automation: Expand fills the window above the keyboard, Esc goes back");
         // Set and Add of a control; the engine follows the same curve as the page draws.
         await page.locator(".auto-c1").evaluate((e) => e.scrollIntoView({ block: "center" }));
         await pick("cutoff");

@@ -130,6 +130,7 @@ void Arp::addParams(ParamBuilder& b) {
   P.rows = b.count(); b.addKit("arp.rows").name("Seq Rows").choices({"Semitones", "Scale steps"}).group(g);
   P.keyLevel = b.count(); b.addKit("arp.keyLevel").name("Seq Key Level").range(-60, 6).def(0).unit("dB").modulatable().group(g);
   P.seqLevel = b.count(); b.addKit("arp.seqLevel").name("Seq Level").range(-60, 6).def(0).unit("dB").modulatable().group(g);
+  P.keyOn = b.count(); b.addKit("arp.keyOn").name("Seq Key Sound").toggle().def(1).group(g);
   P.seqSync = b.count(); b.addKit("arp.seqSync").name("Seq Sync").choices({"Grid", "Key"}).def(ArpSyncKey).group(g);
   P.quantize = b.count(); b.addKit("arp.quantize").name("Seq Quantize").toggle().def(0).group(g);
   P.quantizeTo = b.count(); b.addKit("arp.quantizeTo").name("Seq Quantize To").choices(arpRateNames()).def(3).group(g);   // 1/4

@@ -4,7 +4,8 @@
 // "sk.seq".auto; its curves with each pattern, under patterns[i].auto[id]:
 // points [x, y, line, bend], x in steps, y in the control's own units.
 
-const SK_AUTO = { max: 4, maxPoints: 256, maxLen: 64, line: 0, step: 1, scurve: 2, ease: 0.45 };
+const SK_AUTO = { max: 4, maxPoints: 256, maxLen: 64, line: 0, step: 1, scurve: 2, ease: 0.45,
+  height: 280, minHeight: 140, maxHeight: 800, heightKey: "synthkit:auto-height" };
 
 // ---- curves. This must match AutoCurve::eval in the engine. ---------------------
 
@@ -96,6 +97,10 @@ class SeqAutomation {
     this.open = 0;        // the automation unfolded (its id)
     this.sel = -1;        // selected point of the open one
     this.strips = new Map();
+    this.views = new Map();   // id → the part of the curve shown, once zoomed: { v0, v1, x0, x1 }
+    this.expanded = false;    // the open one fills the window
+    this.height = SK_AUTO.height;
+    try { this.height = Math.min(SK_AUTO.maxHeight, Math.max(SK_AUTO.minHeight, Number(localStorage.getItem(SK_AUTO.heightKey)) || SK_AUTO.height)); } catch { /* no storage */ }
     this.lanes = [];      // where each playing key is, in steps, newest first
     const m = this.m;
     this.laneAt = m.mod.sources.length + m.params.length + (m.mod.shapes || 0) * 2;
@@ -109,6 +114,9 @@ class SeqAutomation {
     this.addBtn = h("button", { type: "button", class: "btn btn-small auto-add", onclick: () => this.addMenu() }, "Add automation");
     this.list = h("div", { class: "auto-list" });
     this.root = h("div", { class: "auto" }, h("div", { class: "shape-bar" }, h("span", { class: "auto-title", text: "Automation" }), seg, this.hint, this.addBtn), this.list);
+    // Filling the window, the editor takes whatever height is left.
+    new ResizeObserver(() => { if (this.expanded && !this.drag) this.drawAll(); }).observe(this.root);
+    this.root.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.expanded) { e.preventDefault(); e.stopPropagation(); this.expand(false); } });
 
     m.onCustom("sk.seq", () => { if (!this.writing) this.build(); });
     m.on("arp.pattern", () => { this.sel = -1; this.build(); });
@@ -297,6 +305,8 @@ class SeqAutomation {
     const focus = document.activeElement && this.root.contains(document.activeElement) ? document.activeElement.dataset.k : null;
     const layers = this.layers();
     if (this.open && !layers.some((l) => l.id === this.open)) this.open = 0;
+    if (!this.open) this.expanded = false;
+    this.root.classList.toggle("is-expanded", this.expanded);
     this.strips.clear();
     this.list.replaceChildren(...layers.map((l) => this.strip(l)));
     this.toolSeg.hidden = this.hint.hidden = !layers.length;
@@ -331,10 +341,17 @@ class SeqAutomation {
     head.append(note, h("span", { class: "auto-gap" }),
       btn("on", on ? "On" : "Off", () => this.change(id, { on: !on }), { "aria-pressed": String(on), "aria-label": `Automation ${id}` }),
       btn("remove", "×", () => this.remove(id), { "aria-label": `Remove automation ${id}`, title: "Remove" }));
-    const root = h("div", { class: `auto-strip auto-c${id}` + (on && !l.paused ? "" : " is-idle") }, head);
+    const root = h("div", { class: `auto-strip auto-c${id}` + (open ? " is-open" : "") + (on && !l.paused ? "" : " is-idle") }, head);
     const st = { l, root, note, shape: null };
 
     if (open) {
+      const zoom = (key, text, label, run) => btn(key, text, run, { "aria-label": label, title: label });
+      head.insertBefore(h("span", { class: "auto-field auto-zoom" }, h("span", { class: "arp-label" }, "Zoom", skInfoButton("Ctrl and the wheel (or a pinch) zooms up and down, Alt and the wheel zooms in time, around the pointer. Zoomed in, the wheel scrolls, and so does dragging the numbers at the side or the top.", "Zoom")),
+        "↕", zoom("zv-", "−", "Zoom out, up and down", () => this.zoom(st, "v", 1.5)), zoom("zv+", "+", "Zoom in, up and down", () => this.zoom(st, "v", 1 / 1.5)),
+        "↔", zoom("zx-", "−", "Zoom out in time", () => this.zoom(st, "x", 1.5)), zoom("zx+", "+", "Zoom in, in time", () => this.zoom(st, "x", 1 / 1.5)),
+        zoom("zall", "All", "Show the whole curve", () => { this.views.delete(id); this.draw(st, st.pts); })),
+        head.querySelector(`[data-k="${k("on")}"]`));
+      head.insertBefore(btn("expand", this.expanded ? "Shrink" : "Expand", () => this.expand(!this.expanded), { title: this.expanded ? "Back to the panel (Esc)" : "Fill the window with this curve" }), head.querySelector(`[data-k="${k("on")}"]`));
       const row = h("div", { class: "auto-row" });
       if (l.target) row.append(seg("mode", "Set or add", l.mode || "set", [["set", "Set", "The curve is the value; the knob waits underneath"], ["add", "Add", "The curve moves the control up or down from its knob"]], (v) => this.setMode(id, v)));
       if (this.isPitch(l)) row.append(field("Snap", "", select("snap", "Snap", l.snap || "semitones", [["semitones", "Semitones"], ["scale", "Scale steps"], ["off", "Off"]], (v) => this.setSnap(id, v))));
@@ -362,6 +379,7 @@ class SeqAutomation {
     st.area = h("div", { class: "shape-area auto-area", tabindex: open ? 0 : -1, role: "application", "data-k": k("area"),
       "aria-label": `Automation ${id}: ${this.name(l.target)}. Comma and period select points, arrow keys move the selected one, Delete removes it.` }, st.svg);
     root.append(st.area);
+    if (open && !this.expanded) root.append(this.grip(st, k("grip")));
     st.root = root;
     this.strips.set(id, st);
     this.bind(st);
@@ -394,16 +412,74 @@ class SeqAutomation {
 
   // ---- drawing --------------------------------------------------------------------
   geo(st) {
-    const l = st.l, big = this.open === l.id, L = this.panel.layout(), W = this.panel.W, H = big ? 150 : 38, pad = big ? 9 : 5;
-    const len = this.len(l), n = Math.max(len, this.panel.pattern.steps), x0 = L.labelW, sw = (W - x0 - 4) / n;
-    return { l, big, W, H, pad, len, n, x0, sw, right: x0 + n * sw, px: (x) => x0 + x * sw, py: (v) => pad + (1 - v) * (H - 2 * pad),
-      x: (px) => Math.min(len, Math.max(0, (px - x0) / sw)), v: (py) => Math.min(1, Math.max(0, 1 - (py - pad) / (H - 2 * pad))) };
+    let W = this.panel.W;
+    const l = st.l, big = this.open === l.id, L = this.panel.layout(), full = big && this.expanded;
+    const H = !big ? 38 : full ? Math.max(120, st.area.clientHeight - 2) : this.height, pad = big ? 9 : 5, top = big ? 27 : pad;
+    if (full && st.area.clientWidth > 60) W = st.area.clientWidth - 2;
+    const len = this.len(l), n = Math.max(len, this.panel.pattern.steps), x0 = L.labelW;
+    // What's shown of it: all, unless zoomed.
+    const { v0, v1, x0: a, x1: b } = (big && this.views.get(l.id)) || { v0: 0, v1: 1, x0: 0, x1: n };
+    const sw = (W - x0 - 4) / (b - a), h = (H - top - pad) / (v1 - v0), z = n / (b - a);
+    return { l, big, W, H, pad, top, len, n, x0, sw, h, v0, v1, a, b, right: W - 4, bottom: H - pad, end: Math.min(W - 4, x0 + (n - a) * sw),
+      fine: z >= 4 ? 16 : z >= 2 ? 8 : 4,   // places in a step that points snap to
+      px: (x) => x0 + (x - a) * sw, py: (v) => top + (v1 - v) * h,
+      x: (px) => Math.min(len, b, Math.max(0, a, a + (px - x0) / sw)), v: (py) => Math.min(v1, Math.max(v0, v1 - (py - top) / h)) };
+  }
+  // Shows the part from v0 to v1 up the curve and x0 to x1 along it, kept inside
+  // the whole and no closer than a few rows or half a step.
+  setView(st, v0, v1, x0, x1) {
+    const G = this.geo(st), l = st.l, least = this.isPitch(l) ? 3 / (2 * this.span(l)) : 0.05;
+    const fit = (lo, hi, min, max) => { const w = Math.min(max, Math.max(min, hi - lo)), mid = (lo + hi) / 2, at = Math.min(max - w, Math.max(0, mid - w / 2)); return [at, at + w]; };
+    const [a, b] = fit(v0, v1, least, 1), [c, d] = fit(x0, x1, Math.min(0.5, G.n), G.n);
+    if (b - a > 0.999 && d - c > G.n - 1e-3) this.views.delete(l.id); else this.views.set(l.id, { v0: a, v1: b, x0: c, x1: d });
+    const N = this.geo(st), moved = Math.abs(N.v0 - G.v0) + Math.abs(N.v1 - G.v1) + Math.abs(N.a - G.a) + Math.abs(N.b - G.b) > 1e-6;
+    if (moved) this.draw(st, st.pts);
+    return moved;
+  }
+  // by: below 1 zooms in. at: what stays in place; without it the selected
+  // point, else what's drawn there.
+  zoom(st, axis, by, at) {
+    const G = this.geo(st), p = this.tool === "points" ? st.pts[this.sel] : null;
+    if (axis === "v") {
+      const shown = st.pts.filter((q) => q[0] >= G.a - 1e-6 && q[0] <= G.b + 1e-6).map((q) => q[1]);
+      const mid = at !== undefined ? at : p ? p[1] : shown.length ? (Math.min(...shown) + Math.max(...shown)) / 2 : (G.v0 + G.v1) / 2;
+      const c = Math.min(G.v1, Math.max(G.v0, mid)), to = at !== undefined ? c : c + ((G.v0 + G.v1) / 2 - c) * by;
+      const w = (G.v1 - G.v0) * by, f = at !== undefined ? (c - G.v0) / (G.v1 - G.v0) : 0.5;
+      return this.setView(st, (at !== undefined ? c : to) - w * f, (at !== undefined ? c : to) + w * (1 - f), G.a, G.b);
+    }
+    const c = Math.min(G.b, Math.max(G.a, at !== undefined ? at : p ? p[0] : (G.a + G.b) / 2)), f = (c - G.a) / (G.b - G.a), w = (G.b - G.a) * by;
+    return this.setView(st, G.v0, G.v1, c - w * f, c + w * (1 - f));
+  }
+  // Scrolls so a point chosen by keyboard is in sight.
+  reveal(st, p) {
+    const G = this.geo(st), dv = p[1] < G.v0 ? p[1] - G.v0 : p[1] > G.v1 ? p[1] - G.v1 : 0, dx = p[0] < G.a ? p[0] - G.a : p[0] > G.b ? p[0] - G.b : 0;
+    if (dv || dx) this.setView(st, G.v0 + dv, G.v1 + dv, G.a + dx, G.b + dx);
+  }
+  expand(on) {
+    this.expanded = on;
+    // The keyboard stays in reach under it.
+    const dock = document.querySelector(".keyboard");
+    this.root.style.setProperty("--auto-below", `${dock && on ? Math.round(Math.min(innerHeight * 0.45, dock.getBoundingClientRect().height)) : 0}px`);
+    this.build();
+  }
+  // The bar under the open curve: drag it for more room.
+  grip(st, key) {
+    const set = (v) => { this.height = Math.round(Math.min(SK_AUTO.maxHeight, Math.max(SK_AUTO.minHeight, v))); el.setAttribute("aria-valuenow", this.height); this.draw(st, st.pts); };
+    const keep = () => { try { localStorage.setItem(SK_AUTO.heightKey, String(this.height)); } catch { /* no storage */ } };
+    const el = h("div", { class: "auto-grip", role: "separator", tabindex: 0, "aria-orientation": "horizontal", "aria-label": "Height of the curve", "aria-valuemin": SK_AUTO.minHeight, "aria-valuemax": SK_AUTO.maxHeight, "aria-valuenow": this.height, title: "Drag for a taller curve", "data-k": key });
+    let from = null;
+    el.addEventListener("pointerdown", (e) => { if (e.button) return; e.preventDefault(); el.setPointerCapture(e.pointerId); from = { y: e.pageY, h: this.height }; });
+    el.addEventListener("pointermove", (e) => { if (from) set(from.h + e.pageY - from.y); });
+    for (const t of ["pointerup", "pointercancel"]) el.addEventListener(t, () => { if (from) { from = null; keep(); } });
+    el.addEventListener("dblclick", () => { set(SK_AUTO.height); keep(); });
+    el.addEventListener("keydown", (e) => { const d = { ArrowDown: 20, ArrowUp: -20 }[e.key]; if (d) { e.preventDefault(); set(this.height + d); keep(); } });
+    return el;
   }
   drawAll() { if (!this.root.hidden) for (const st of this.strips.values()) this.draw(st); }
   // The curve as a path, from `from` steps along.
   path(G, pts, from) {
     const l = G.l, glide = l.glide || 0, out = [];
-    const go = (x, v) => out.push(`${out.length ? "L" : "M"}${Math.min(G.px(from + x), G.right).toFixed(1)} ${G.py(v).toFixed(1)}`);
+    const go = (x, v) => out.push(`${out.length ? "L" : "M"}${G.px(Math.min(from + x, G.n)).toFixed(1)} ${G.py(v).toFixed(1)}`);
     go(0, skAutoEval(pts, 0, glide));
     pts.forEach((p, i) => {
       if (p[0] >= G.len) return;
@@ -411,7 +487,7 @@ class SeqAutomation {
       if (held) go(p[0], pts[i - 1][1]);
       const bent = b && p[2] !== SK_AUTO.step && p[3], slide = held && glide;
       if (!slide) go(p[0], p[1]);
-      if (bent || slide) { const w = bent ? end - p[0] : Math.min(glide, end - p[0]); for (let k = 1; k <= 24; k++) { const x = p[0] + (w * k) / 24 - 1e-5; go(x, skAutoEval(pts, x, glide)); } }
+      if (bent || slide) { const w = bent ? end - p[0] : Math.min(glide, end - p[0]); const m = G.b - G.a < G.n ? 64 : 24; for (let k = 1; k <= m; k++) { const x = p[0] + (w * k) / m - 1e-5; go(x, skAutoEval(pts, x, glide)); } }
       if (b && b[0] > G.len) go(G.len, skAutoEval(pts, G.len, glide));
     });
     go(G.len, skAutoEval(pts, G.len - 1e-6, glide));
@@ -423,23 +499,39 @@ class SeqAutomation {
     const show = drawn.length ? drawn : [[0, this.neutral(l), SK_AUTO.step, 0]];
     s.setAttribute("viewBox", `0 0 ${G.W} ${G.H}`); s.setAttribute("width", G.W); s.setAttribute("height", G.H);
     s.replaceChildren();
-    const line = (cls, x1, y1, x2, y2) => s.append(svg("line", { class: cls, x1, y1, x2, y2 }));
+    // Everything drawn against the curve goes in here, cut off at the edges.
+    const clip = `auto-clip-${l.id}`, cp = svg("clipPath", { id: clip }), body = svg("g", { "clip-path": `url(#${clip})` });
+    cp.append(svg("rect", { x: G.x0 - 6, y: G.big ? G.top - 6 : 0, width: G.right - G.x0 + 10, height: G.big ? G.bottom - G.top + 12 : G.H }));
+    s.append(cp, body);
+    const line = (cls, x1, y1, x2, y2, to = body) => to.append(svg("line", { class: cls, x1, y1, x2, y2 }));
     const label = (v, y) => { const t = svg("text", { class: "arp-row-label", x: G.x0 - 8, y, "text-anchor": "end" }); t.textContent = this.text(l, v); s.append(t); };
-    if (G.big && this.snaps(l)) for (let i = 0, n = 2 * this.span(l); i <= n; i++) line("auto-row-line", G.x0, G.py(i / n), G.right, G.py(i / n));
-    for (let i = 0; i <= G.n; i++) line(i % 16 === 0 ? "grid-bar" : i % 4 === 0 ? "grid-beat" : "grid-sub", G.px(i), G.pad, G.px(i), G.H - G.pad);
-    if (G.big) { label(1, G.py(1) + 7); label(0.5, G.py(0.5) + 3); label(0, G.py(0)); }
+    if (G.big && this.isPitch(l)) {
+      // A row for each pitch, and as many of their names as fit.
+      const half = this.span(l), row = G.h / (2 * half), every = [1, 2, 3, 4, 6, 12].find((k) => k * row >= 13) || half;
+      for (let i = Math.ceil(G.v0 * 2 * half - 1e-6); i <= G.v1 * 2 * half + 1e-6; i++) {
+        const y = G.py(i / (2 * half)), at = i - half;
+        if (this.snaps(l)) { if (at % 2 === 0 && row >= 7) body.append(svg("rect", { class: "arp-row-alt", x: G.x0, y: y - row / 2, width: G.right - G.x0, height: row })); line("auto-row-line", G.x0, y, G.right, y); }
+        if (at % every === 0) label(i / (2 * half), y + 3.5);
+      }
+    } else if (G.big) {
+      const parts = Math.max(2, Math.min(10, 2 * Math.floor((G.bottom - G.top) / 90)));
+      for (let i = 0; i <= parts; i++) { const v = G.v0 + ((G.v1 - G.v0) * i) / parts; label(v, G.py(v) + 3.5); line("auto-row-line", G.x0, G.py(v), G.right, G.py(v)); }
+    }
+    if (G.big && G.fine > 4) for (let i = Math.ceil(G.a * G.fine); i <= G.b * G.fine; i++) if (i % G.fine) line("auto-fine-line", G.px(i / G.fine), G.top, G.px(i / G.fine), G.bottom);
+    for (let i = Math.ceil(G.a - 1e-6); i <= G.b + 1e-6; i++) line(i % 16 === 0 ? "grid-bar" : i % 4 === 0 ? "grid-beat" : "grid-sub", G.px(i), G.top, G.px(i), G.bottom);
+    if (G.big) this.drawRuler(s, G);
     if (this.centred(l)) line("auto-zero", G.x0, G.py(0.5), G.right, G.py(0.5));
     else if (G.big && l.target && drawn.length) {
       const y = G.py(this.m.norm(l.target));
       line("auto-knob", G.x0, y, G.right, y);
-      const t = svg("text", { class: "arp-row-label", x: G.x0 + 5, y: y + (y > G.H / 2 ? -4 : 11) }); t.textContent = "knob"; s.append(t);
+      const t = svg("text", { class: "arp-row-label", x: G.x0 + 5, y: y + (y > G.H / 2 ? -4 : 11) }); t.textContent = "knob"; body.append(t);
     }
     const zero = G.py(this.centred(l) ? 0.5 : 0);
     for (let from = 0, k = 0; from < G.n; from += G.len, k++) {
-      const d = this.path(G, show, from), x1 = Math.min(G.right, G.px(from + G.len));
-      s.append(svg("path", { class: "auto-fill" + (k ? " is-repeat" : ""), d: `${d}L${x1.toFixed(1)} ${zero}L${G.px(from).toFixed(1)} ${zero}Z` }));
-      s.append(svg("path", { class: "auto-line" + (k ? " is-repeat" : "") + (drawn.length ? "" : " is-empty"), d }));
-      if (k) { line("auto-loop", G.px(from), 0, G.px(from), G.H); if (G.big && k === 1) { const t = svg("text", { class: "arp-row-label", x: G.px(from) + 5, y: 14 }); t.textContent = "repeats"; s.append(t); } }
+      const d = this.path(G, show, from), x1 = G.px(Math.min(G.n, from + G.len));
+      body.append(svg("path", { class: "auto-fill" + (k ? " is-repeat" : ""), d: `${d}L${x1.toFixed(1)} ${zero}L${G.px(from).toFixed(1)} ${zero}Z` }));
+      body.append(svg("path", { class: "auto-line" + (k ? " is-repeat" : "") + (drawn.length ? "" : " is-empty"), d }));
+      if (k) { line("auto-loop", G.px(from), G.big ? G.top : 0, G.px(from), G.H); if (G.big && k === 1) { const t = svg("text", { class: "arp-row-label", x: G.px(from) + 5, y: G.top + 12 }); t.textContent = "repeats"; body.append(t); } }
     }
     if (!drawn.length && G.big) { const t = svg("text", { class: "arp-row-label", x: G.x0 + 8, y: G.H - 14 }); t.textContent = "Nothing drawn in this pattern"; s.append(t); }
     if (G.big && this.tool === "points") {
@@ -447,23 +539,40 @@ class SeqAutomation {
       if (a && b) {
         let d = "";
         for (let k = 0; k <= 24; k++) { const x = a[0] + ((b[0] - a[0]) * k) / 24 - (k === 24 ? 1e-5 : 0); d += `${k ? "L" : "M"}${G.px(x).toFixed(1)} ${G.py(skAutoEval(drawn, x, l.glide || 0)).toFixed(1)}`; }
-        s.append(svg("path", { class: "auto-line is-sel", d }));
+        body.append(svg("path", { class: "auto-line is-sel", d }));
       }
-      drawn.forEach((p, i) => { if (p[0] <= G.len) s.append(svg("circle", { class: "auto-point" + (p[2] === SK_AUTO.step ? " is-step" : "") + (i === this.sel ? " is-sel" : ""), cx: G.px(p[0]), cy: G.py(p[1]), r: 4.5 })); });
+      drawn.forEach((p, i) => { if (p[0] <= G.len) body.append(svg("circle", { class: "auto-point" + (p[2] === SK_AUTO.step ? " is-step" : "") + (i === this.sel ? " is-sel" : ""), cx: G.px(p[0]), cy: G.py(p[1]), r: 5 })); });
     }
-    st.heads = svg("g"); st.tip = svg("g");
-    s.append(st.heads, st.tip);
+    st.row = svg("g"); st.heads = svg("g"); st.tip = svg("g");
+    body.prepend(st.row);
+    body.append(st.heads);
+    s.append(st.tip);
     this.drawHeads(st);
     if (st.shape) {
       const p = drawn[this.sel], now = p && drawn[this.sel + 1] ? this.shapeOf(p) : null;
       for (const b of st.shape) { b.disabled = !now; b.setAttribute("aria-checked", String(b.dataset.shape === now)); }
     }
   }
+  // Along the top: step numbers, and where the pattern's notes are.
+  drawRuler(s, G) {
+    const p = this.panel, g = svg("g", { class: "auto-ruler" }), steps = p.pattern.steps, every = [1, 2, 4, 8, 16].find((k) => k * G.sw >= 24) || 16;
+    g.append(svg("rect", { class: "auto-ruler-back", x: G.x0, y: 1, width: G.right - G.x0, height: 20 }));
+    for (let i = Math.ceil(G.a - 1e-6); i < Math.min(G.n, G.b); i++) if (i % every === 0) { const t = svg("text", { class: "arp-row-label", x: G.px(i) + 3, y: 11 }); t.textContent = i + 1; g.append(t); }
+    for (let from = 0; from < G.n; from += steps) for (const n of p.notes) {
+      const a = Math.max(G.x0, G.px(from + n.s) + 1), b = Math.min(G.end, G.px(from + Math.min(steps, n.s + n.l)) - 1);
+      if (b > a) g.append(svg("rect", { class: "auto-ruler-note", x: a, y: 15, width: b - a, height: 4, rx: 2 }));
+    }
+    s.append(g);
+  }
   drawTip(st, x, v) {
-    st.tip.replaceChildren();
+    st.tip.replaceChildren(); st.row.replaceChildren();
     if (x === null) return;
+    if (this.snaps(st.l)) {   // the pitch the pointer is on
+      const R = this.geo(st), row = R.h / (2 * this.span(st.l));
+      st.row.append(svg("rect", { class: "auto-row-now", x: R.x0, y: R.py(v) - row / 2, width: R.right - R.x0, height: row }));
+    }
     const G = this.geo(st), text = `Step ${Math.floor(Math.min(x, G.len - 0.01)) + 1}: ${this.text(st.l, v)}`, w = text.length * 6 + 12;
-    const tx = Math.min(G.W - w - 4, Math.max(G.x0, G.px(x) + 12)), ty = Math.min(G.H - 20, Math.max(2, G.py(v) - 26));
+    const tx = Math.min(G.W - w - 4, Math.max(G.x0, G.px(x) + 12)), ty = Math.min(G.H - 20, Math.max(2, G.py(v) - 30));
     const t = svg("text", { class: "auto-tip-text", x: tx + 6, y: ty + 12.5 }); t.textContent = text;
     st.tip.append(svg("rect", { class: "auto-tip", x: tx, y: ty, width: w, height: 18, rx: 4 }), t);
   }
@@ -478,7 +587,7 @@ class SeqAutomation {
     const G = this.geo(st), glide = st.l.glide || 0;
     st.heads.replaceChildren(...this.lanes.flatMap((at, i) => {
       const x = at % G.len, X = G.px(x), cls = i ? " is-older" : "";
-      return [svg("line", { class: "auto-head" + cls, x1: X, x2: X, y1: 0, y2: G.H }), ...(st.pts.length ? [svg("circle", { class: "auto-dot" + cls, cx: X, cy: G.py(skAutoEval(st.pts, x, glide)), r: i ? 2.5 : 3.5 })] : [])];
+      return [svg("line", { class: "auto-head" + cls, x1: X, x2: X, y1: G.big ? G.top : 0, y2: G.H }), ...(st.pts.length ? [svg("circle", { class: "auto-dot" + cls, cx: X, cy: G.py(skAutoEval(st.pts, x, glide)), r: i ? 2.5 : 3.5 })] : [])];
     }));
   }
 
@@ -518,8 +627,9 @@ class SeqAutomation {
       const last = Math.ceil(G.len) - 1, a = Math.min(last, Math.floor(Math.min(D.x, x))), b = Math.min(last, Math.floor(Math.max(D.x, x)));
       for (let s = a; s <= b; s++) D.pts = skAutoSplice(D.pts, s, Math.min(G.len, s + 1), [[s, v, step, 0]], G.len);
     } else {
-      // Snapped pitches are drawn as held levels, a quarter step at the finest.
-      const q = (n) => (snaps ? Math.round(n * 4) / 4 : n), a = q(Math.min(D.x, x)), b = q(Math.max(D.x, x));
+      // Snapped pitches are drawn as held levels, a quarter step at the finest
+      // (less once zoomed in).
+      const q = (n) => (snaps ? Math.round(n * G.fine) / G.fine : n), a = q(Math.min(D.x, x)), b = q(Math.max(D.x, x));
       if (b - a <= 0.02) return;
       const [va, vb] = x > D.x ? [D.v, v] : [v, D.v];
       D.pts = skAutoSplice(D.pts, a, b, snaps ? [[a, v, step, 0]] : [[a, va, 0, 0], [b, vb, 0, 0]], G.len);
@@ -529,7 +639,7 @@ class SeqAutomation {
   bind(st) {
     const el = st.area, l = st.l;
     const at = (e) => { const r = st.svg.getBoundingClientRect(), G = this.geo(st); return { x: ((e.clientX - r.left) * G.W) / (r.width || 1), y: ((e.clientY - r.top) * G.H) / (r.height || 1), G }; };
-    const snapX = (x, e) => (e.shiftKey ? x : Math.round(x * 4) / 4);
+    const snapX = (x, e, G) => (e.shiftKey ? x : Math.round(x * G.fine) / G.fine);
     el.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -537,6 +647,8 @@ class SeqAutomation {
       el.focus({ preventScroll: true });
       el.setPointerCapture(e.pointerId);
       const p = at(e), G = p.G, x = G.x(p.x), v = this.snapV(l, G.v(p.y)), pts = this.editable(st);
+      // The numbers at the side and the top scroll what's zoomed.
+      if (p.x < G.x0 - 6 || p.y < G.top - 6) { this.drag = { st, kind: "pan", p, G, side: p.x < G.x0 - 6 }; return; }
       if (this.tool !== "points") {
         this.drag = { st, kind: "stroke", pts, x, v };
         if (this.tool === "steps") { this.stroke(st, this.drag, x, v, G); this.draw(st, this.drag.pts); }
@@ -549,7 +661,7 @@ class SeqAutomation {
       this.lastDown = twice ? null : { t: now, x: p.x, y: p.y };
       if (twice && i >= 0 && pts.length > 1) { pts.splice(i, 1); this.sel = -1; this.commit(st, pts); return; }
       if (twice && i < 0) {
-        const nx = snapX(x, e), k = skAutoAt(pts, nx), from = pts[k];
+        const nx = snapX(x, e, G), k = skAutoAt(pts, nx), from = pts[k];
         pts.splice(k + 1, 0, [nx, v, from ? from[2] : 0, from ? from[3] : 0]);
         this.sel = k + 1;
         this.drag = { st, kind: "point", pts, i: k + 1, moved: true };
@@ -568,12 +680,18 @@ class SeqAutomation {
       if (this.open !== l.id) return;
       const p = at(e), G = p.G, D = this.drag && this.drag.st === st ? this.drag : null, v = this.snapV(l, G.v(p.y));
       let x = G.x(p.x), tip = v;
-      if (!D) { this.drawTip(st, p.x < G.x0 ? null : x, v); return; }
+      if (D && D.kind === "pan") {
+        const g = D.G, dv = D.side ? (p.y - D.p.y) / g.h : 0, dx = D.side ? 0 : (D.p.x - p.x) / g.sw;
+        this.setView(st, g.v0 + dv, g.v1 + dv, g.a + dx, g.b + dx);
+        return;
+      }
+      el.classList.toggle("can-pan", !D && this.views.has(l.id) && (p.x < G.x0 - 6 || p.y < G.top - 6));
+      if (!D) { this.drawTip(st, p.x < G.x0 - 6 || p.y < G.top - 6 ? null : x, v); return; }
       if (D.kind === "stroke") this.stroke(st, D, x, v, G);
       else if (D.kind === "bend") { if (D.moved || Math.abs(p.y - D.y0) > 3) { D.moved = true; this.bend(D.pts, D.i, x, G.v(p.y)); } tip = skAutoEval(D.pts, x); }
       else {
         const q = D.pts[D.i], prev = D.pts[D.i - 1], next = D.pts[D.i + 1];
-        x = Math.min(next ? next[0] : G.len, Math.max(prev ? prev[0] : 0, snapX(x, e)));
+        x = Math.min(next ? next[0] : G.len, Math.max(prev ? prev[0] : 0, snapX(x, e, G)));
         if (q[0] !== x || q[1] !== v) { q[0] = x; q[1] = v; D.moved = true; }
       }
       if (D.moved) this.draw(st, D.pts);
@@ -585,6 +703,20 @@ class SeqAutomation {
       this.drag = null;
       if (D.moved) this.commit(st, D.kind === "stroke" ? skAutoSimplify(D.pts, 1) : D.pts);
     };
+    el.addEventListener("wheel", (e) => {
+      if (this.open !== l.id || this.drag) return;
+      const p = at(e), G = p.G, unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 200 : 1, dy = e.deltaY * unit, dx = e.deltaX * unit;
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        e.preventDefault();
+        const by = Math.exp(Math.max(-60, Math.min(60, dy || dx)) * (Math.abs(dy) < 15 ? 0.012 : 0.004));
+        this.zoom(st, e.altKey ? "x" : "v", by, e.altKey ? G.a + (p.x - G.x0) / G.sw : G.v(p.y));
+        return;
+      }
+      if (!this.views.has(l.id)) return;
+      const along = (e.shiftKey ? dy || dx : dx) / G.sw, up = e.shiftKey ? 0 : -dy / G.h;
+      // At its end, the page scrolls on.
+      if (this.setView(st, G.v0 + up, G.v1 + up, G.a + along, G.b + along)) e.preventDefault();
+    }, { passive: false });
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", end);
     el.addEventListener("pointerleave", () => { if (!this.drag) this.drawTip(st, null); });
@@ -610,6 +742,7 @@ class SeqAutomation {
         const n = (this.sel + (e.key === "." ? 1 : this.sel < 0 ? 0 : -1) + pts.length) % pts.length;
         if (this.tool !== "points") { this.tool = "points"; this.sel = n; this.build(); return; }
         this.sel = n;
+        if (st.pts[n]) this.reveal(st, st.pts[n]);
         this.draw(st, st.pts); if (st.pts[n]) this.drawTip(st, st.pts[n][0], st.pts[n][1]);
         return;
       }
@@ -620,8 +753,9 @@ class SeqAutomation {
       if (!d) return;
       stop();
       const prev = pts[this.sel - 1], next = pts[this.sel + 1], dv = this.snaps(l) ? 1 / (2 * this.span(l)) : e.shiftKey ? 0.002 : 0.02;
-      p[0] = Math.min(next ? next[0] : len, Math.max(prev ? prev[0] : 0, p[0] + d[0] * (e.shiftKey ? 0.05 : 0.25)));
+      p[0] = Math.min(next ? next[0] : len, Math.max(prev ? prev[0] : 0, p[0] + d[0] * (e.shiftKey ? 0.05 : 1 / this.geo(st).fine)));
       p[1] = this.snapV(l, p[1] + d[1] * dv);
+      this.reveal(st, p);
       this.commit(st, pts);
     });
   }

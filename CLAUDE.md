@@ -279,5 +279,6 @@ with `<name>_plugin_check` and pluginval (auval on macOS), uploading a zip per
 OS (`synthkit-basic-<os>`) for the owner to install. A `v*` tag makes a
 GitHub release from those zips. The Windows job gets the WebView2 SDK from
 NuGet. The plugin steps live in `tools/ci/` so synth repos run the same ones.
+A PR labelled `windows-only` skips the macOS and Linux jobs: run their checks here instead.
 A "Template synth" job scaffolds a synth from `template/` and runs its native,
 browser and Linux plugin checks.

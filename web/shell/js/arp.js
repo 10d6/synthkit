@@ -49,8 +49,13 @@ class ArpPatternPanel {
     this.toolsBtn = h("button", { type: "button", class: "btn btn-small btn-quiet", onclick: (e) => this.toolsMenu(e) }, "Edit…");
     this.genBtn = h("button", { type: "button", class: "btn btn-small", "aria-expanded": "false", onclick: () => this.toggleGen() }, "Generate…");
     this.useBtn = h("button", { type: "button", class: "btn btn-small arp-use", onclick: () => this.m.set("arp.mode", SK_ARP.patternMode) }, "Play this pattern");
+    // The sequencer: whether the held key itself is heard.
+    this.keyBtn = h("button", { type: "button", class: "btn btn-small arp-key-sound", role: "switch", title: "Whether you hear the key you hold, or only its sequence",
+      onclick: () => this.m.set("arp.keyOn", this.m.get("arp.keyOn") >= 0.5 ? 0 : 1, "ui") });
+    const keySound = () => { const on = this.m.get("arp.keyOn") >= 0.5; this.keyBtn.textContent = `Held key: ${on ? "on" : "off"}`; this.keyBtn.setAttribute("aria-checked", String(on)); };
+    this.m.on("arp.keyOn", keySound); keySound();
     this.bar = h("div", { class: "shape-bar arp-bar" }, h("span", { class: "arp-label", text: "Pattern" }), this.slotSeg,
-      this.stepsBox, laneSeg, this.toolsBtn, this.genBtn, this.useBtn);
+      this.stepsBox, laneSeg, this.keyBtn, this.toolsBtn, this.genBtn, this.useBtn);
     this.buildGen();
 
     this.svg = svg("svg", { class: "arp-svg", "aria-hidden": "true" });
@@ -143,6 +148,7 @@ class ArpPatternPanel {
     this.laneBtns.forEach((b, i) => b.setAttribute("aria-checked", String(["vel", "chance"][i] === this.lane)));
     this.stepsOut.textContent = String(this.pattern.steps);
     // The arpeggiator plays patterns only in Pattern mode; the sequencer always does.
+    this.keyBtn.hidden = !this.isSeq();
     this.useBtn.hidden = this.type() !== 1 || Math.round(this.m.get("arp.mode")) === SK_ARP.patternMode;
     this.hint.textContent = this.isSeq()
       ? (this.scaled() ? "Rows are steps along the Scale, up or down from each key you play (Key is the key itself), so the pattern keeps its shape when you change scale. Every key gets its own copy of the pattern."

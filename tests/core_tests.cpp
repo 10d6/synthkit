@@ -2224,6 +2224,32 @@ TEST(seq_key_and_sequence_levels) {
   CHECK_NEAR(keyQuieter - keyAlone, -6.0, 0.2);
 }
 
+TEST(seq_key_sound_can_be_switched_off) {
+  auto render = [](double keyOn, double keyDb, double type = 2) {
+    Harness h(256, kArp);
+    seqOn(h, {{"arp.keyOn", keyOn}, {"arp.keyLevel", keyDb}});
+    h.eng->params().set(h.param("arp.on"), type);
+    h.run(24000);
+    return h.run(24000, {{h.pos, on(60)}});
+  };
+  CHECK(render(0, 0) == render(1, -60));       // off: just the sequence, whatever the level
+  CHECK(render(0, 0, 0) == render(1, 0, 0));   // the sequencer off: keys always sound
+  // Switched while the key is held: it goes and comes back, without a jump.
+  Harness h(256, kArp);
+  seqOn(h);
+  seqPattern(h, R"({"steps":1,"notes":[]})");
+  h.run(12000, {{0, on(60)}});
+  auto before = h.run(4800);
+  h.eng->params().set(h.param("arp.keyOn"), 0);
+  auto down = h.run(4800);
+  h.eng->params().set(h.param("arp.keyOn"), 1);
+  auto up = h.run(4800);
+  CHECK(rmsDb(down, 1200, 4800) < -100);
+  CHECK_NEAR(rmsDb(up, 1200, 4800), rmsDb(before, 0, 4800), 0.5);
+  auto step = [](const std::vector<float>& v) { float m = 0; for (std::size_t i = 1; i < v.size(); ++i) m = std::max(m, std::fabs(v[i] - v[i - 1])); return m; };
+  CHECK(step(down) <= step(before) * 1.05f && step(up) <= step(before) * 1.05f);
+}
+
 TEST(seq_each_key_releases_on_its_own) {
   Harness h(256, kArp);
   seqOn(h, {{"arp.phraseRelease", 1.0}});
