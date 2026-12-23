@@ -5,7 +5,7 @@
   "name": "Three channels",
   "parts": [
     { "preset": "Bass/mono-bass" },
-    { "preset": "Leads/glide-lead", "level": -3 },
+    { "preset": "Keys/cathedral-organ", "level": -6 },
     { "preset": "Pads/warm-pad", "level": -4, "pan": 0.3 }
   ],
   "zones": [

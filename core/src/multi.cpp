@@ -13,11 +13,6 @@
 #include "synthkit/dsp/util.h"
 #include "synthkit/dsp/misc.h"
 #include "synthkit/error.h"
-#include "arp.h"
-using sk::detail::ArpScale;
-using sk::detail::arpScale;
-using sk::detail::arpScaleCount;
-
 #include "eventlog.h"
 #include "metronome.h"
 
@@ -50,7 +45,9 @@ struct Rt {
   MasterEqSettings eq;              // the multi's EQ (sanitized)
   float masterL = 1, masterR = 1;   // master level and balance
   float tuneCents = 0;
-  int scale = 0, scaleKey = 0;      // the multi's key
+  bool hasScale = false, scaleLock = false;   // the multi's scale
+  int scaleRoot = 0;
+  Scale scale;
 };
 
 // The multi's EQ in a saved multi (API.md §5b): slopes as dB per octave.
@@ -145,8 +142,10 @@ Rt makeRt(const MultiLayout& l) {
   rt.masterL = lvl * (l.master.pan > 0 ? 1.f - l.master.pan : 1.f);
   rt.masterR = lvl * (l.master.pan < 0 ? 1.f + l.master.pan : 1.f);
   rt.tuneCents = l.master.tuneCents;
-  rt.scale = l.master.scale;
-  rt.scaleKey = l.master.scaleKey;
+  rt.hasScale = l.master.scale.on;
+  rt.scaleLock = l.master.scaleLock;
+  rt.scaleRoot = l.master.scale.root;
+  rt.scale = l.master.scale.scale;
   return rt;
 }
 
@@ -161,50 +160,6 @@ BusInfo busInfo(const BusSettings& bus, const PartSettings& part) {
   b.decay = bus.decay;
   b.size = bus.size;
   return b;
-}
-
-int multiScaleCount() { return arpScaleCount(); }
-const char* multiScaleName(int index) { return arpScale(index).name; }
-int multiScaleIndex(const std::string& name) {
-  for (int i = 0; i < arpScaleCount(); ++i)
-    if (name == arpScale(i).name) return i;
-  return -1;
-}
-std::vector<int> multiScaleNotes(int index) {
-  if (index < 0 || index >= arpScaleCount()) return {};
-  const ArpScale& sc = arpScale(index);
-  return std::vector<int>(sc.steps, sc.steps + sc.n);
-}
-int multiScaleSnap(int note, int scale, int scaleKey) {
-  if (scale <= 0 || scale >= arpScaleCount()) return note;
-  const ArpScale& sc = arpScale(scale);
-  const int key = ((scaleKey % 12) + 12) % 12;
-  const int d = (((note - key) % 12) + 12) % 12;
-  int best = 0, bestDist = 99;
-  // The degrees, and the key an octave up (so a note just below it can go up).
-  for (int i = 0; i <= sc.n; ++i) {
-    const int s = i < sc.n ? sc.steps[i] : 12;
-    const int dist = std::abs(s - d);
-    if (dist < bestDist) { best = s; bestDist = dist; }   // ascending, so a tie keeps the lower
-  }
-  return std::clamp(note - d + best, 0, 127);
-}
-
-int multiScaleStep(int note, int steps, int scale, int scaleKey) {
-  if (steps == 0) return note;
-  if (scale <= 0 || scale >= arpScaleCount()) return note + steps;
-  const int key = ((scaleKey % 12) + 12) % 12;
-  // The scale note it snaps to (not clamped, so the shift is exact at the ends).
-  const int d = (((note - key) % 12) + 12) % 12;
-  const ArpScale& sc = arpScale(scale);
-  int best = 0, bestDist = 99;
-  for (int i = 0; i <= sc.n; ++i) {
-    const int s = i < sc.n ? sc.steps[i] : 12;
-    const int dist = std::abs(s - d);
-    if (dist < bestDist) { best = s; bestDist = dist; }
-  }
-  const int on = note - d + best;
-  return note + (detail::arpScalePitch(on, steps, scale, key) - on);
 }
 
 namespace {
@@ -256,30 +211,29 @@ constexpr CounterWeights kCounterMelody{1.5, 7, 0.562, 0, 5, 0, 0, 5, 0, 2, 3, 6
                                         8, 3, 2, 1, 8, 3, 0, 1.875, 4, 1.5, 4, 2, 4};
 
 // `note`'s degree in a seven-note scale (0 is the key), or -1: outside it, or no such scale.
-int counterDegree(int note, const ArpScale* sc, int key) {
+int counterDegree(int note, const Scale* sc, int key) {
   if (!sc) return -1;
   const int pc = (((note - key) % 12) + 12) % 12;
   for (int i = 0; i < sc->n; ++i)
-    if (sc->steps[i] == pc) return i;
+    if (sc->key[static_cast<std::size_t>(i)] == pc) return i;
   return -1;
 }
 // A degree whose triad has a diminished 5th (vii° in major; ii° and vii° in harmonic minor).
-bool counterDiminished(int deg, const ArpScale* sc) {
-  return sc && deg >= 0 && ((sc->steps[(deg + 4) % 7] - sc->steps[deg]) % 12 + 12) % 12 == 6;
+bool counterDiminished(int deg, const Scale* sc) {
+  return sc && deg >= 0 && ((sc->key[static_cast<std::size_t>((deg + 4) % 7)] - sc->key[static_cast<std::size_t>(deg)]) % 12 + 12) % 12 == 6;
 }
 }  // namespace
 
-int counterStep(int melody, int side, int scale, int scaleKey, CounterState& st, bool strong) {
-  return counterStep(melody, side < 0 ? CounterMode::Below : CounterMode::Above, scale, scaleKey, st, strong);
+int counterStep(int melody, int side, const Scale& scale, int root, CounterState& st, bool strong) {
+  return counterStep(melody, side < 0 ? CounterMode::Below : CounterMode::Above, scale, root, st, strong);
 }
 
-int counterStep(int melody, CounterMode mode, int scale, int scaleKey, CounterState& st, bool strong) {
+int counterStep(int melody, CounterMode mode, const Scale& scale, int root, CounterState& st, bool strong) {
   const int side = mode == CounterMode::Below ? -1 : 1;
   const CounterWeights& W = mode == CounterMode::Below ? kCounterBelow : mode == CounterMode::Melody ? kCounterMelody : kCounterAbove;
-  const bool inScale = scale > 0 && scale < arpScaleCount();
   // The rules about degrees (the cadence, the bass's harmony) need a key with seven notes.
-  const ArpScale* sc7 = inScale && arpScale(scale).n == 7 ? &arpScale(scale) : nullptr;
-  const int key = ((scaleKey % 12) + 12) % 12;
+  const Scale* sc7 = scale.n == 7 ? &scale : nullptr;
+  const int key = ((root % 12) + 12) % 12;
   const bool hasPrev = st.melody >= 0 && st.counter >= 0;
   const int m = hasPrev ? melody - st.melody : 0;             // how the melody moved
   const int prevSemis = hasPrev ? std::abs(st.counter - st.melody) : 0;
@@ -289,7 +243,7 @@ int counterStep(int melody, CounterMode mode, int scale, int scaleKey, CounterSt
   for (int d : kCounterIntervals) {
     const int x = melody + side * d;
     if (x < 0 || x > 127) continue;
-    if (inScale && multiScaleSnap(x, scale, scaleKey) != x) continue;
+    if (scaleSnap(x, scale, root) != x) continue;
     double s = counterPerfect(d) ? 0 : W.imperfect;
     s -= std::abs(d - W.homeCenter) * W.homePull;
     int parallels = 0;
@@ -826,7 +780,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
       const auto sp = static_cast<std::size_t>(p);
       e.setBus(p < m.rt->parts ? m.rt->bus[sp] : BusInfo{});
       e.setTuneOffset(m.rt->tuneCents);
-      e.setMultiKey(m.rt->scale, m.rt->scaleKey);
+      e.setMultiScale(m.rt->hasScale ? &m.rt->scale : nullptr, m.rt->scaleRoot, m.rt->scaleLock);
       e.setFxBypass(bypassed);
       if (p >= m.rt->parts) {
         if (m.drain[sp] > 0) {
@@ -992,8 +946,9 @@ std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
   l.master.levelDb = std::clamp(finite(in.master.levelDb, 0.f), -120.f, 12.f);
   l.master.pan = std::clamp(finite(in.master.pan, 0.f), -1.f, 1.f);
   l.master.tuneCents = std::clamp(finite(in.master.tuneCents, 0.f), -100.f, 100.f);
-  l.master.scale = in.master.scale >= 0 && in.master.scale < arpScaleCount() ? in.master.scale : 0;
-  l.master.scaleKey = ((in.master.scaleKey % 12) + 12) % 12;
+  l.master.scale = in.master.scale;
+  l.master.scale.root = ((in.master.scale.root % 12) + 12) % 12;
+  l.master.scaleLock = in.master.scaleLock;
   int index = 0;
   for (Zone z : in.zones) {
     ++index;
@@ -1093,9 +1048,18 @@ Zone zoneFromJson(const Json& jz) {
   return z;
 }
 
-// Multis saved before a part's level, pan and scale moved into its patch
-// (master, sk.pan, sk.scale, sk.scaleKey) had them on the part, and a
-// hand-written one can give them (and transpose, interval) to adjust a preset: fold them in.
+// A scale as a hand-written multi may give it, {"scale": "Bayati", "key": 2}, or as it's saved
+// ({"scale": {"root", "scale": {…}}}).
+bool scaleIn(const Json& j, ScaleSetting& out, std::string* why) {
+  if (!j["scale"].isString()) return scaleFromJson(j["scale"], out, why);
+  Json s = Json::object();
+  s["root"] = j["key"].number(0);
+  s["scale"] = j["scale"];
+  return scaleFromJson(s, out, why);
+}
+
+// A hand-written multi can give a part a level, pan, transpose, interval, scale
+// and any parameters, to adjust its preset: fold them into the patch.
 void migratePart(Engine& e, const Json& jp, int p, std::vector<std::string>& warnings) {
   ParamStore& ps = e.params();
   const std::string part = "part " + std::to_string(p + 1) + ": ";
@@ -1131,14 +1095,15 @@ void migratePart(Engine& e, const Json& jp, int p, std::vector<std::string>& war
   const int iIv = ps.find("sk.interval");
   if (interval != 0 && iIv < 0) warnings.push_back(part + "\"interval\": this synth has no sk.interval");
   if (interval != 0 && iIv >= 0) ps.set(iIv, std::clamp(ps.get(iIv) + std::round(interval), -14.0, 14.0));
-  const int iScale = ps.find("sk.scale"), iKey = ps.find("sk.scaleKey");
-  if (jp["scale"].isString() && iScale < 0) warnings.push_back(part + "\"scale\": this synth has no sk.scale");
-  if (jp["scale"].isString() && iScale >= 0) {
-    const int i = multiScaleIndex(jp["scale"].string());
-    if (i < 0) warnings.push_back(part + "no scale \"" + jp["scale"].string() + "\"; playing every note");
-    else if (i > 0) {
-      ps.set(iScale, i);
-      if (iKey >= 0) ps.set(iKey, ((static_cast<int>(jp["scaleKey"].number(0)) % 12) + 12) % 12);
+  if (!jp["scale"].isNull()) {
+    ScaleSetting set;
+    std::string why;
+    if (!scaleIn(jp, set, &why)) warnings.push_back(part + why + "; none");
+    else {
+      Json slots = Json::array(), bank = Json::object();
+      slots.push(scaleToJson(set));
+      bank["slots"] = slots;
+      if (!e.setCustomState("sk.scale", bank)) warnings.push_back(part + "\"scale\": this synth has no scales");
     }
   }
 }
@@ -1191,15 +1156,13 @@ Json Multi::layoutJson() const {
   }
   if (l.eq.on || !eqIsDefault(l.eq.eq)) j["eq"] = eqToJson(l.eq);
   const MasterSettings& ms = l.master;
-  if (ms.levelDb != 0.f || ms.pan != 0.f || ms.tuneCents != 0.f || ms.scale != 0) {
+  if (ms.levelDb != 0.f || ms.pan != 0.f || ms.tuneCents != 0.f || ms.scale.on || ms.scaleLock) {
     Json jm = Json::object();
     if (ms.levelDb != 0.f) jm["level"] = ms.levelDb;
     if (ms.pan != 0.f) jm["pan"] = ms.pan;
     if (ms.tuneCents != 0.f) jm["tune"] = ms.tuneCents;
-    if (ms.scale != 0) {
-      jm["scale"] = arpScale(ms.scale).name;
-      jm["key"] = ms.scaleKey;
-    }
+    if (ms.scale.on) jm["scale"] = scaleToJson(ms.scale);
+    if (ms.scaleLock) jm["lock"] = true;
     j["master"] = jm;
   }
   Json zones = Json::array();
@@ -1275,12 +1238,9 @@ std::vector<std::string> Multi::setLayoutJson(const Json& in) {
     l.master.levelDb = static_cast<float>(jm["level"].number(0));
     l.master.pan = static_cast<float>(jm["pan"].number(0));
     l.master.tuneCents = static_cast<float>(jm["tune"].number(0));
-    if (jm["scale"].isString()) {
-      const int i = multiScaleIndex(jm["scale"].string());
-      if (i < 0) bad.push_back("master: no scale \"" + jm["scale"].string() + "\"; no key");
-      l.master.scale = std::max(i, 0);
-      l.master.scaleKey = static_cast<int>(jm["key"].number(0));
-    }
+    std::string why;
+    if (!scaleIn(jm, l.master.scale, &why)) bad.push_back("master: " + why + "; no scale");
+    l.master.scaleLock = jm["lock"].boolean(false);
   }
   if (in["ui"].isObject()) impl_->ui = in["ui"];
   if (in["zones"].isArray()) {

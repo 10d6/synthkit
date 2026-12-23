@@ -166,7 +166,9 @@ check the synth against it.
 | `shapes` | 0 | drawn, tempo-locked curves (§6a) |
 | `arp` | false | the kit's arpeggiator and step sequencer, with their note and phrase envelopes (§4b) |
 | `fxBypass` | false | the synth's effects follow the A/B bypass (§8, *Effects*) though its layout has no `power` panels (a synth with its own page, say): the page shows *Bypass FX*. A layout with a `power` panel, or a multi, shows it anyway |
-| `transpose`, `scale`, `interval`, `counter`, `echo` | true (`counter` and `echo` false in the template) | the kit's key settings (§4): `sk.transpose`; `sk.scale` and `sk.scaleKey`; `sk.interval`; `sk.counter`; `sk.echo…` (`sk.echoClimb` only with `interval`). `false` leaves those parameters out altogether: not in the host's list, patches or the page. Turning one on later is safe; turning one off once released isn't (patches and projects lose those settings) |
+| `transpose`, `scale`, `interval`, `counter`, `echo` | true (`counter` and `echo` false in the template) | the kit's key settings (§4): `sk.transpose`; the patch's scales (§4c: `sk.scaleSlot`, `sk.scaleLock`, `sk.scaleDepth` and custom state `sk.scale`); `sk.interval`; `sk.counter`; `sk.echo…` (`sk.echoClimb` only with `interval`). `false` leaves those parameters out altogether: not in the host's list, patches or the page. Turning one on later is safe; turning one off once released isn't (patches and projects lose those settings) |
+| `scale` as text | `"simple"` (what `true` means) | how much of §4c a player sees: `"none"` (as `false`: no scale of its own, though it still follows a multi's), `"simple"` (the *Scale* control, with its editor behind *Edit*) or `"full"` (the editor is always on the page too) |
+| `tuning` | true | `false`: never tuned by a scale, its own or a multi's (drums, sound effects) |
 | `multi` | false (`true` in the template) | the synth can be played as a Multi: parts, each one patch of the synth, with zones that split, layer and velocity-layer them (§5b). On the page, each part is a voice with its own tab (PAGE.md §5) |
 
 ## 3. Parameters
@@ -259,14 +261,15 @@ element.
 | `sk.a4` | always | 400…480 Hz | 440 |
 | `sk.pan` | always | −1…1: a balance after `master` (§4) | 0 |
 | `sk.transpose` | `transpose` (default on) | −48…+48 st, integer: moves every key (below) | 0 |
-| `sk.scale` | `scale` (default on) | choices: Chromatic, then the sequencer's scales (§4b); out-of-scale keys play the nearest scale note | 0 (Chromatic) |
-| `sk.scaleKey` | `scale` | choices: C … B, the scale's root | 0 (C) |
+| `sk.scaleSlot` | `scale` (default on) | choices A, B, C, D: which of the patch's scales plays (§4c); an empty one is piano tuning, or the multi's scale | 0 (A) |
+| `sk.scaleLock` | `scale` | toggle: a key outside the patch's scale plays the nearest note in it | 1 |
+| `sk.scaleDepth` | `scale` | 0…100 %: from piano tuning to the scale's, read as each note starts (piano layout only) | 100 |
 | `sk.echo` | `echo` (default on) | choices: Off, 1/32, 1/16T, 1/16, 1/8T, 1/16., 1/8, 1/4T, 1/8., 1/4, 1/2T, 1/4., 1/2, 1/2., 1 bar, 2 bars: the keys again this long after (below) | 0 (Off) |
 | `sk.echoRepeats` | `echo` | 1…8, integer: how many echoes | 1 |
 | `sk.echoDecay` | `echo` | −24…0 dB: each one this much quieter than the one before | −6 |
 | `sk.echoDry` | `echo` | toggle: the key plays at once too | off |
 | `sk.echoClimb` | `echo` and `interval` | toggle: each echo `sk.interval` steps further than the one before | off |
-| `sk.interval` | `interval` (default on) | −14…+14 steps, integer: moves every key that many steps along `sk.scale`, else a Multi's key (§5b), else semitones (below) | 0 |
+| `sk.interval` | `interval` (default on) | −14…+14 steps, integer: moves every key that many steps along the scale being played (§4c), else semitones (below) | 0 |
 | `sk.counter` | `counter` (default on) | choices: Off, Above, Below, Melody: plays a counter-voice to the keys, above or below them, or a melody over them as a bass, in place of `sk.interval` (below) | 0 (Off) |
 | `envN.attack` | per standard envelope | 0.0005…10 s | 0.005 (amp env), 0.01 |
 | `envN.decay` | | 0.001…20 s | 0.3 (amp env), 0.5 |
@@ -340,7 +343,7 @@ struct MySynth : Synth {
   void prepare(const PrepareInfo&) override;
   void processEvents(EventContext&) override;                // §4a
   void processGlobal(GlobalContext&, Buffer& io) override;   // effects after the voices
-  double tune(int note, const NoteContext&) override;        // tuning
+  double tune(const NoteContext&) override;                  // this synth's own tuning, in semitones (§4c)
   int allocateVoice(const NoteOn&, VoicePool&) override;     // voice allocation
   void migratePatch(int fromVersion, PatchData&) override;   // §5
 };
@@ -457,40 +460,38 @@ size (the kit checks this, §10).
   notes off reach `processEvents` as CC120 and CC123 too, so a synth keeping
   its own note state (a coupler, a held phrase) can let go. Pitch bend is smoothed over ~4 ms. Every
   CC's last value is readable with `cc(n)`.
-- **Keys in.** `sk.transpose` and `sk.scale` act on keys and their note-offs and
+- **Keys in.** `sk.transpose` and the scale (§4c) act on keys and their note-offs and
   poly pressure as they arrive, before `processEvents` and the arpeggiator, as
   if the keyboard itself were transposed: the synth, the arp and the sequencer
   only ever see the note a key now plays. A key is transposed first, then moved
-  to the nearest note of the scale (ties go down: in C major, C♯ plays C and F♯
-  plays F; `sk::multiScaleSnap()` computes it). Each key remembers the note it
+  to the nearest note of the scale if its keys are locked to it (ties go down:
+  in C major, C♯ plays C and F♯ plays F; `sk::scaleSnap()` computes it). Each key remembers the note it
   started, so its note-off finds that note whatever the settings are by then. A key
   struck again before it's let go (as a sequencer can), each press with its
   own note-off, sends every note-off to its note too.
   When two keys land on one note the second retriggers it and it stops with the
   last of them released, so the synth sees a single note. At their defaults
-  nothing changes. The notes the sequencer adds follow its own scale, not this
-  one. A synth that wants the keys as played turns these off in `synth.json`
+  nothing changes. A synth that wants the keys as played turns these off in `synth.json`
   (`"transpose": false`, `"scale": false`, §2), and then they don't exist.
   The same goes for the interval, counter and echo below: each is a feature,
   on by default, and a synth that has no use for one leaves it out.
 - **Interval.** `sk.interval` then moves the note that many **steps along a
-  scale**: `sk.scale` in `sk.scaleKey` if it isn't Chromatic, else the key of
-  the Multi the engine plays in (§5b, *The key*), else Chromatic, where a step
-  is a semitone. So in C major 2 steps is a third, major from C (E) and minor
-  from D (F); 7 is an octave, −2 a third below. A note outside the scale
-  (one the multi's key doesn't move) goes as far as the scale note nearest it
-  (ties down), so it stays as far outside: C♯ in C major goes up 4, like C, to F.
-  `sk::multiScaleStep(note, steps, scale, scaleKey)` computes it and
-  `sk::multiScaleNotes(scale)` gives a scale's notes, for a page to name the
+  scale**: the one being played (§4c: the patch's own, else a Multi's), else
+  every key, where a step is a semitone. So in C major 2 steps is a third,
+  major from C (E) and minor from D (F); 7 is an octave, −2 a third below. A
+  key outside the scale goes as far as the scale note nearest it (ties down),
+  so it stays as far outside: C♯ in C major goes up 4, like C, to F.
+  `sk::scaleStep(key, steps, scale, root)` computes it, for a page to name the
   interval. Like transpose, it acts on keys as they arrive, and a key's
   note-off finds the note it started. At 0 nothing changes.
 - **Counter.** With `sk.counter` on (Above, Below or Melody), each key plays a
   counter-voice instead: a second line chosen note by note against the keys.
-  It counts in the same scale as `sk.interval` (the patch's, else the Multi's
-  key, else every note) and replaces the interval, which it ignores. Against
+  It counts in the same scale as `sk.interval` and replaces the interval, which it ignores. Against
   each key, after its transpose and scale, it plays a consonance on its side:
   a 3rd, 5th, 6th, octave or 10th, never further than a 10th, and in the
-  scale. It never moves in parallel 5ths or octaves. Among the rest it weighs
+  scale. Its rules are about semitones, so it's off in a scale with a note
+  more than 25 cents from the piano's (`Scale::nearPiano()`), which plays
+  without it. It never moves in parallel 5ths or octaves. Among the rest it weighs
   its motion (against the keys, holding, or with them), its own steps and
   leaps (stepping back after a leap; no tritone or 7th leaps, and rarely an
   octave), runs of parallel 3rds or 6ths, and, in a scale of seven notes, the
@@ -528,7 +529,7 @@ size (the kit checks this, §10).
   and *All notes off* (CC123), CC120 and *Stop all sound* start a new one. In
   a multi, layer it over another voice (§5b) to hear both lines; with
   `sk.echo` it answers the keys later.
-  `sk::counterStep(note, mode, scale, scaleKey, state, strong)` computes it
+  `sk::counterStep(note, mode, scale, root, state, strong)` computes it
   (`sk::CounterMode::Above`, `Below` or `Melody`, numbered as the choices; the
   older form takes a side, +1 Above or −1 Below). The basic example's *Melody
   over bass* multi plays it: a bass on the keys, a pluck an octave up playing
@@ -560,7 +561,7 @@ size (the kit checks this, §10).
   changes.
 - **Keyswitches.** Keys in `synth.json`'s `keyswitches` range (§2) arrive
   marked `MidiEvent::keyswitch`, with their note-offs and poly pressure. They
-  skip `sk.transpose` and `sk.scale` (they're the keys as played), the
+  skip `sk.transpose` and the scale (they're the keys as played, at piano pitch), the
   arpeggiator and the sequencer never take them as notes, and in a multi they
   skip the zones (§5b). The mark is set once, where the key comes in, so a
   key that a transpose or a zone moves *into* the range is an ordinary note:
@@ -578,21 +579,10 @@ size (the kit checks this, §10).
   cos(|pan|·90°)), then a safety limiter (−0.3 dBFS ceiling). NaN or
   infinite samples are replaced with silence. Denormals are flushed.
 
-**Tuning.** Notes default to 12-TET, with A4 set by `sk.a4`. To change that,
-override `tune`:
-
-```cpp
-double tune(int note, const NoteContext& n) override;  // returns a fractional MIDI note
-```
-
-It's called once per note start, with `n.note`, `n.velocity`, `n.channel`,
-`n.rng` (seeded per note) and `n.transport`. `n.get(p)`, `n.choice(p)` and
-`n.on(p)` read parameters as the note starts (smoothed, plus global
-modulation, §6: the values `EventContext::get` reads; per-voice modulation
-hasn't started yet). So `tune` can use parameters, custom state or
-randomness: per-key detune tables, drifting "worn instrument" tuning,
-alternate temperaments. Everything downstream (`pitchHz`, key tracking, glide)
-uses the result.
+**Tuning.** A4 is `sk.a4`; how high each key is comes from the scale being
+played (§4c), and a synth's own tuning goes on top in `tune()`. Take
+frequencies from `ctx.pitchHz()` (or `StartInfo::pitch` as a voice starts, and
+`MidiEvent::pitch` in the event stage), never from the note number.
 
 **Global processing.** `processGlobal(GlobalContext& ctx, Buffer& io)` runs once
 per control block after the voices are mixed, and edits `io` in place (reverb,
@@ -805,14 +795,13 @@ arpeggiator or sequencer at all.
 | `arp.xfade` | 1–100 %: Crossfade's fade time, as a share of a step | 30 % |
 | `arp.attack`, `arp.decay`, `arp.sustain`, `arp.release` | the note envelope (same ranges as `envN.*`) | 2 ms, 0.3 s, 1, 50 ms |
 | `arp.phraseAttack`, `…Decay`, `…Sustain`, `…Release` | the phrase envelope | 2 ms, 0.5 s, 1, 50 ms |
-| `arp.scale` | Sequencer: 0 Chromatic (rows are semitones), 1 Major, 2 Minor, 3 Dorian, 4 Phrygian, 5 Lydian, 6 Mixolydian, 7 Locrian, 8 Harmonic Minor, 9 Melodic Minor, 10 Major Pentatonic, 11 Minor Pentatonic, 12 Blues, 13 Whole Tone | Chromatic |
-| `arp.scaleKey` | Sequencer: the scale's key, 0 C … 11 B | C |
+| `arp.rows` | Sequencer: 0 **Semitones**, 1 **Scale steps** (of the scale being played, §4c): what a row counts from each key | Semitones |
 | `arp.seqSync` | Sequencer: 0 **Grid**, 1 **Key** (below) | Key |
 | `arp.quantize`, `arp.quantizeTo` | Sequencer, with Key sync: lock each key's sequence to the nearest increment of `arp.quantizeTo` (the `arp.rate` values, 0 1/1 … 11 1/32) | off, 1/4 |
 | `arp.keyLevel`, `arp.seqLevel` | Sequencer: −60 (silent) … +6 dB: the keys you play, and the notes the sequencer adds. The master level applies to both | 0 dB, 0 dB |
 
 `arp.mode`, `arp.octaves` and `arp.sync` are the arpeggiator's; the
-`arp.scale…`, `arp.seqSync`, `arp.quantize…` and level parameters are the
+`arp.rows`, `arp.seqSync`, `arp.quantize…` and level parameters are the
 sequencer's. The kit's panel shows only the ones for the type that's on (and
 Quantize only with Key sync). In a DAW's parameter list they're grouped as
 **Arp / Sequencer**, **Arp / Seq Note Envelope** and **Arp / Seq Phrase
@@ -873,9 +862,9 @@ idea can be found again):
   into the rests after them, and **Chords** adds a second chord tone on
   strong steps.
 
-The result is an ordinary pattern. For the sequencer it writes intervals: with Chromatic, from a ladder that sits well over any key (0, 3,
-5, 7, 10, 12, 15… semitones, so a step is never a clash), with a scale, in
-scale steps; its lines start mid-range, above the key that's already
+The result is an ordinary pattern. For the sequencer it writes intervals: with Semitones rows, from a ladder that sits well over any key (0, 3,
+5, 7, 10, 12, 15… semitones, so a step is never a clash), with Scale steps, in
+those; its lines start mid-range, above the key that's already
 sounding.
 
 A synth's own page or custom widget can use the same generator:
@@ -903,14 +892,12 @@ with a pattern of +12, +7, +10 and you hear C, plus C', G and B♭ on their
 steps; hold F as well and its own lane plays F', C', E♭. Up to 16 keys have
 lanes at once (a 17th reuses the oldest released lane, else the oldest).
 
-- **Rows:** with `arp.scale` Chromatic, a row is a number of semitones from
-  the key (row 0 is the key itself, ±12 its octaves). With a scale, a row is
-  a number of steps along that scale (in `arp.scaleKey`), so every key's
-  lane stays in that one key: in C major, +2 from E is G, from F it's A.
-  A key that isn't in the scale counts from the scale note below it; the key
-  itself is never changed, and row 0 is always the key. Changing the scale
-  reinterprets the rows (a +4 is a major third chromatically, a fifth in a
-  major scale).
+- **Rows:** with `arp.rows` at Semitones, a row is a number of semitones from
+  the key (row 0 is the key itself, ±12 its octaves). At Scale steps, a row is
+  a number of steps along the scale being played (§4c), so every key's lane
+  stays in it: in C major, +2 from E is G, from F it's A. A key that isn't in
+  the scale counts from the scale note below it, and row 0 is always the key.
+  Changing the scale keeps the pattern's shape and moves its pitches.
 - **Timing:** with `arp.seqSync` **Key** (the default), each lane starts at
   step 1 when its key goes down, so keys pressed at different times run
   their own phase. With **Grid**, a lane joins the pattern where the song's
@@ -1020,6 +1007,92 @@ them the timing can differ slightly with the host's block size.
 the kit's, but differently fed, reshapes the keys in `processEvents`; one that
 wants arp notes to sound different reads `ctx.arpNote()` in its voice.
 
+## 4c. Scales and tunings
+
+One thing covers both: a **scale** says which keys belong to it and exactly
+how high each sounds. Major, Bayati and 19 equal steps are the same type,
+`sk::Scale` (`scale.h`), and a player picks them from one list.
+
+**Keys and pitches.** Everything musical is counted in *keys*: transpose, the
+lock, `sk.interval`, the arpeggiator's octaves, the sequencer's rows. A key
+becomes a pitch once, as its note starts. So a note is always known by its
+key (`note`, `ctx.key()`, note-offs, zones), and a synth asks for its pitch:
+
+| Where | What |
+|---|---|
+| `VoiceContext::pitch()`, `pitchHz()` | with bend, glide, unison and `tune()`: use this to sound |
+| `StartInfo::pitch` | as a voice starts: the scale's pitch and `tune()`, for what depends on how high a note is |
+| `MidiEvent::pitch` | in `ctx.in()` (§4a) and `ctx.events()`: the scale's pitch, for a synth that sounds in `processGlobal`; add `tune()`'s offset yourself if you have one |
+| `NoteContext::pitch` | in `tune()`: the scale's pitch |
+
+All are fractional MIDI notes (63.5 is E half-flat). A table indexed by how
+high a note is (string gauges, hammer hardness) should use the pitch, rounded:
+in 19 equal steps, key 98 sounds an octave above key 79.
+
+`e.setPitch(p)` in `processEvents` gives a note a pitch of its own, which it
+keeps. An event you make, or move to another `note`, gets the scale's.
+
+**A synth's own tuning.** `tune()` returns **semitones on top of** the scale's
+pitch, once per note start:
+
+```cpp
+double tune(const NoteContext& n) override {
+  return stretch.read().cents[n.note] / 100.0;   // 0 by default
+}
+```
+
+`n` has `note`, `pitch`, `velocity`, `channel`, `rng` (seeded per note) and
+`transport`; `n.get(p)`, `n.choice(p)` and `n.on(p)` read parameters as the
+note starts (smoothed, plus global modulation, §6; per-voice modulation hasn't
+started yet). So it can use parameters, custom state or randomness: stretched
+octaves, a worn instrument's drift. Everything downstream uses the result.
+
+**Which scale plays.** The patch's, in the slot `sk.scaleSlot` picks; if that's
+empty, the multi's (§5b); else piano tuning. A patch has four slots, so a DAW
+can switch between them mid-piece without depending on the library's order. A
+change is heard from the next note; held notes stay where they are.
+
+**A scale** has `keys` to its `period`:
+
+- **`keys` 12, the piano layout:** up to twelve notes, each on a key near it.
+  With `sk.scaleLock` a key outside the scale plays the nearest one in it;
+  without, its normal piano pitch. `sk.scaleDepth` moves every note from the
+  piano's pitch to the scale's.
+- **any other number, every step:** a key for each note, so nineteen equal
+  steps repeat every 19 keys. Depth does nothing there.
+
+The root above middle C keeps its piano pitch, and the rest is measured from
+it. The period needn't be an octave: slendro here repeats at 1208 cents,
+Bohlen-Pierce at 1901.955.
+
+**In a patch** scales are custom state `"sk.scale"`, saved whole, so a sound
+never changes when the library does:
+
+```json
+"custom": { "sk.scale": { "slots": [
+  { "root": 2, "scale": { "name": "Bayati", "group": "Arab maqam", "kind": "theory", "source": "…",
+    "keys": 12, "period": 1200, "notes": [[0, 0], [2, 150], [3, 300], [5, 500], [7, 700], [8, 800], [10, 1000]] } },
+  { "root": 0, "scale": "19 equal steps" }
+] } }
+```
+
+`root` is 0 = C … 11 = B; `notes` are `[key, cents]` above the root, rising,
+the first `[0, 0]`. In a file written by hand `scale` can be a library name.
+A scale that can't be read is left empty, with a warning. `original` holds the
+cents before the player shaded any notes. A preset for the piano's own tuning
+in a multi with a scale names `"Chromatic"`; an empty slot follows the multi.
+
+**The library** is `sk::scaleLibrary()` (`core/src/scale.cpp`), and the page's
+`info.scales`. Each entry says what its numbers are: `"theory"` (as written),
+`"measured"` (from instruments) or `"composed"` (its inventor's), and where
+they're from. Add only scales with a source. `synth.json` can offer fewer, by
+name or group: `"scales": ["Western", "Bayati"]` (beside `features`).
+
+`--check` (§10) plays the first preset with a scale's pitches and fails if
+nothing changes: a synth that works from note numbers. Functions for pages and
+tools: `scalePitch`, `scaleSnap`, `scaleStep`, `scaleRow`, `scaleFromJson`,
+`scaleToJson`, `findScale`.
+
 ## 5. Patches
 
 A patch is JSON, stored in **real units** so changing a range doesn't corrupt
@@ -1116,8 +1189,8 @@ void defineCustom(CustomBuilder& b) override {
   });
 }
 
-double tune(int note, const NoteContext&) override {
-  return note + keys.read().cents[note] / 100.0;   // audio-thread safe
+double tune(const NoteContext& n) override {
+  return keys.read().cents[n.note] / 100.0;   // audio-thread safe (§4c)
 }
 ```
 
@@ -1173,8 +1246,8 @@ patch, set parameters, custom state). Voices aren't shared, so a part's
 `voices` is its own limit and a busy part never steals from another. The
 parts in use are `layout().parts`; the others are idle and cost almost
 nothing. Each part has mute and solo. Its level, pan, transpose and scale are
-its patch's (`master`, `sk.pan`, `sk.transpose`, `sk.scale`, `sk.scaleKey`:
-§3, §4), so they go with the patch: a preset brings them into the multi, and
+its patch's (`master`, `sk.pan`, `sk.transpose`, its scales:
+§3, §4, §4c), so they go with the patch: a preset brings them into the multi, and
 a part saved as a preset keeps them. Zones still match the key played, not the
 note it moves to; a zone's own `transpose` comes first, then the part's.
 The mix goes through one limiter, as an engine's own does; the parts' limiters
@@ -1326,17 +1399,16 @@ does that for its parts.) Level and balance changes ramp over a block. At the
 defaults the master changes nothing, so a multi of one part still sounds
 exactly like the engine.
 
-**The key.** `MasterSettings::scale` and `scaleKey` are the multi's key: a
-scale from `sk.scale`'s list (0, Chromatic, is no key; the default) and its
-root, 0 = C … 11 = B. A part whose own `sk.scale` is Chromatic counts its
-`sk.interval` (§4) in the multi's key, so two parts layered over the same
-keys, one with an interval of 2, play in diatonic thirds, and changing the key
-changes them all. A part with a scale of its own counts in that instead (and,
-as `sk.scale` always does, keeps its keys in it). The multi's key itself never
-moves a key: a part at interval 0 plays what you play. (An adapter sets it on
-a plain `Engine` with `setMultiKey(scale, scaleKey)`; a Multi does that for
-its parts.) The key works only through `sk.interval`, so a synth with
-`"interval": false` has no use for it, and the page doesn't show it.
+**The scale.** `MasterSettings::scale` is the multi's (§4c; none by default).
+A part whose own slot is empty is tuned to it, and counts its `sk.interval`
+and scale steps in it: two parts layered over the same keys, one with an
+interval of 2, play in thirds, and changing the scale changes them all. A part
+with a scale of its own plays in that instead. With `scaleLock` off (the
+default) the multi's scale never moves a key to another; on, the parts that
+follow it keep their keys in it. A synth with `"scale": "none"` follows it
+too; one with `"tuning": false` doesn't. (An adapter sets it on a plain
+`Engine` with `setMultiScale(scale, root, lock)`; a Multi does that for its
+parts.)
 
 **Linked controls.** One knob for a control in every part: LFO 1's depth on
 all of them at once, say. Linking is **absolute**: a part that follows a
@@ -1405,7 +1477,7 @@ take the defaults above.
            "predelay": 12, "lowCut": 20, "highCut": 20000 },
   "eq": { "on": true, "hp": 80, "hpSlope": 24, "lp": 20000, "lpSlope": 24,
           "bands": [ { "freq": 250, "gain": -4, "q": 1.4 }, { "freq": 1000, "gain": 0, "q": 0.7 }, { "freq": 6000, "gain": 2, "q": 0.7 } ] },
-  "master": { "level": -3, "pan": 0.2, "tune": -5, "scale": "Dorian", "key": 2 },
+  "master": { "level": -3, "pan": 0.2, "tune": -5, "scale": "Dorian", "key": 2, "lock": true },
   "links": { "on": true, "params": { "lfo1.depth": 0.6, "lfo1.rate": "2 Hz" } },
   "ui": { "layersOpen": true }
 }
@@ -1419,14 +1491,12 @@ take the defaults above.
 - **Adjusting a preset in a hand-written multi**: a part may also give `level`
   (dB, added to the patch's `master`), `pan` (added to `sk.pan`), `transpose`
   (semitones, added to `sk.transpose`), `interval` (steps, added to
-  `sk.interval`), `scale` (a scale's name) with `scaleKey` (0 = C … 11 = B),
+  `sk.interval`), `scale` (a scale's name, into slot A) with `key` (0 = C … 11 = B),
   and `params` (any of the patch's parameters by ID: a number in real units,
   or text as the parameter shows it, so a choice by its name, `{"sk.echo":
   "1/8.", "sk.echoRepeats": 3}`). They're applied to the part's patch as the
-  multi loads, which is also how multis saved before these settings moved
-  into the patch load. `save()` writes them into the patches instead. An
-  unknown ID, value or scale name warns (a scale it can't read plays every
-  note); a level that takes `master` past its range warns and stops at the
+  multi loads. `save()` writes them into the patches instead. An
+  unknown ID, value or scale name warns (a scale it can't read is left out); a level that takes `master` past its range warns and stops at the
   end of it.
 - **`zones`**: the table above as `part`, `key` and `vel` (`[lo, hi]`),
   `keyFade` and `velFade` (`[in, out]`), `curve` (`"linear"`, else equal
@@ -1437,8 +1507,9 @@ take the defaults above.
 - **`eq`** (left out while it's off at its defaults): slopes in dB/oct (12, 24
   or 48; another number warns and takes 24).
 - **`master`** (left out at its defaults): level (dB), pan (−1…+1), tune
-  (cents), and the key as `"scale"` and `"key"` (left out with no key; an
-  unknown scale's name warns and leaves no key).
+  (cents), and the scale: `"scale"` is `{"root", "scale"}` as a patch's slots
+  have it (§4c), or by hand a name with its root as `"key"`; `"lock"` is
+  `scaleLock`. An unknown name warns and leaves none.
 - **`links`** (left out until linking is first used): `params` are the
   controls on the bar with their shared values (a number in real units, or
   text as the parameter shows it); an ID that isn't in `links`, or a value it
@@ -1464,8 +1535,7 @@ the selected part, so a synth's panels need no change for multis (PAGE.md
 `sk.presets` works on the selected part's patch, and `sk.part`,
 `sk.onPart(fn)` and `sk.selectPart(i)` say which part its own controls edit.
 With links, the kit's controls it mounts get the Linked covers too.
-The page's info has the scales' names (`scales`) and notes (`scaleNotes`,
-semitones above the key), the bus's spaces (`spaces`), and
+The page's info has the scales on offer (`scales`, §4c), the bus's spaces (`spaces`), and
 `synth.keyswitches` and `synth.defaultZone`.
 
 **In the plugin** a synth with `"multi": true` is a multi with nothing to
@@ -1992,7 +2062,7 @@ parameters (§3), so a synth's layout leaves them out.
 | Section field | |
 |---|---|
 | `title`, `controls` | a panel of controls |
-| `kit` | a ready-made panel: `env1`, `env2`, … (with a live envelope drawing), `lfo1`, … (with a live preview), `shape1`, … (the curve editor, §6a), `modMatrix`, `voices` ("Voicing": mode, glide, unison, bend range, half pedal), `master` (the Output panel: level, pan, transpose, scale, key, interval, counter, A4, echo; only with `"voiceStrip": false`, as the rack has them), and with `features.arp`: `arp` (type, then the arpeggiator's or sequencer's own controls), `arpPattern` (the piano roll, for whichever type is on), `arpEnv` and `arpPhrase` (the note and phrase envelopes, §4b) |
+| `kit` | a ready-made panel: `env1`, `env2`, … (with a live envelope drawing), `lfo1`, … (with a live preview), `shape1`, … (the curve editor, §6a), `modMatrix`, `scale` (the scale editor, always open, §4c), `voices` ("Voicing": mode, glide, unison, bend range, half pedal), `master` (the Output panel: level, pan, transpose, scale, key, interval, counter, A4, echo; only with `"voiceStrip": false`, as the rack has them), and with `features.arp`: `arp` (type, then the arpeggiator's or sequencer's own controls), `arpPattern` (the piano roll, for whichever type is on), `arpEnv` and `arpPhrase` (the note and phrase envelopes, §4b) |
 | `wide` | `true` makes the panel take a full row |
 | `info` | text for an ⓘ icon beside the panel's title (kit panels too) |
 | `collapsed` | makes the panel fold at its title: `true` starts folded, `false` starts open |
@@ -2615,7 +2685,7 @@ the layout on the window's next tick; it does nothing while its control isn't
 linked, or Link is off.
 
 Zones, fades and channels, own effects, the Room's pre-delay and filters,
-the multi's key, whether Link is on and who follows what are saved with the
+the multi's scale, whether Link is on and who follows what are saved with the
 project, not automatable. Adding a voice in the window (it becomes part 1)
 moves every part down a place, and removing one moves the parts after it up a
 place, their host parameters with them: automation stays with the place

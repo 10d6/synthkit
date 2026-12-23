@@ -1,0 +1,13 @@
+{
+  "comment": "A phrase in Bayati on D (E a quarter tone flat), with a key outside it (B plays B flat).",
+  "patch": "pluck",
+  "custom": { "sk.scale": { "slots": [{ "root": 2, "scale": "Bayati" }] } },
+  "length": 6,
+  "events": [
+    { "t": 0.0, "on": 62 }, { "t": 0.3, "off": 62 }, { "t": 0.35, "on": 64 }, { "t": 0.65, "off": 64 },
+    { "t": 0.7, "on": 65 }, { "t": 1.0, "off": 65 }, { "t": 1.05, "on": 67 }, { "t": 1.35, "off": 67 },
+    { "t": 1.4, "on": 71 }, { "t": 1.7, "off": 71 }, { "t": 1.75, "on": 64 }, { "t": 2.05, "off": 64 },
+    { "t": 2.1, "on": 62 }, { "t": 2.7, "off": 62 }
+  ],
+  "expect": { "soundBy": 0.05, "silentAfter": 5.8, "limiterBelow": 1 }
+}

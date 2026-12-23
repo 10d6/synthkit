@@ -18,6 +18,7 @@
 #include "synthkit/transport.h"
 #include "synthkit/webaudio.h"
 #include "synthkit/reverb.h"
+#include "synthkit/scale.h"
 
 namespace sk {
 
@@ -62,7 +63,7 @@ class VoiceContext {
 
   float pitchHz() const;        // tuning + bend + glide + unison detune
   double pitch() const;         // same, as a fractional MIDI note
-  int key() const;              // the MIDI note that started this voice
+  int key() const;              // the key that started this voice: which note it is, not how high (use pitch())
   float velocity() const;       // 0…1
   float releaseVelocity() const; // key-up velocity 0…1 once the key is up (64/127 if the keyboard sends none), 0 while held
   int channel() const;
@@ -172,10 +173,12 @@ struct StartInfo {
   bool sounding = false;  // the voice was still making sound (mono retrigger,
                           // steal): avoid resets that would click
   bool arp = false;       // played by the kit's arpeggiator (API.md §4b)
+  double pitch = 60;      // the note's exact pitch as a fractional MIDI note: its scale (§4c) and tune(), before bend and glide
 };
 
 struct NoteContext {
-  int note;
+  int note;        // the key
+  double pitch;    // where the scale puts it (API.md §4c), as a fractional MIDI note
   float velocity;
   int channel;
   dsp::Rng& rng;  // seeded per note
@@ -296,7 +299,9 @@ class Synth {
     for (auto& e : ctx.in()) ctx.out(e);
   }
   virtual void processGlobal(GlobalContext&, Buffer&) {}
-  virtual double tune(int note, const NoteContext&) { return note; }
+  // This synth's own tuning of a note, in semitones, on top of the scale's
+  // pitch (n.pitch): stretch, drift, a per-key table. API.md §4c.
+  virtual double tune(const NoteContext&) { return 0; }
   virtual int allocateVoice(const NoteOn& n, VoicePool& pool) { return pool.defaultAllocate(n); }
   virtual void onTransportJump(EventContext& ctx);  // default: flush pending events
   virtual void migratePatch(int /*fromVersion*/, PatchData&) {}

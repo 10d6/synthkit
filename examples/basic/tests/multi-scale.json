@@ -1,0 +1,19 @@
+{
+  "comment": "A multi in slendro, its keys locked to it, with one voice following it an interval up and one chromatic.",
+  "multi": {
+    "format": "sk.multi", "version": 1, "synth": "sk-basic", "name": "Slendro layers",
+    "master": { "scale": "Slendro", "key": 0, "lock": true },
+    "parts": [
+      { "preset": "Plucks/pluck", "pan": -0.3 },
+      { "preset": "Plucks/pluck", "pan": 0.3, "level": -4, "interval": 2 },
+      { "preset": "Bass/mono-bass", "scale": "Chromatic" }
+    ],
+    "zones": [{ "part": 0, "key": [48, 127] }, { "part": 1, "key": [48, 127] }, { "part": 2, "key": [0, 47] }]
+  },
+  "length": 6,
+  "events": [
+    { "t": 0.0, "on": 36 }, { "t": 0.0, "on": 60 }, { "t": 0.4, "off": 60 }, { "t": 0.5, "on": 62 }, { "t": 0.9, "off": 62 },
+    { "t": 1.0, "on": 64 }, { "t": 1.4, "off": 64 }, { "t": 1.5, "on": 69 }, { "t": 2.0, "off": 69 }, { "t": 2.0, "off": 36 }
+  ],
+  "expect": { "soundBy": 0.05, "silentAfter": 5.8, "limiterBelow": 1 }
+}

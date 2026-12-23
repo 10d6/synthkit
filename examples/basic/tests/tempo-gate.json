@@ -1,5 +1,5 @@
 {
-  "patch": "tempo-gate",
+  "patch": "tests/sounds/tempo-gate.json",
   "params": {
     "delay.mix": 0,
     "filter.env": 0

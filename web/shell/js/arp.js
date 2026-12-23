@@ -63,7 +63,9 @@ class ArpPatternPanel {
     for (const id of ["sk.arp", "sk.seq"]) this.m.onCustom(id, () => { if (!this.committing && id === this.bankId()) { this.load(); this.draw(); } });
     const retype = () => { this.sel = -1; this.genLive = false; this.undo = null; this.load(); this.syncBar(); this.syncGen(); this.draw(); };
     this.m.on("arp.on", retype);
-    if (this.m.param("arp.scale")) this.m.on("arp.scale", () => { this.syncBar(); this.draw(); });
+    const rescale = () => { if (this.isSeq()) { this.syncBar(); this.draw(); } };
+    this.m.on("arp.rows", rescale);
+    if (this.m.param("sk.scaleSlot")) skPatchScales(this.m).watch(rescale); else this.m.onLayout(rescale);
     this.m.on("arp.pattern", () => { this.sel = -1; this.genLive = false; this.undo = null; this.load(); this.syncBar(); this.syncGen(); this.draw(); });
     this.m.on("arp.mode", () => this.syncBar());
     // Playhead: while a phrase is running (its envelope above silence), even
@@ -88,7 +90,7 @@ class ArpPatternPanel {
   type() { return Math.round(this.m.get("arp.on")); }              // 0 off, 1 arp, 2 sequencer
   isSeq() { return this.type() === 2 && this.m.custom("sk.seq") !== undefined; }
   bankId() { return this.isSeq() ? "sk.seq" : "sk.arp"; }
-  scaled() { return this.isSeq() && this.m.param("arp.scale") && Math.round(this.m.get("arp.scale")) > 0; }
+  scaled() { return this.isSeq() && Math.round(this.m.get("arp.rows")) === 1; }   // rows are steps of the scale being played
   index() { return Math.min(SK_ARP.patterns, Math.max(1, Math.round(this.m.get("arp.pattern")))) - 1; }
   load() {
     const bank = this.m.custom(this.bankId()) || {};
@@ -138,7 +140,7 @@ class ArpPatternPanel {
     // The arpeggiator plays patterns only in Pattern mode; the sequencer always does.
     this.useBtn.hidden = this.type() !== 1 || Math.round(this.m.get("arp.mode")) === SK_ARP.patternMode;
     this.hint.textContent = this.isSeq()
-      ? (this.scaled() ? "Rows are steps along the scale, up or down from each key you play (Key is the key itself). Every key gets its own copy of the pattern."
+      ? (this.scaled() ? "Rows are steps along the Scale, up or down from each key you play (Key is the key itself), so the pattern keeps its shape when you change scale. Every key gets its own copy of the pattern."
                        : "Rows are semitones up or down from each key you play (Key is the key itself; ±12 the octaves). Every key gets its own copy of the pattern.")
         + " Click to add a note; drag to move; drag its end to lengthen; double-click to remove."
       : "Rows are chord tones: 1 is the lowest note you hold, 2 the next… Rows past the notes you hold play an octave up. Click to add a note; drag to move; drag its end to lengthen; double-click to remove.";
@@ -253,8 +255,8 @@ class ArpPatternPanel {
   }
   // Notes per octave in the sequencer's scale (for marking the octave rows).
   scaleSize() {
-    const name = this.m.param("arp.scale").choices[Math.round(this.m.get("arp.scale"))] || "";
-    return /Pentatonic/.test(name) ? 5 : /Blues|Whole/.test(name) ? 6 : /Chromatic/.test(name) ? 12 : 7;
+    const s = skScaleNow(this.m);
+    return s ? s.scale.notes.length : 12;
   }
   rowLabel(r) {
     if (!this.isSeq()) return r >= 0 ? String(r + 1) : `−${-r}`;

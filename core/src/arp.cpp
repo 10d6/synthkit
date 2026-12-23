@@ -91,44 +91,6 @@ void arpLoadBank(const Json& j, ArpBank& b) {
 
 double arpRateBeats(int i) { return kRates[std::clamp(i, 0, kRateCount - 1)].beats; }
 
-namespace {
-const ArpScale kScales[] = {
-    {"Chromatic", 12, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}},
-    {"Major", 7, {0, 2, 4, 5, 7, 9, 11}},
-    {"Minor", 7, {0, 2, 3, 5, 7, 8, 10}},
-    {"Dorian", 7, {0, 2, 3, 5, 7, 9, 10}},
-    {"Phrygian", 7, {0, 1, 3, 5, 7, 8, 10}},
-    {"Lydian", 7, {0, 2, 4, 6, 7, 9, 11}},
-    {"Mixolydian", 7, {0, 2, 4, 5, 7, 9, 10}},
-    {"Locrian", 7, {0, 1, 3, 5, 6, 8, 10}},
-    {"Harmonic Minor", 7, {0, 2, 3, 5, 7, 8, 11}},
-    {"Melodic Minor", 7, {0, 2, 3, 5, 7, 9, 11}},
-    {"Major Pentatonic", 5, {0, 2, 4, 7, 9}},
-    {"Minor Pentatonic", 5, {0, 3, 5, 7, 10}},
-    {"Blues", 6, {0, 3, 5, 6, 7, 10}},
-    {"Whole Tone", 6, {0, 2, 4, 6, 8, 10}},
-};
-}  // namespace
-
-const ArpScale& arpScale(int i) { return kScales[std::clamp(i, 0, static_cast<int>(std::size(kScales)) - 1)]; }
-int arpScaleCount() { return static_cast<int>(std::size(kScales)); }
-
-int arpScalePitch(int key, int degrees, int scaleIndex, int scaleRoot) {
-  if (degrees == 0) return key;
-  const ArpScale& sc = arpScale(scaleIndex);
-  if (scaleIndex <= 0) return key + degrees;
-  // The key's place in the scale: the scale note at or below it.
-  const int rel = ((key - scaleRoot) % 12 + 12) % 12;
-  int d = 0;
-  for (int i = 0; i < sc.n; ++i)
-    if (sc.steps[i] <= rel) d = i;
-  const int base = key - rel;               // the scale's root at or below the key
-  const int target = d + degrees;
-  const int oct = target >= 0 ? target / sc.n : -((-target + sc.n - 1) / sc.n);
-  const int idx = target - oct * sc.n;
-  return base + 12 * oct + sc.steps[idx];
-}
-
 const std::vector<std::string>& arpRateNames() {
   static const std::vector<std::string> n = [] {
     std::vector<std::string> v;
@@ -152,10 +114,7 @@ void Arp::addParams(ParamBuilder& b) {
   P.velFixed = b.count(); b.addKit("arp.velFixed").name("Arp Fixed Velocity").range(1, 127).integer().def(100).group(g);
   P.pattern = b.count(); b.addKit("arp.pattern").name("Arp Pattern").range(1, kArpPatterns).integer().def(1).modulatable().group(g);
   P.evolve = b.count(); b.addKit("arp.evolve").name("Arp Evolve").range(0, 100).def(0).unit("%").modulatable().group(g);
-  std::vector<std::string> scales;
-  for (int i = 0; i < arpScaleCount(); ++i) scales.emplace_back(arpScale(i).name);
-  P.scale = b.count(); b.addKit("arp.scale").name("Seq Scale").choices(scales).group(g);
-  P.scaleKey = b.count(); b.addKit("arp.scaleKey").name("Seq Key").choices({"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}).group(g);
+  P.rows = b.count(); b.addKit("arp.rows").name("Seq Rows").choices({"Semitones", "Scale steps"}).group(g);
   P.keyLevel = b.count(); b.addKit("arp.keyLevel").name("Seq Key Level").range(-60, 6).def(0).unit("dB").modulatable().group(g);
   P.seqLevel = b.count(); b.addKit("arp.seqLevel").name("Seq Level").range(-60, 6).def(0).unit("dB").modulatable().group(g);
   P.seqSync = b.count(); b.addKit("arp.seqSync").name("Seq Sync").choices({"Grid", "Key"}).def(ArpSyncKey).group(g);
@@ -536,18 +495,18 @@ void Arp::step(int sample) {
           const int idx = ((r % nb) + nb) % nb;
           const int octave = (r - idx) / nb;
           const float v = n.vel / 127.f * (fixed ? fv : bvel[idx]);
-          playFor(base[idx] + 12 * octave, v, chan[idx], (std::max<int>(n.len, 1) - 1 + (xf ? 1.0 : gate)) * len, bgain[idx]);
+          playFor(base[idx] + octave_ * octave, v, chan[idx], (std::max<int>(n.len, 1) - 1 + (xf ? 1.0 : gate)) * len, bgain[idx]);
         }
       stepPos_ = static_cast<float>(p) / static_cast<float>(steps);
     } else if (mode == ArpChord) {
       const int o = static_cast<int>(k % oct);
-      for (int i = 0; i < nb; ++i) play(base[i] + 12 * o, bvel[i], chan[i], bgain[i]);
+      for (int i = 0; i < nb; ++i) play(base[i] + octave_ * o, bvel[i], chan[i], bgain[i]);
       stepPos_ = oct > 1 ? static_cast<float>(o) / static_cast<float>(oct) : 0.f;
     } else {
       // The notes across the octaves, low to high (or in playing order).
       const int n = nb * oct;
       auto at_ = [&](int i) { return i % nb; };
-      auto noteAt = [&](int i) { return base[at_(i)] + 12 * (i / nb); };
+      auto noteAt = [&](int i) { return base[at_(i)] + octave_ * (i / nb); };
       int i = 0, cycle = n;
       switch (mode) {
         case ArpUp: case ArpAsPlayed: i = static_cast<int>(k % n); break;

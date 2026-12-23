@@ -15,6 +15,7 @@
 
 #include "engine.h"
 #include "synthkit/dsp/eq.h"
+#include "synthkit/scale.h"
 
 namespace sk {
 
@@ -46,7 +47,7 @@ struct Zone {
 };
 
 // A part's level, pan, transpose and scale are its patch's (master, sk.pan,
-// sk.transpose, sk.scale, sk.scaleKey: API.md §3), so they go with the patch.
+// sk.transpose, its scales: API.md §3, §4c), so they go with the patch.
 // (The page keeps them when a voice is swapped for another preset: API.md §5b.)
 struct PartSettings {
   bool mute = false, solo = false;
@@ -93,26 +94,12 @@ struct MasterSettings {
   float levelDb = 0;     // -120 (silent) … +12
   float pan = 0;         // balance, -1 (left only) … +1 (right only)
   float tuneCents = 0;   // -100 … +100, added to every part's pitch
-  // The multi's key: the scale (sk.scale's list; 0 is Chromatic, no key) and
-  // its root (0 = C … 11 = B). A part whose own sk.scale is Chromatic counts
-  // its sk.interval in this key's steps; it never moves the keys played.
-  int scale = 0;
-  int scaleKey = 0;
+  // The multi's scale (API.md §4c). A part whose own scale slot is empty is
+  // tuned to it and counts its Interval and scale steps in it. `lock` also
+  // keeps those parts' keys in it; off, a key outside it has its piano pitch.
+  ScaleSetting scale;
+  bool scaleLock = false;
 };
-
-// The scales a patch can be kept in (sk.scale: the sequencer's list; 0 is Chromatic).
-int multiScaleCount();
-const char* multiScaleName(int index);
-int multiScaleIndex(const std::string& name);   // -1 if there's no such scale
-// Its notes, as semitones above its key (Major: 0 2 4 5 7 9 11).
-std::vector<int> multiScaleNotes(int index);
-// Where `note` goes in that scale and key (the nearest scale note, ties down).
-int multiScaleSnap(int note, int scale, int scaleKey);
-// `note` moved `steps` steps along that scale (sk.interval): 2 is a third
-// above in a seven-note scale, major or minor as the scale has it there. A
-// note outside the scale moves as far as the scale note it snaps to, so it
-// stays outside. In Chromatic (scale 0) a step is a semitone. Not clamped.
-int multiScaleStep(int note, int steps, int scale, int scaleKey);
 
 // Counterpoint (sk.counter, API.md §4 *Counter*): a second line against the
 // keys, chosen note by note. What it remembers of the line so far: the last
@@ -130,16 +117,16 @@ struct CounterState {
 // played as a bass.
 enum class CounterMode { Above = 1, Below = 2, Melody = 3 };
 // The note to play against `melody` as that counter-voice (Above and Melody
-// above it, Below below), in that scale and key (scale 0: any note), and the
+// above it, Below below), in that scale and root (pianoScale(): any note), and the
 // state moved on to it. `strong`: the key falls on a strong beat. Only
 // consonances (3rds, 6ths, 5ths, octaves, 10ths, at most a 10th away) and
 // never parallel 5ths or octaves; the rest is weighed (motion, leaps, the
 // cadence, Below the bass's harmony, Melody the shape of a tune) with weights
 // tuned against Bach's chorales. The same state and keys always give the
 // same notes.
-int counterStep(int melody, CounterMode mode, int scale, int scaleKey, CounterState& state, bool strong = false);
+int counterStep(int melody, CounterMode mode, const Scale& scale, int root, CounterState& state, bool strong = false);
 // The same, by side: +1 is Above, -1 Below.
-int counterStep(int melody, int side, int scale, int scaleKey, CounterState& state, bool strong = false);
+int counterStep(int melody, int side, const Scale& scale, int root, CounterState& state, bool strong = false);
 
 // Everything about a multi except the patches themselves.
 struct MultiLayout {

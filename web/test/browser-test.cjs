@@ -671,7 +671,7 @@ async function main() {
           m.set("arp.on", 2);
           await new Promise((r) => setTimeout(r, 50));
           const r = {
-            controls: shown("arp.scale") && shown("arp.keyLevel") && !shown("arp.mode") && !shown("arp.octaves"),
+            controls: shown("arp.rows") && shown("arp.keyLevel") && !shown("arp.mode") && !shown("arp.octaves"),
             title: document.querySelector(".arp-pattern-panel .panel-title").textContent,
             key: [...document.querySelectorAll(".arp-row-label")].some((e) => e.textContent === "Key"),
             notes: document.querySelectorAll(".arp-note").length === m.custom("sk.seq").patterns[0].notes.length,
@@ -819,13 +819,13 @@ async function main() {
           await page.locator(".menu .menu-item").filter({ hasText: new RegExp(`^\u2713?${label} \\(\\d+\\)$`) }).click();
         };
         const cats = await catMenu();
-        const want = ["All", "Pads", "Leads", "Bass", "Keys", "Strings", "Plucks", "Sequences", "Other"];
+        const want = ["All", "Pads", "Bass", "Keys", "Plucks", "Sequences", "Other"];
         if (JSON.stringify(cats) !== JSON.stringify(want)) fail(`category filter offers ${JSON.stringify(cats)}`);
         else pass("category filter: synth.json's order, a preset's own \"category\", and Other for the rest");
-        await pickCat("Pads");
+        await pickCat("Sequences");
         const note = await ev((sel) => { const o = document.querySelector(sel + " option"); return o && o.disabled ? o.textContent : ""; }, P + ".preset-select");
         const lit = await ev((sel) => document.querySelector(sel).classList.contains("is-on"), P + ".sound-filter");
-        if (!/Filtered: Pads/.test(note) || !lit) fail(`filtered to Pads: note "${note}", button lit ${lit}`);
+        if (!/Filtered: Sequences/.test(note) || !lit) fail(`filtered to Sequences: note "${note}", button lit ${lit}`);
         else pass("a filtered list says so at the top, and the filter button is lit");
         const padList = (await opts(P + ".preset-select")).filter((t) => !/\(/.test(t));
         await ev(() => window.synthkit.app.presets.step(1));
@@ -834,24 +834,24 @@ async function main() {
         const b = await ev(() => window.synthkit.app.presets.current.name);
         await ev(() => window.synthkit.app.presets.step(1));
         const c = await ev(() => window.synthkit.app.presets.current.name);
-        const pads = ["Seq Breathing", "Warm Pad"];
+        const pads = ["Arp Pluck", "Seq Dorian Riff"];
         if (JSON.stringify(padList.sort()) !== JSON.stringify(pads) || !pads.includes(a) || !pads.includes(b) || a === b || c !== a)
-          fail(`Pads: lists ${JSON.stringify(padList)}, steps ${a} → ${b} → ${c}`);
+          fail(`Sequences: lists ${JSON.stringify(padList)}, steps ${a} → ${b} → ${c}`);
         else pass("picking a category lists only its presets, and stepping stays inside it");
-        // A sound saved while Pads is picked goes into Pads (Init has no category).
+        // A sound saved while Sequences is picked goes into Sequences (Init has no category).
         await ev(() => window.synthkit.app.presets.init());
-        await ev(() => window.synthkit.app.presets.store("My Pad"));
-        const saved = await ev(() => window.synthkit.app.presets.user["My Pad"].category);
+        await ev(() => window.synthkit.app.presets.store("My Riff"));
+        const saved = await ev(() => window.synthkit.app.presets.user["My Riff"].category);
         const listed = await opts(P + ".preset-select");
-        if (saved !== "Pads" || !listed.includes("My Pad")) fail(`saving under Pads: category ${saved}, list ${JSON.stringify(listed)}`);
+        if (saved !== "Sequences" || !listed.includes("My Riff")) fail(`saving under Sequences: category ${saved}, list ${JSON.stringify(listed)}`);
         else pass("a new preset saved while a category is picked goes into it");
         // Category… moves one of your presets, and the picker follows.
         await page.click(P + 'button[title="More preset actions"]');
         await page.click('.menu-item:text-is("Category…")');
-        await page.click('.menu-item:text-is("Leads")');
-        const moved = await ev(() => ({ cat: window.synthkit.app.presets.user["My Pad"].category, filter: window.synthkit.app.presets.category,
+        await page.click('.menu-item:text-is("Keys")');
+        const moved = await ev(() => ({ cat: window.synthkit.app.presets.user["My Riff"].category, filter: window.synthkit.app.presets.category,
                                         sound: window.synthkit.model.patchCategory, dirty: !!window.synthkit.model.dirty }));
-        if (moved.cat !== "Leads" || moved.filter !== "Leads" || moved.sound !== "Leads" || moved.dirty) fail(`moving to Leads: ${JSON.stringify(moved)}`);
+        if (moved.cat !== "Keys" || moved.filter !== "Keys" || moved.sound !== "Keys" || moved.dirty) fail(`moving to Keys: ${JSON.stringify(moved)}`);
         else pass("Category… moves one of your presets to another category");
         // A factory copy saved keeps its folder's category.
         await pickCat("All");
@@ -859,9 +859,9 @@ async function main() {
         await ev(() => window.synthkit.app.presets.store("Bass copy"));
         const copyCat = await ev(() => window.synthkit.app.presets.user["Bass copy"].category);
         const groups = await ev(() => [...document.querySelectorAll(".presets:not(.sound) .preset-select optgroup")].map((g) => g.label));   // (.test-presets is one)
-        if (copyCat !== "Bass" || !groups.includes("Bass · yours") || !groups.includes("Leads · yours")) fail(`copy of Mono Bass: ${copyCat}, groups ${JSON.stringify(groups)}`);
+        if (copyCat !== "Bass" || !groups.includes("Bass · yours") || !groups.includes("Keys · yours")) fail(`copy of Mono Bass: ${copyCat}, groups ${JSON.stringify(groups)}`);
         else pass("a copy of a factory preset keeps its folder's category; All groups by category");
-        for (const n of ["My Pad", "Bass copy"]) await ev((n) => { const p = window.synthkit.app.presets; p.load(p.entries().find((e) => e.name === n && e.kind === "user")); p.remove(); }, n);
+        for (const n of ["My Riff", "Bass copy"]) await ev((n) => { const p = window.synthkit.app.presets; p.load(p.entries().find((e) => e.name === n && e.kind === "user")); p.remove(); }, n);
         await pickCat("All");
         if (multiSynth) await ev(() => window.synthkit.app.presets.root.remove());
       }

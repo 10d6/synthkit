@@ -34,6 +34,8 @@ class Keyboard {
     window.addEventListener("blur", () => this.releaseTyped());
     document.addEventListener("visibilitychange", () => { if (document.hidden) this.releaseTyped(); });
     new ResizeObserver(() => this.layout()).observe(this.keysEl);
+    const rescale = () => this.showScale();
+    if (app.model.param("sk.scaleSlot")) skPatchScales(app.model).watch(rescale); else app.model.onLayout(rescale);
   }
 
   build() {
@@ -179,6 +181,24 @@ class Keyboard {
       this.keys.set(n, k);
     }
     this.range.textContent = `${skNoteName(low)} – ${skNoteName(high)}`;
+    this.showScale();
+  }
+  // The scale the keys play in (scales.js): its root, how far each key is from
+  // piano pitch, and the keys outside it.
+  showScale() {
+    const m = this.app.model, s = skScaleNow(m), on = s && !skIsPiano(s);
+    const own = on && m.param("sk.scaleSlot") && skPatchScales(m).current();
+    const depth = own ? m.get("sk.scaleDepth") / 100 : 1;
+    for (const [n, k] of this.keys) {
+      const at = on && !k.classList.contains("is-keyswitch") ? skScaleKey(s, n) : null;
+      k.classList.toggle("is-root", !!at && at.root);
+      k.classList.toggle("is-out", !!at && !at.member);
+      const dev = at ? Math.round(at.dev * depth) : 0;
+      let el = k.querySelector(".key-cents");
+      if (!dev) { if (el) el.remove(); continue; }
+      if (!el) k.append(el = h("span", { class: "key-cents" }));
+      el.textContent = skSigned(dev);
+    }
   }
 
   // Velocity from where the pointer is on a key: nearer the front = louder.

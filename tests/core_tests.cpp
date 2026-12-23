@@ -16,6 +16,7 @@
 #include <functional>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 using namespace sk;
@@ -82,7 +83,7 @@ struct TestSynth : Synth {
     });
   }
   std::unique_ptr<Voice> makeVoice() override { return std::make_unique<TestVoice>(*this); }
-  double tune(int note, const NoteContext&) override { return note + table.read().cents[static_cast<std::size_t>(note)] / 100.0; }
+  double tune(const NoteContext& n) override { return table.read().cents[static_cast<std::size_t>(n.note)] / 100.0; }
   std::vector<MidiEvent> seen;   // what processEvents was given (when reserved)
   void processEvents(EventContext& ctx) override {
     for (auto& e : ctx.in()) {
@@ -1252,6 +1253,17 @@ struct LevelVoice : Voice {
     for (int i = 0; i < out.frames; ++i) out.add(i, ctx.get(level));
   }
 };
+// A library scale's keys and cents, and choosing one in a patch (slot A by default).
+static const Scale& scaleOf(const char* name) { const ScaleSetting* s = findScale(name); CHECK(s != nullptr); return s ? s->scale : pianoScale(); }
+static void useScale(Engine& e, const std::string& name, int root = 0) {
+  Json one = Json::object(), slots = Json::array(), bank = Json::object();
+  one["root"] = root; one["scale"] = name;
+  slots.push(one);
+  bank["slots"] = slots;
+  CHECK(e.setCustomState("sk.scale", bank));
+}
+static ScaleSetting setting(const char* name, int root = 0) { ScaleSetting s = *findScale(name); s.root = root; return s; }
+
 struct LevelSynth : Synth {
   Param level, transpose;
   void defineParams(ParamBuilder& b) override {
@@ -1260,7 +1272,7 @@ struct LevelSynth : Synth {
   }
   std::unique_ptr<Voice> makeVoice() override { return std::make_unique<LevelVoice>(level); }
   double lastTuned = 0;
-  double tune(int note, const NoteContext& n) override { return lastTuned = note + n.get(transpose); }
+  double tune(const NoteContext& n) override { lastTuned = n.pitch + n.get(transpose); return n.get(transpose); }
 };
 
 TEST(controllers_move_parameters_at_their_sample) {
@@ -2167,18 +2179,19 @@ TEST(seq_each_key_plays_its_own_pattern) {
 
 TEST(seq_scale_steps) {
   // C major: rows are scale steps from each key; row 0 is the key itself.
-  CHECK(sk::detail::arpScalePitch(64, 2, 1, 0) == 67);    // E + 2 steps = G
-  CHECK(sk::detail::arpScalePitch(64, 4, 1, 0) == 71);    // B
-  CHECK(sk::detail::arpScalePitch(64, -1, 1, 0) == 62);   // D
-  CHECK(sk::detail::arpScalePitch(64, 7, 1, 0) == 76);    // the octave
-  CHECK(sk::detail::arpScalePitch(64, -8, 1, 0) == 50);   // D below the octave down
-  CHECK(sk::detail::arpScalePitch(66, 2, 1, 0) == 69);    // F#: counts from F, the scale note below
-  CHECK(sk::detail::arpScalePitch(66, 0, 1, 0) == 66);    // but row 0 is the key itself
-  CHECK(sk::detail::arpScalePitch(57, 2, 2, 9) == 60);    // A minor: A + 2 = C
-  CHECK(sk::detail::arpScalePitch(60, 5, 11, 0) == 72);   // C minor pentatonic: 5 steps = the octave
-  CHECK(sk::detail::arpScalePitch(60, 5, 0, 0) == 65);    // chromatic: semitones
+  CHECK(scaleRow(64, 2, scaleOf("Major"), 0) == 67);    // E + 2 steps = G
+  CHECK(scaleRow(64, 4, scaleOf("Major"), 0) == 71);    // B
+  CHECK(scaleRow(64, -1, scaleOf("Major"), 0) == 62);   // D
+  CHECK(scaleRow(64, 7, scaleOf("Major"), 0) == 76);    // the octave
+  CHECK(scaleRow(64, -8, scaleOf("Major"), 0) == 50);   // D below the octave down
+  CHECK(scaleRow(66, 2, scaleOf("Major"), 0) == 69);    // F#: counts from F, the scale note below
+  CHECK(scaleRow(66, 0, scaleOf("Major"), 0) == 66);    // but row 0 is the key itself
+  CHECK(scaleRow(57, 2, scaleOf("Minor"), 9) == 60);    // A minor: A + 2 = C
+  CHECK(scaleRow(60, 5, scaleOf("Minor Pentatonic"), 0) == 72);   // C minor pentatonic: 5 steps = the octave
+  CHECK(scaleRow(60, 5, pianoScale(), 0) == 65);    // chromatic: semitones
   Harness h(256, kArp);
-  seqOn(h, {{"arp.scale", 1}, {"arp.scaleKey", 2}});      // D major
+  seqOn(h, {{"arp.rows", 1}, {"sk.scaleLock", 0}});
+  useScale(*h.eng, "Major", 2);      // D major
   seqPattern(h, R"({"steps":2,"notes":[[0,2,1,100],[1,4,1,100]]})");
   h.run(12000, {{0, on(62)}});                            // D: F# then A
   std::vector<int> seqNotes;
@@ -2285,7 +2298,8 @@ TEST(seq_many_keys_and_block_size) {
   CHECK(h.eng->takeStats().droppedEvents == 0);
   auto render = [](int block) {
     Harness k(block, kArp);
-    seqOn(k, {{"arp.envMode", 3}, {"arp.xfade", 60}, {"arp.scale", 2}, {"arp.swing", 30}, {"arp.phraseRelease", 0.4}, {"arp.evolve", 80}, {"arp.quantize", 1}, {"arp.quantizeTo", 6}});
+    seqOn(k, {{"arp.envMode", 3}, {"arp.xfade", 60}, {"arp.rows", 1}, {"arp.swing", 30}, {"arp.phraseRelease", 0.4}, {"arp.evolve", 80}, {"arp.quantize", 1}, {"arp.quantizeTo", 6}});
+    useScale(*k.eng, "Minor");
     k.run(24000, {}, block);
     const long p = k.pos;
     return k.run(96000, {{p + 10, on(57)}, {p + 3000, on(64)}, {p + 30000, off(57)}, {p + 50000, off(64)}, {p + 52000, on(60)}, {p + 70000, off(60)}}, block);
@@ -2987,24 +3001,24 @@ TEST(multi_held_notes_follow_their_note_on) {
 }
 
 TEST(multi_scale_snaps_to_nearest) {
-  const int major = multiScaleIndex("Major"), penta = multiScaleIndex("Major Pentatonic");
-  CHECK(multiScaleIndex("Chromatic") == 0 && major > 0 && penta > 0 && multiScaleIndex("Nope") == -1);
-  CHECK(multiScaleSnap(61, 0, 0) == 61);                       // Chromatic: every note
-  CHECK(multiScaleSnap(60, major, 0) == 60);                   // in the scale: unchanged
-  CHECK(multiScaleSnap(61, major, 0) == 60);                   // C#: C and D tie, so down
-  CHECK(multiScaleSnap(66, major, 0) == 65);                   // F#: F and G tie, so down
-  CHECK(multiScaleSnap(71, penta, 0) == 72);                   // B in C pentatonic: C (1) is nearer than A (2)
-  CHECK(multiScaleSnap(65, penta, 0) == 64);                   // F: E (1) beats G (2)
-  CHECK(multiScaleSnap(62, penta, 2) == 62 && multiScaleSnap(63, penta, 2) == 62);   // D pentatonic: D E F# A B
-  CHECK(multiScaleSnap(127, major, 1) == 127 || multiScaleSnap(127, major, 1) == 126);
-  CHECK(multiScaleSnap(127, penta, 0) <= 127 && multiScaleSnap(0, penta, 1) >= 0);   // stays in MIDI range
+  const Scale &major = scaleOf("Major"), &penta = scaleOf("Major Pentatonic");
+  CHECK(findScale("Nope") == nullptr);
+  CHECK(scaleSnap(61, pianoScale(), 0) == 61);                       // Chromatic: every note
+  CHECK(scaleSnap(60, major, 0) == 60);                   // in the scale: unchanged
+  CHECK(scaleSnap(61, major, 0) == 60);                   // C#: C and D tie, so down
+  CHECK(scaleSnap(66, major, 0) == 65);                   // F#: F and G tie, so down
+  CHECK(scaleSnap(71, penta, 0) == 72);                   // B in C pentatonic: C (1) is nearer than A (2)
+  CHECK(scaleSnap(65, penta, 0) == 64);                   // F: E (1) beats G (2)
+  CHECK(scaleSnap(62, penta, 2) == 62 && scaleSnap(63, penta, 2) == 62);   // D pentatonic: D E F# A B
+  CHECK(scaleSnap(127, major, 1) == 127 || scaleSnap(127, major, 1) == 126);
+  CHECK(scaleSnap(127, penta, 0) <= 127 && scaleSnap(0, penta, 1) >= 0);   // stays in MIDI range
 
   // A part in a scale is its patch's sk.scale: a key out of it plays the
   // snapped note, the off finds it, and two keys landing on one note keep it
   // until both are up.
   MultiRig r(1);
   r.layout(1, {zone(0, 0, 127)});
-  r.m->part(0).params().set(r.m->part(0).params().find("sk.scale"), major);
+  useScale(r.m->part(0), "Major");
   r.run(2000, {{0, on(61)}});
   CHECK(r.active(0) == 1);
   r.run(2000, {{0, on(60)}});                                  // C as well: retriggers the same note
@@ -3181,7 +3195,7 @@ TEST(metronome_click_apart_from_the_sound) {
 // sk.counter's chooser: consonances on its side, in the key, no parallel 5ths
 // or octaves, and mostly contrary or oblique motion against a moving line.
 TEST(counter_step_rules) {
-  const int major = multiScaleIndex("Major");
+  const Scale& major = scaleOf("Major");
   // Every note against an ascending C major scale, below it: a line of its own.
   {
     CounterState st;
@@ -3213,12 +3227,12 @@ TEST(counter_step_rules) {
   for (int trial = 0; trial < 300; ++trial) {
     const int side = trial % 2 ? 1 : -1, key = trial % 3 * 5;   // C, F, Bb
     CounterState st;
-    int note = multiScaleSnap(60 + rnd(12), major, key), prevNote = -1, prevCp = -1;
+    int note = scaleSnap(60 + rnd(12), major, key), prevNote = -1, prevCp = -1;
     for (int i = 0; i < 24; ++i) {
       const int cp = counterStep(note, side, major, key, st);
       const int semis = (cp - note) * side;
       CHECK(consonant(semis));
-      CHECK(multiScaleSnap(cp, major, key) == cp);
+      CHECK(scaleSnap(cp, major, key) == cp);
       if (prevNote >= 0 && note != prevNote) {
         const int was = std::abs(prevCp - prevNote) % 12, now = std::abs(cp - note) % 12;
         const bool similar = cp != prevCp && (cp > prevCp) == (note > prevNote);
@@ -3228,7 +3242,7 @@ TEST(counter_step_rules) {
       }
       prevNote = note;
       prevCp = cp;
-      note = multiScaleStep(note, rnd(5) == 0 ? rnd(9) - 4 : rnd(2) ? 1 : -1, major, key);
+      note = scaleStep(note, rnd(5) == 0 ? rnd(9) - 4 : rnd(2) ? 1 : -1, major, key);
       note = std::clamp(note, 48, 84);
     }
   }
@@ -3243,7 +3257,7 @@ TEST(counter_step_rules) {
 // guarded melody weights), fed the bass an octave up as a voice transposed
 // +12 hears it; its parity check covers every chorale and folk tune.
 TEST(counter_melody) {
-  const int major = multiScaleIndex("Major");
+  const Scale& major = scaleOf("Major");
   auto line = [&](std::vector<int> bass) {
     CounterState st;
     std::vector<int> out;
@@ -3269,12 +3283,12 @@ TEST(counter_melody) {
   for (int trial = 0; trial < 200; ++trial) {
     const int key = trial % 4 * 2;   // C, D, E, F#
     CounterState st;
-    int bass = multiScaleSnap(36 + rnd(12), major, key), prevIn = -1, prevOut = -1, before = -1;
+    int bass = scaleSnap(36 + rnd(12), major, key), prevIn = -1, prevOut = -1, before = -1;
     for (int i = 0; i < 24; ++i) {
       const int in = bass + 12, out = counterStep(in, CounterMode::Melody, major, key, st);
       const int semis = out - in;
       CHECK(semis == 3 || semis == 4 || semis == 7 || semis == 8 || semis == 9 || semis == 12 || semis == 15 || semis == 16);
-      CHECK(multiScaleSnap(out, major, key) == out);
+      CHECK(scaleSnap(out, major, key) == out);
       if (prevIn >= 0 && in != prevIn) {
         const int was = (prevOut - prevIn) % 12, now = semis % 12;
         const bool similar = out != prevOut && (out > prevOut) == (in > prevIn);
@@ -3284,7 +3298,7 @@ TEST(counter_melody) {
       before = prevOut;
       prevIn = in;
       prevOut = out;
-      bass = std::clamp(multiScaleStep(bass, rnd(4) == 0 ? rnd(9) - 4 : rnd(2) ? 1 : -1, major, key), 33, 55);
+      bass = std::clamp(scaleStep(bass, rnd(4) == 0 ? rnd(9) - 4 : rnd(2) ? 1 : -1, major, key), 33, 55);
     }
   }
   CHECK(moves > 0 && returns * 5 < moves);   // the wobble the melody terms are there for
@@ -3297,7 +3311,7 @@ TEST(counter_in_multi) {
   MultiLayout l;
   l.parts = 2;
   l.zones = {zone(0, 0, 127), zone(1, 0, 127)};
-  l.master.scale = multiScaleIndex("Major");
+  l.master.scale = setting("Major");
   r.m->setLayout(l);
   auto& p = r.m->part(1).params();
   p.set(p.find("sk.counter"), 2);                 // Below
@@ -3335,21 +3349,182 @@ TEST(counter_in_multi) {
   CHECK(r.active(0) == 0 && r.active(1) == 0);
 }
 
+// Scales and tunings (API.md §4c).
+static double heardPitch(Harness& h, int key, double t = 1) {   // what a voice starts at, in fractional MIDI notes
+  gLog.starts.clear();
+  h.run(static_cast<int>(2000 * t), {{0, on(key)}});
+  const double p = gLog.starts.empty() ? -1 : gLog.starts.back().pitch;
+  h.run(96000, {{0, off(key)}});
+  CHECK(activeNow(h) == 0);
+  return p;
+}
+
+TEST(scale_library_is_sound) {
+  std::unordered_set<std::string> names;
+  for (auto& s : scaleLibrary()) {
+    CHECK(names.insert(s.name).second);
+    CHECK(s.on && s.scale.n >= 1 && s.scale.key[0] == 0 && s.scale.cents[0] == 0.f && !s.source.empty() && !s.group.empty());
+    CHECK(s.kind == "theory" || s.kind == "measured" || s.kind == "composed");
+    for (int i = 1; i < s.scale.n; ++i) {
+      const auto k = static_cast<std::size_t>(i);
+      CHECK(s.scale.key[k] > s.scale.key[k - 1] && s.scale.key[k] < s.scale.keys);
+      CHECK(s.scale.cents[k] > s.scale.cents[k - 1] && s.scale.cents[k] < s.scale.period);
+    }
+    // Higher keys never sound lower, and saving and loading changes nothing.
+    ScaleSetting back;
+    CHECK(scaleFromJson(Json::parse(scaleToJson(s).dump()), back) && back.scale.cents == s.scale.cents && back.scale.key == s.scale.key && back.scale.period == s.scale.period);
+    for (int k = 1; k < 128; ++k)
+      if (scaleSnap(k, s.scale, 0) == k && scaleSnap(k - 1, s.scale, 0) == k - 1) CHECK(scalePitch(s.scale, 0, k) > scalePitch(s.scale, 0, k - 1));
+  }
+  CHECK(scaleOf("Partch 43 tones").n == 43 && scaleOf("Persian 17 tones").n == 17);
+  // Known values: a comma, a meantone fifth, a Pythagorean third, the tritave.
+  CHECK_NEAR(scalePitch(scaleOf("Just major"), 0, 64), 63.86314, 1e-4);
+  CHECK_NEAR(scalePitch(scaleOf("Quarter-comma meantone"), 0, 67), 66.96578, 1e-4);
+  CHECK_NEAR(scalePitch(scaleOf("Pythagorean"), 0, 64), 64.0782, 1e-4);
+  CHECK_NEAR(scalePitch(scaleOf("Bohlen-Pierce"), 0, 73), 79.01955, 1e-4);
+  CHECK_NEAR(scalePitch(scaleOf("19 equal steps"), 0, 79), 72, 1e-6);
+  CHECK_NEAR(scalePitch(scaleOf("19 equal steps"), 2, 62 - 19), 50, 1e-6);   // rooted on D, an octave down
+  CHECK_NEAR(scalePitch(scaleOf("Slendro"), 0, 72), 72.08, 1e-4);
+  CHECK_NEAR(scalePitch(scaleOf("Slendro"), 0, 48), 47.92, 1e-4);
+  ScaleSetting step;   // one step over and over, with no octave (Wendy Carlos's Alpha)
+  CHECK(scaleFromJson(Json::parse(R"({"scale":{"keys":1,"period":78,"notes":[[0,0]]}})"), step) && step.scale.octaveKeys() == 15);
+  CHECK(scaleOf("Bohlen-Pierce").octaveKeys() == 13 && scaleOf("Rast").octaveKeys() == 12);
+  // Every piano scale leaves every key's pitch exactly where it was.
+  for (auto& s : scaleLibrary())
+    if (s.group == "Western") for (int root = 0; root < 12; ++root) for (int k = 0; k < 128; ++k) CHECK(scalePitch(s.scale, root, k) == k);
+}
+
+TEST(scale_bad_input_is_refused) {
+  ScaleSetting s;
+  std::string why;
+  for (const char* j : {R"({"scale":"Nope"})", R"({"scale":{"notes":[]}})", R"({"scale":{"notes":[[1,0]]}})", R"({"scale":{"notes":[[0,0],[0,5]]}})",
+                        R"({"scale":{"notes":[[0,0],[12,5]]}})", R"({"scale":{"keys":0,"notes":[[0,0]]}})", R"({"scale":{"period":-3,"notes":[[0,0]]}})",
+                        R"({"scale":{"notes":[[0,"x"]]}})", R"(7)"}) {
+    why.clear();
+    CHECK(!scaleFromJson(Json::parse(j), s, &why) && !why.empty() && !s.on);
+  }
+  CHECK(scaleFromJson(Json(), s) && !s.on);
+  Harness h;
+  auto r = h.eng->loadPatch(Json::parse(R"({"synth":"test","patchVersion":2,"custom":{"sk.scale":{"slots":[{"root":0,"scale":"Nope"}]}}})"));
+  CHECK(r.ok && r.warnings.size() == 1);
+  CHECK_NEAR(heardPitch(h, 64), 64, 1e-9);
+}
+
+TEST(scale_tunes_the_keys) {
+  Harness h;
+  useScale(*h.eng, "Bayati", 2);
+  CHECK_NEAR(heardPitch(h, 62), 62, 1e-6);
+  CHECK_NEAR(heardPitch(h, 64), 63.5, 1e-6);                   // E half-flat
+  CHECK_NEAR(heardPitch(h, 71), 70, 1e-6);                     // B isn't in it: locked, so B flat
+  auto& p = h.eng->params();
+  p.set(h.param("sk.scaleLock"), 0);
+  CHECK_NEAR(heardPitch(h, 71), 71, 1e-6);                     // unlocked: its piano pitch
+  p.set(h.param("sk.scaleDepth"), 50);
+  CHECK_NEAR(heardPitch(h, 64), 63.75, 1e-6);
+  p.set(h.param("sk.scaleDepth"), 0);
+  CHECK_NEAR(heardPitch(h, 64), 64, 1e-6);
+  p.set(h.param("sk.scaleDepth"), 100);
+  p.set(h.param("sk.scaleSlot"), 1);                           // slot B is empty: piano tuning
+  CHECK_NEAR(heardPitch(h, 64), 64, 1e-6);
+  p.set(h.param("sk.scaleSlot"), 0);
+  // The synth's own tuning goes on top.
+  h.synth->table.modify([](auto& t) { t.cents[64] = 10; });
+  CHECK_NEAR(heardPitch(h, 64), 63.6, 1e-6);
+  // Saved whole, so it survives without the library's name.
+  Json saved = h.eng->savePatch();
+  CHECK(saved["custom"]["sk.scale"]["slots"][0]["scale"]["notes"].size() == 7);
+  Harness k;
+  k.eng->loadPatch(saved);
+  CHECK_NEAR(heardPitch(k, 64), 63.6, 1e-6);
+}
+
+TEST(scale_events_carry_the_pitch) {
+  Harness h;
+  h.synth->seen.reserve(16);
+  useScale(*h.eng, "Rast");
+  h.run(2000, {{0, on(64)}});
+  CHECK(h.synth->seen.size() == 1 && std::fabs(h.synth->seen[0].pitch - 63.5) < 1e-6);
+  // A note with a pitch of its own keeps it; moved to another key, it gets the scale's.
+  MidiEvent e = NoteOn{60};
+  e.setPitch(60.33);
+  gLog.starts.clear();
+  h.run(2000, {{0, e}});
+  CHECK(gLog.starts.size() == 1 && std::fabs(gLog.starts[0].pitch - 60.33) < 1e-6);
+}
+
+TEST(scale_every_step_arp_and_sequencer) {
+  // Nineteen keys to the octave: the arpeggiator's second octave is 19 keys up.
+  Harness h(256, kArp);
+  useScale(*h.eng, "19 equal steps");
+  arpOn(h);
+  h.eng->params().set(h.param("arp.octaves"), 2);
+  gLog.starts.clear();
+  h.run(48000, {{0, on(60)}});
+  bool up = false;
+  for (auto& st : gLog.starts) {
+    CHECK(st.note == 60 || st.note == 79);
+    CHECK_NEAR(st.pitch, st.note == 60 ? 60 : 72, 1e-6);
+    up |= st.note == 79;
+  }
+  CHECK(up);
+  h.run(96000, {{0, off(60)}});
+  CHECK(activeNow(h) == 0);
+  // The sequencer's rows step along Bayati, quarter tones and all.
+  Harness s(256, kArp);
+  seqOn(s, {{"arp.rows", 1}});
+  useScale(*s.eng, "Bayati", 2);
+  seqPattern(s, R"({"steps":2,"notes":[[0,1,1,100],[1,5,1,100]]})");
+  gLog.starts.clear();
+  s.run(12000, {{0, on(62)}});
+  std::vector<double> got;
+  for (auto& st : gLog.starts) if (st.arp) got.push_back(st.pitch);
+  CHECK(got.size() >= 2 && std::fabs(got[0] - 63.5) < 1e-6 && std::fabs(got[1] - 70) < 1e-6);
+}
+
+TEST(scale_in_a_multi) {
+  auto pitches = [](const char* extra, std::function<void(MultiRig&, MultiLayout&)> setup, int key) {
+    MultiRig r(2, extra);
+    MultiLayout l;
+    l.parts = 2;
+    l.zones = {zone(0, 0, 127), zone(1, 0, 127)};
+    l.master.scale = setting("Bayati", 2);
+    setup(r, l);
+    r.m->setLayout(l);
+    gLog.starts.clear();
+    r.run(2000, {{0, on(key)}});
+    std::vector<double> v;
+    for (auto& st : gLog.starts) v.push_back(st.pitch);
+    std::sort(v.begin(), v.end());
+    r.run(96000, {{0, off(key)}});
+    CHECK(r.active(0) == 0 && r.active(1) == 0);
+    return v;
+  };
+  auto near = [](const std::vector<double>& v, double a, double b) { return v.size() == 2 && std::fabs(v[0] - a) < 1e-6 && std::fabs(v[1] - b) < 1e-6; };
+  CHECK(near(pitches(kMulti, [](MultiRig&, MultiLayout&) {}, 64), 63.5, 63.5));                     // both follow
+  CHECK(near(pitches(kMulti, [](MultiRig&, MultiLayout&) {}, 71), 71, 71));                         // not locked
+  CHECK(near(pitches(kMulti, [](MultiRig&, MultiLayout& l) { l.master.scaleLock = true; }, 71), 70, 70));
+  CHECK(near(pitches(kMulti, [](MultiRig& r, MultiLayout&) { useScale(r.m->part(1), "Chromatic"); }, 64), 63.5, 64));   // its own
+  // A synth with no scale controls still plays in tune with the rest; one that isn't tuned doesn't.
+  const std::string none = std::string(kMulti) + R"(,"scale":"none")", drums = std::string(kMulti) + R"(,"tuning":false)";
+  CHECK(near(pitches(none.c_str(), [](MultiRig&, MultiLayout&) {}, 64), 63.5, 63.5));
+  CHECK(near(pitches(drums.c_str(), [](MultiRig&, MultiLayout&) {}, 64), 64, 64));
+}
+
 // sk.interval: steps along a scale, so a third is major or minor as the key
 // has it there; a key outside the scale moves as far as the note it snaps to.
 TEST(multi_scale_steps) {
-  const int major = multiScaleIndex("Major"), minor = multiScaleIndex("Minor"), penta = multiScaleIndex("Major Pentatonic");
-  CHECK(multiScaleStep(60, 2, major, 0) == 64);                // C: a major third, E
-  CHECK(multiScaleStep(62, 2, major, 0) == 65);                // D: a minor third, F
-  CHECK(multiScaleStep(71, 4, major, 0) == 77);                // B: a diminished fifth, F
-  CHECK(multiScaleStep(64, -2, major, 0) == 60);               // a third below E: C
-  CHECK(multiScaleStep(60, 7, major, 0) == 72);                // seven steps: an octave
-  CHECK(multiScaleStep(67, 2, minor, 7) == 70);                // G minor: G to Bb
-  CHECK(multiScaleStep(61, 2, major, 0) == 65);                // C# (snaps to C): as far as C's third, +4
-  CHECK(multiScaleStep(71, 1, major, 0) == 72);                // B to C, across the octave
-  CHECK(multiScaleStep(60, 1, penta, 0) == 62 && multiScaleStep(64, 1, penta, 0) == 67);
-  CHECK(multiScaleStep(60, 5, 0, 0) == 65);                    // Chromatic: semitones
-  CHECK(multiScaleStep(60, 0, major, 0) == 60);
+  const Scale &major = scaleOf("Major"), &minor = scaleOf("Minor"), &penta = scaleOf("Major Pentatonic");
+  CHECK(scaleStep(60, 2, major, 0) == 64);                // C: a major third, E
+  CHECK(scaleStep(62, 2, major, 0) == 65);                // D: a minor third, F
+  CHECK(scaleStep(71, 4, major, 0) == 77);                // B: a diminished fifth, F
+  CHECK(scaleStep(64, -2, major, 0) == 60);               // a third below E: C
+  CHECK(scaleStep(60, 7, major, 0) == 72);                // seven steps: an octave
+  CHECK(scaleStep(67, 2, minor, 7) == 70);                // G minor: G to Bb
+  CHECK(scaleStep(61, 2, major, 0) == 65);                // C# (snaps to C): as far as C's third, +4
+  CHECK(scaleStep(71, 1, major, 0) == 72);                // B to C, across the octave
+  CHECK(scaleStep(60, 1, penta, 0) == 62 && scaleStep(64, 1, penta, 0) == 67);
+  CHECK(scaleStep(60, 5, pianoScale(), 0) == 65);                    // Chromatic: semitones
+  CHECK(scaleStep(60, 0, major, 0) == 60);
 
   // In a multi: the part's interval counts in the multi's key unless its
   // own sk.scale is set, and never moves the part's keys otherwise.
@@ -3370,7 +3545,7 @@ TEST(multi_scale_steps) {
     return notes;
   };
   auto third = [&](MultiRig& r, MultiLayout&) { auto& p = r.m->part(1).params(); p.set(p.find("sk.interval"), 2); };
-  auto dMajor = [](MultiLayout& l) { l.master.scale = multiScaleIndex("Major"); l.master.scaleKey = 2; };
+  auto dMajor = [](MultiLayout& l) { l.master.scale = setting("Major", 2); };
   CHECK((play(62, [&](MultiRig& r, MultiLayout& l) { third(r, l); }) == std::vector<int>{62, 64}));                  // no key: 2 semitones
   CHECK((play(62, [&](MultiRig& r, MultiLayout& l) { third(r, l); dMajor(l); }) == std::vector<int>{62, 66}));       // D major: D, F#
   CHECK((play(64, [&](MultiRig& r, MultiLayout& l) { third(r, l); dMajor(l); }) == std::vector<int>{64, 67}));       // E, G
@@ -3378,7 +3553,7 @@ TEST(multi_scale_steps) {
   // The part's own scale wins (and keeps its keys in it, as sk.scale does).
   CHECK((play(62, [&](MultiRig& r, MultiLayout& l) {
     third(r, l); dMajor(l);
-    auto& p = r.m->part(1).params(); p.set(p.find("sk.scale"), minor); p.set(p.find("sk.scaleKey"), 2);
+    useScale(r.m->part(1), "Minor", 2);
   }) == std::vector<int>{62, 65}));                                                                                     // D minor: D, F
 
   // The key changing while a note is held: its note-off still finds it.
@@ -3390,18 +3565,18 @@ TEST(multi_scale_steps) {
   r.m->setLayout(l);
   r.m->part(1).params().set(r.m->part(1).params().find("sk.interval"), 2);
   r.run(2000, {{0, on(62)}});
-  l.master.scale = minor;
+  l.master.scale = setting("Minor", 2);
   r.m->setLayout(l);
   r.run(96000, {{0, off(62)}});
   CHECK(r.active(1) == 0);
   // Saved and loaded with the layout.
   const Json j = r.m->layoutJson();
-  CHECK(j["master"]["scale"].string() == "Minor" && j["master"]["key"].number() == 2);
+  CHECK(j["master"]["scale"]["scale"]["name"].string() == "Minor" && j["master"]["scale"]["root"].number() == 2);
   MultiRig back(2);
   back.m->setLayoutJson(j);
-  CHECK(back.m->layout().master.scale == minor && back.m->layout().master.scaleKey == 2);
+  CHECK(back.m->layout().master.scale.name == "Minor" && back.m->layout().master.scale.root == 2 && back.m->layout().master.scale.scale.key == minor.key);
   CHECK(!back.m->setLayoutJson(Json::parse(R"({"master": {"scale": "Nope"}})")).empty());
-  CHECK(back.m->layout().master.scale == 0);
+  CHECK(!back.m->layout().master.scale.on);
 }
 
 // Echo (sk.echo…): the keys again, later, as notes of their own.
@@ -3454,7 +3629,7 @@ TEST(echo_plays_the_keys_later) {
   // Climb: each repeat another Interval further along the key (C major, a third).
   {
     Harness h;
-    h.eng->params().set(h.param("sk.scale"), multiScaleIndex("Major"));
+    useScale(*h.eng, "Major");
     h.eng->params().set(h.param("sk.interval"), 2);
     echo(h, 8, 3, 0, true, true);
     h.run(48000, {{0, on(60)}, {3000, off(60)}});
@@ -3501,7 +3676,7 @@ TEST(echo_plays_the_keys_later) {
   }
 }
 
-// The patch's transpose, scale and pan (sk.transpose, sk.scale, sk.scaleKey,
+// The patch's transpose, scale and pan (sk.transpose, sk.scale…,
 // sk.pan): every engine has them, so a voice keeps them wherever it plays.
 TEST(engine_transpose_scale_pan) {
   Harness h;
@@ -3515,7 +3690,7 @@ TEST(engine_transpose_scale_pan) {
 
   // A scale: C# in C major plays C; with C held too, the note lasts until both keys are up.
   Harness s;
-  s.eng->params().set(s.param("sk.scale"), multiScaleIndex("Major"));
+  useScale(*s.eng, "Major");
   s.run(2000, {{0, on(61)}});
   CHECK(gLog.starts.size() == 1 && gLog.starts[0].note == 60);
   s.run(2000, {{0, on(60)}});                                  // the same note again: retriggered
@@ -3525,7 +3700,7 @@ TEST(engine_transpose_scale_pan) {
   s.run(96000, {{0, off(60)}});
   CHECK(activeNow(s) == 0);
   // The key moves the scale: D major has C#, so C# plays.
-  s.eng->params().set(s.param("sk.scaleKey"), 2);
+  useScale(*s.eng, "Major", 2);
   s.run(2000, {{0, on(61)}});
   CHECK(gLog.starts.back().note == 61);
   s.run(96000, {{0, off(61)}});
@@ -3703,14 +3878,15 @@ TEST(multi_part_peaks) {
 TEST(multi_old_part_settings_move_into_the_patch) {
   MultiRig r(2);
   auto res = r.m->load(Json::parse(R"({"format":"sk.multi","parts":[
-    {"patch":{"name":"A","params":{"master":-3}},"level":-4.5,"pan":0.25,"scale":"Major Pentatonic","scaleKey":2},
+    {"patch":{"name":"A","params":{"master":-3}},"level":-4.5,"pan":0.25,"scale":"Major Pentatonic","key":2},
     {"patch":{"name":"B","params":{"master":3}},"level":9,"transpose":-7},
     {"patch":{"name":"C"},"scale":"Martian"}]})"));
   CHECK(res.ok);
   ParamStore& a = r.m->part(0).params();
   CHECK_NEAR(a.get(a.find("master")), -7.5, 1e-4);
   CHECK_NEAR(a.get(a.find("sk.pan")), 0.25, 1e-6);
-  CHECK(std::lround(a.get(a.find("sk.scale"))) == multiScaleIndex("Major Pentatonic") && std::lround(a.get(a.find("sk.scaleKey"))) == 2);
+  const Json own = r.m->part(0).customState("sk.scale")["slots"][0];
+  CHECK(own["scale"]["name"].string() == "Major Pentatonic" && own["root"].number() == 2);
   ParamStore& b = r.m->part(1).params();
   CHECK_NEAR(b.get(b.find("master")), 6, 1e-4);                 // 3 + 9 doesn't fit: the most it can be, and a warning
   int clipped = 0;
@@ -4043,7 +4219,7 @@ TEST(keyswitches_skip_transpose_scale_and_arp) {
   h.synth->seen.reserve(64);
   auto& p = h.eng->params();
   p.set(h.param("sk.transpose"), 12);
-  p.set(h.param("sk.scale"), multiScaleIndex("Major"));
+  useScale(*h.eng, "Major");
   arpOn(h);
   h.run(24000, {{0, on(25)}, {100, on(61)}, {12000, off(25)}, {12000, off(61)}});
   const MidiEvent* ks = seenNote(*h.synth, 25);
@@ -4320,11 +4496,11 @@ TEST(key_settings_can_be_turned_off) {
   // All five off: no parameters, and a key plays itself.
   {
     Harness h(256, R"(,"transpose":false,"scale":false,"interval":false,"counter":false,"echo":false)");
-    for (const char* id : {"sk.transpose", "sk.scale", "sk.scaleKey", "sk.interval", "sk.counter",
+    for (const char* id : {"sk.transpose", "sk.scaleSlot", "sk.scaleLock", "sk.scaleDepth", "sk.interval", "sk.counter",
                            "sk.echo", "sk.echoRepeats", "sk.echoDecay", "sk.echoDry", "sk.echoClimb"})
       CHECK(h.param(id) < 0);
     CHECK(h.param("sk.pan") >= 0 && h.param("sk.a4") >= 0 && h.param("env1.attack") >= 0);
-    h.eng->setMultiKey(multiScaleIndex("Major"), 0);   // a multi's key: nothing to count in it
+    h.eng->setMultiScale(&scaleOf("Major"), 0, false);   // a multi's key: nothing to count in it
     h.run(2000, {{0, on(61)}});
     CHECK(gLog.starts.size() == 1 && gLog.starts[0].note == 61);
     h.run(4800, {{0, on(61)}});                         // a re-press still clears a stuck key
@@ -4350,7 +4526,7 @@ TEST(key_settings_can_be_turned_off) {
   {
     Harness h(256, R"(,"interval":false,"counter":false,"echo":false)");
     h.eng->params().set(h.param("sk.transpose"), 2);
-    h.eng->params().set(h.param("sk.scale"), multiScaleIndex("Major"));
+    useScale(*h.eng, "Major");
     h.run(2000, {{0, on(61)}});                         // C# + 2 = D# → D in C major
     CHECK(gLog.starts.size() == 1 && gLog.starts[0].note == 62);
     h.run(96000, {{0, off(61)}});
@@ -4360,7 +4536,7 @@ TEST(key_settings_can_be_turned_off) {
   {
     Harness h;
     CHECK(h.param("sk.transpose") >= 0 && h.param("sk.echoClimb") >= 0);
-    CHECK(h.param("sk.pan") < h.param("sk.transpose") && h.param("sk.transpose") < h.param("sk.scale") &&
+    CHECK(h.param("sk.pan") < h.param("sk.transpose") && h.param("sk.transpose") < h.param("sk.scaleSlot") &&
           h.param("sk.interval") < h.param("sk.counter") && h.param("sk.counter") < h.param("sk.echo") &&
           h.param("sk.echoDry") < h.param("sk.echoClimb"));
   }

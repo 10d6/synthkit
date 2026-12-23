@@ -49,11 +49,15 @@ struct SynthInfo {
     bool multi = false;          // the synth can be played as a Multi: parts and zones (API.md §5b)
     // The kit's key settings (API.md §4), each on unless the synth turns it off.
     bool transpose = true;       // sk.transpose
-    bool scale = true;           // sk.scale, sk.scaleKey
+    bool scale = true;           // the patch's scales (API.md §4c): sk.scaleSlot, sk.scaleLock, sk.scaleDepth
+    bool scaleFull = false;      // … and the page shows the editor straight away ("full")
+    bool tuning = true;          // plays in scales at all, its own or a multi's; off for drums and the like
     bool interval = true;        // sk.interval (and the multi's Key, which counts it)
     bool counter = true;         // sk.counter
     bool echo = true;            // sk.echo… (sk.echoClimb only with interval)
   } features;
+  // synth.json "scales": the scales the page offers, by name or group (empty: all).
+  std::vector<std::string> scales;
 
   static SynthInfo fromJson(const Json& j);  // throws std::invalid_argument
 };
@@ -106,9 +110,11 @@ class Engine {
   // For a Multi's master tuning (API.md §5b), audio thread, before process:
   // cents added to every voice's pitch (VoiceContext::pitch, pitchHz). 0 by default.
   void setTuneOffset(float cents);
-  // For a Multi's key (API.md §5b), audio thread, before process: the key a
-  // part without its own scale counts sk.interval in. Chromatic (0) by default.
-  void setMultiKey(int scale, int scaleKey);
+  // For a Multi's scale (API.md §5b), audio thread, before process: a part
+  // without a scale of its own is tuned to it and counts its Interval and
+  // scale steps in it; with `lock` its keys stay in it too. nullptr (the
+  // default) is none. The scale must stay valid until the next call.
+  void setMultiScale(const Scale* scale, int root, bool lock);
   // The A/B bypass (API.md §8): every effect off while listening. Any thread;
   // in effect from the next block. Not a parameter: not saved, not undone.
   void setFxBypass(bool on);

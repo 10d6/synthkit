@@ -1,5 +1,5 @@
 {
-  "patch": "tempo-gate",
+  "patch": "tests/sounds/tempo-gate.json",
   "transport": {
     "bpm": 118,
     "playing": true

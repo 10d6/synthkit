@@ -6,6 +6,7 @@
 #include <synthkit/engine.h>
 #include <synthkit/multi.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -119,6 +120,8 @@ SK_EXPORT(sk_info) const char* sk_info() {
   s["ampEnv"] = info.features.ampEnv;
   s["arp"] = info.features.arp;
   s["multi"] = info.features.multi;
+  s["tuning"] = info.features.tuning;
+  s["scale"] = !info.features.scale ? "none" : info.features.scaleFull ? "full" : "simple";
   s["maxParts"] = gMulti ? gMulti->maxParts() : 1;
   s["tempoInPatch"] = info.features.tempoInPatch;
   s["fxBypass"] = info.features.fxBypass;
@@ -178,18 +181,14 @@ SK_EXPORT(sk_info) const char* sk_info() {
     multis.push(entry);
   }
   j["multis"] = multis;
-  // The scales a part can be kept in (API.md §5b), Chromatic first.
+  // The scale library (API.md §4c), as patches store scales; what this synth offers.
   sk::Json scales = sk::Json::array();
-  for (int i = 0; i < sk::multiScaleCount(); ++i) scales.push(sk::multiScaleName(i));
-  j["scales"] = scales;
-  // And their notes, semitones above the key, in the same order.
-  sk::Json notes = sk::Json::array();
-  for (int i = 0; i < sk::multiScaleCount(); ++i) {
-    sk::Json n = sk::Json::array();
-    for (int s : sk::multiScaleNotes(i)) n.push(s);
-    notes.push(n);
+  for (const auto& sc : sk::scaleLibrary()) {
+    const auto& only = gEngine->info().scales;
+    if (only.empty() || std::find(only.begin(), only.end(), sc.name) != only.end() || std::find(only.begin(), only.end(), sc.group) != only.end())
+      scales.push(sk::scaleToJson(sc)["scale"]);
   }
-  j["scaleNotes"] = notes;
+  j["scales"] = scales;
   // The shared bus's spaces (API.md §5b, §8b), in kReverbSpaces order.
   sk::Json spaces = sk::Json::array();
   for (int i = 0; i < sk::dsp::kReverbSpaceCount; ++i) spaces.push(sk::dsp::kReverbSpaces[i].name);

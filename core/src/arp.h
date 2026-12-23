@@ -79,7 +79,7 @@ enum ArpSync { ArpSyncGrid, ArpSyncKey };
 struct ArpParams {
   int on = -1, mode = -1, octaves = -1, rate = -1, gate = -1, swing = -1, latch = -1, sync = -1;
   int velMode = -1, velFixed = -1, pattern = -1, evolve = -1;
-  int scale = -1, scaleKey = -1, keyLevel = -1, seqLevel = -1, seqSync = -1;   // sequencer
+  int rows = -1, keyLevel = -1, seqLevel = -1, seqSync = -1;   // sequencer
   int quantize = -1, quantizeTo = -1;
   int envMode = -1, a = -1, d = -1, s = -1, r = -1, xfade = -1;               // note envelope
   int pa = -1, pd = -1, ps = -1, pr = -1;                // phrase envelope
@@ -87,14 +87,6 @@ struct ArpParams {
 
 const std::vector<std::string>& arpRateNames();
 double arpRateBeats(int choiceIndex);
-
-// Scales for the sequencer (arp.scale): semitones of each degree above the
-// scale's root. Index 0 is Chromatic (no scale).
-struct ArpScale { const char* name; int n; int steps[12]; };
-const ArpScale& arpScale(int index);
-int arpScaleCount();
-// The pitch `degrees` scale steps from `key` (0 is the key itself).
-int arpScalePitch(int key, int degrees, int scaleIndex, int scaleRoot);
 
 class Arp {
  public:
@@ -104,6 +96,8 @@ class Arp {
   void addParams(ParamBuilder& b);
   void setBank(const CustomSlot<ArpBank>* bank) { bank_ = bank; }
   const ArpParams& params() const { return P; }
+  // Keys to an octave in the scale being played (Scale::octaveKeys).
+  void setOctave(int keys) { octave_ = keys; }
 
   void prepare(double sampleRate, int maxBlock);
   void reset();  // panic: silence, forget everything
@@ -145,6 +139,7 @@ class Arp {
   int activeNotes(int* notes, float* vels, int* chans, float* gains, bool byOrder) const;
 
   ArpParams P;
+  int octave_ = 12;
   const CustomSlot<ArpBank>* bank_ = nullptr;
   double sr_ = 48000;
   std::vector<float> phraseBuf_;

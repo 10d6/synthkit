@@ -1,6 +1,7 @@
 {
   "patch": "init",
-  "params": { "sk.transpose": -12, "sk.scale": 1, "sk.scaleKey": 0, "sk.pan": -0.5 },
+  "params": { "sk.transpose": -12, "sk.pan": -0.5 },
+  "custom": { "sk.scale": { "slots": [{ "root": 0, "scale": "Major" }] } },
   "length": 5,
   "events": [
     { "t": 0, "on": 61, "vel": 100 },

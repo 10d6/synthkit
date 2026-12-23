@@ -17,11 +17,11 @@
 
 // The strip's settings: the patch's own parameters (API.md §3), so a voice
 // keeps them when it's saved, loaded or added from a preset.
-const SK_STRIP = { volume: "master", pan: "sk.pan", transpose: "sk.transpose", scale: "sk.scale", key: "sk.scaleKey", interval: "sk.interval", counter: "sk.counter", tune: "sk.a4" };
+const SK_STRIP = { volume: "master", pan: "sk.pan", transpose: "sk.transpose", interval: "sk.interval", counter: "sk.counter", tune: "sk.a4" };
 // What a voice in a multi keeps when its picker swaps it for another preset
 // (API.md §5b): its place in the mix and its part in the music. `master` is
 // kept apart (skKeepOnSwap): as the voice's change from its preset's level.
-const SK_KEEP_ON_SWAP = ["sk.pan", "sk.a4", "sk.transpose", "sk.scale", "sk.scaleKey", "sk.interval", "sk.counter",
+const SK_KEEP_ON_SWAP = ["sk.pan", "sk.a4", "sk.transpose", "sk.scaleSlot", "sk.scaleLock", "sk.scaleDepth", "sk.interval", "sk.counter",
   "sk.echo", "sk.echoRepeats", "sk.echoDecay", "sk.echoDry", "sk.echoClimb"];
 
 // `patch` (a copy of the preset going in) with voice `old`'s settings kept
@@ -36,6 +36,10 @@ function skKeepOnSwap(patch, old, oldPreset, masterInfo) {
   for (const id of SK_KEEP_ON_SWAP) {
     if (id in from) to[id] = from[id]; else delete to[id];
   }
+  // … and its scales (custom state, API.md §4c).
+  const scales = old && old.custom && old.custom["sk.scale"];
+  if (scales) patch.custom = { ...(patch.custom || {}), "sk.scale": scales };
+  else if (patch.custom) delete patch.custom["sk.scale"];
   const def = masterInfo ? masterInfo.def : 0;
   const lo = masterInfo ? masterInfo.min : -60, hi = masterInfo ? masterInfo.max : 6;
   const lvl = (p) => { const v = p && p.params ? Number(p.params.master) : NaN; return Number.isFinite(v) ? v : def; };
@@ -54,24 +58,18 @@ function skStripDiffers(a, b, params) {
     const va = Number(id in pa ? pa[id] : info.def), vb = Number(id in pb ? pb[id] : info.def);
     if (Math.abs(va - vb) > 1e-6 * Math.max(1, Math.abs(va), Math.abs(vb))) return true;
   }
-  return false;
+  const slots = (p) => JSON.stringify((((p && p.custom) || {})["sk.scale"] || {}).slots || []);
+  return slots(a) !== slots(b);
 }
 // The patch without what a swap keeps (with `master`).
 function skSoundOf(patch) {
   const params = { ...((patch && patch.params) || {}) };
   for (const id of ["master", ...SK_KEEP_ON_SWAP]) delete params[id];
-  return { ...patch, params };
+  const custom = { ...((patch && patch.custom) || {}) };
+  delete custom["sk.scale"];
+  return { ...patch, params, custom };
 }
 const SK_MAX_ZONES = 64;   // kMaxZones (API.md §5b)
-const SK_KEY_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
-
-// The multi's key (API.md §5b), from its layout: { scale (index, 0 none), key }.
-function skMultiKey(model) {
-  const m = model.layout().master || {}, names = model.info.scales || [];
-  const scale = typeof m.scale === "string" ? Math.max(0, names.indexOf(m.scale)) : 0;
-  return { scale, key: scale ? ((Math.round(m.key || 0) % 12) + 12) % 12 : 0 };
-}
-const skKeyName = (model, k) => (k.scale ? `${SK_KEY_NAMES[k.key]} ${(model.info.scales || [])[k.scale] || ""}` : "");
 
 // An interval in steps of a scale (`notes`, semitones above its key; none or
 // twelve is Chromatic, where a step is a semitone), named as a musician would:
@@ -747,12 +745,12 @@ function skPartApp(app, part) {
   return { papp, pm };
 }
 
-// Transpose (a number with − and +), Scale with its key, and Interval (steps
-// along the voice's scale, else the multi's key) for one part. `inMulti`: the
-// voice is in a multi, whose key a Chromatic voice follows.
+// Transpose (a number with − and +), Scale (scales.js), and Interval (steps
+// along the voice's scale, else the multi's) for one part, the selected one.
+// `inMulti`: the voice is in a multi, whose scale a voice without one follows.
 function skPlayFields(rack, part, unsubs, inMulti = false) {
   const m = rack.model, { pm } = skPartApp(rack.app, part);
-  const tp = m.param(SK_STRIP.transpose), sp = m.param(SK_STRIP.scale), kp = m.param(SK_STRIP.key), ip = m.param(SK_STRIP.interval);
+  const tp = m.param(SK_STRIP.transpose), ip = m.param(SK_STRIP.interval);
   const out = { root: h("div", { class: "play-fields" }) };
   if (tp) {
     const input = h("input", { type: "number", class: "voice-num", min: tp.min, max: tp.max, step: 1, "aria-label": `Transpose, semitones`, title: "Transpose, in semitones" });
@@ -767,38 +765,16 @@ function skPlayFields(rack, part, unsubs, inMulti = false) {
     out.root.append(h("div", { class: "play-field", role: "group", "aria-label": "Transpose" }, h("span", { class: "play-label", text: "Transpose" }),
       h("span", { class: "stepper" }, step(-1, "−", "Transpose down a semitone"), input, step(1, "+", "Transpose up a semitone"))));
   }
-  if (sp) {
-    const scale = h("select", { class: "voice-sel voice-scale", "aria-label": "Scale", title: "Keep the keys in a scale: a key outside it plays the nearest scale note",
-      onchange: () => pm.set(sp.index, Number(scale.value), "ui") }, ...(sp.choices || []).map((c, i) => h("option", { value: sp.min + i, text: c })));
-    const key = kp ? h("select", { class: "voice-sel voice-key", "aria-label": "Key of the scale", title: "The scale's key",
-      onchange: () => pm.set(kp.index, Number(key.value), "ui") }, ...(kp.choices || []).map((c, i) => h("option", { value: kp.min + i, text: c.replace("#", "♯").replace(/^([A-G])b$/, "$1♭") }))) : null;
-    const show = () => {
-      const v = Math.round(pm.get(SK_STRIP.scale));
-      scale.value = String(v);
-      // In a multi with a key, Chromatic means following it.
-      const mk = inMulti ? skMultiKey(m) : { scale: 0 };
-      scale.options[0].text = mk.scale ? `Multi · ${skKeyName(m, mk)}` : (sp.choices || [])[0] || "Chromatic";
-      scale.title = v === 0 && mk.scale
-        ? `Follows the multi's key, ${skKeyName(m, mk)}, for its Interval; the keys you play aren't changed. Pick a scale to give this voice its own (that also keeps its keys in it).`
-        : "Keep the keys in a scale: a key outside it plays the nearest scale note";
-      // Following the multi's key, whose note is in the scale's name: no key of its own to pick.
-      if (key) { key.value = String(Math.round(pm.get(SK_STRIP.key))); key.disabled = v === 0; key.hidden = v === 0 && !!mk.scale; key.title = v === 0 ? "Chromatic needs no key" : "The scale's key"; }
-    };
-    unsubs.push(m.onIn(part, sp.index, show));
-    if (kp) unsubs.push(m.onIn(part, kp.index, show));
-    if (inMulti) unsubs.push(m.onLayout(show));
-    show();
-    out.scale = scale;
-    out.key = key;
-    out.root.append(h("div", { class: "play-field", role: "group", "aria-label": "Scale" }, h("span", { class: "play-label", text: "Scale" }), key, scale));
+  // Everything here that counts in the scale follows it, whoever's it is.
+  const now = () => skScaleNow(m);
+  const onScale = (fn) => unsubs.push(m.param("sk.scaleSlot") ? skPatchScales(m).watch(fn) : m.onLayout(fn));
+  if (m.param("sk.scaleSlot")) {
+    const f = new ScaleField(rack.app, skPatchScales(m));
+    unsubs.push(() => f.destroy());
+    out.scale = f;
+    out.root.append(f.el);
   }
   if (ip) {
-    // The key the steps are counted in: the voice's own scale, else the multi's.
-    const inKey = () => {
-      const own = sp ? Math.round(pm.get(SK_STRIP.scale)) : 0;
-      if (own) return { scale: own, key: kp ? Math.round(pm.get(SK_STRIP.key)) : 0 };
-      return inMulti ? skMultiKey(m) : { scale: 0, key: 0 };
-    };
     const input = h("input", { type: "number", class: "voice-num", min: ip.min, max: ip.max, step: 1, "aria-label": "Interval, in steps" });
     input.addEventListener("keydown", (e) => e.stopPropagation());
     const name = h("span", { class: "interval-name", "aria-live": "polite" });
@@ -808,18 +784,16 @@ function skPlayFields(rack, part, unsubs, inMulti = false) {
     const field = h("div", { class: "play-field", role: "group", "aria-label": "Interval" }, h("span", { class: "play-label", text: "Interval" }),
       h("span", { class: "stepper" }, step(-1, "−", "Interval down a step"), input, step(1, "+", "Interval up a step")), name);
     const show = () => {
-      const v = Math.round(pm.get(SK_STRIP.interval)), k = inKey();
+      const v = Math.round(pm.get(SK_STRIP.interval)), k = now();
       if (document.activeElement !== input) input.value = v;
-      const notes = (m.info.scaleNotes || [])[k.scale];
-      name.textContent = skIntervalName(v, k.scale ? notes : null);
-      field.title = k.scale
-        ? `Moves every note ${Math.abs(v) || "no"} step${Math.abs(v) === 1 ? "" : "s"} along ${skKeyName(m, k)}, so a 3rd is major or minor as the key has it there. A key outside the scale moves as far as the scale note nearest it.`
-        : inMulti ? "In semitones: give the multi a key (on its tab), or this voice a scale, to count in steps of a scale." : "In semitones: give the voice a scale to count in its steps.";
+      const plain = !k || skIsPiano(k);
+      name.textContent = skIntervalName(v, plain ? null : k.scale.notes);
+      field.title = !plain
+        ? `Moves every note ${Math.abs(v) || "no"} step${Math.abs(v) === 1 ? "" : "s"} along ${skScaleName(k)}, so a 3rd is whatever the scale has there. A key outside the scale moves as far as the scale note nearest it.`
+        : inMulti ? "In semitones: give the multi a scale (on its tab), or this voice one, to count in its steps." : "In semitones: give the voice a scale to count in its steps.";
     };
     unsubs.push(m.onIn(part, ip.index, show));
-    if (sp) unsubs.push(m.onIn(part, sp.index, show));
-    if (kp) unsubs.push(m.onIn(part, kp.index, show));
-    if (inMulti) unsubs.push(m.onLayout(show));
+    onScale(show);
     show();
     out.interval = input;
     out.root.append(field);
@@ -829,15 +803,21 @@ function skPlayFields(rack, part, unsubs, inMulti = false) {
   const cp = m.param(SK_STRIP.counter);
   if (cp) {
     const sel = h("select", { class: "voice-sel voice-counter", "aria-label": "Counter-voice: off, above or below the keys, or a melody over them",
-      title: "Counter: plays a second line against your keys instead of the keys. Below plays as a bass that brings phrases home to the key's root; Above plays as a voice over the tune, mostly in 3rds and 6ths; Melody plays a tune over keys you play as a bass (set Transpose to +12 to put it where a melody sits). It counts in the voice's scale, else the multi's key, and replaces the Interval. Layer it over another voice to hear both lines.",
+      title: "Counter: plays a second line against your keys instead of the keys. Below plays as a bass that brings phrases home to the key's root; Above plays as a voice over the tune, mostly in 3rds and 6ths; Melody plays a tune over keys you play as a bass (set Transpose to +12 to put it where a melody sits). It counts in the voice's scale, else the multi's, and replaces the Interval. It needs a scale close to piano tuning. Layer it over another voice to hear both lines.",
       onchange: () => pm.set(cp.index, Number(sel.value), "ui") }, ...(cp.choices || []).map((c, i) => h("option", { value: cp.min + i, text: c })));
     sel.addEventListener("keydown", (e) => e.stopPropagation());
     const show = () => {
       const v = Math.round(pm.get(SK_STRIP.counter));
       sel.value = String(v);
-      if (out.intervalField) out.intervalField.classList.toggle("is-overridden", v > 0);
+      // Its rules are about semitones: a scale far from them plays without it.
+      const works = skNearPiano(now());
+      sel.disabled = !works;
+      if (!sel.dataset.title) sel.dataset.title = sel.title;
+      sel.title = works ? sel.dataset.title : `Counter needs a scale close to piano tuning; ${now().scale.name} plays without it.`;
+      if (out.intervalField) out.intervalField.classList.toggle("is-overridden", v > 0 && works);
     };
     unsubs.push(m.onIn(part, cp.index, show));
+    onScale(show);
     show();
     out.counter = sel;
     out.root.append(h("div", { class: "play-field", role: "group", "aria-label": "Counter" }, h("span", { class: "play-label", text: "Counter" }), sel));
@@ -938,8 +918,9 @@ class MultiTab {
     const popBtn = (id, label, d) => h("button", { type: "button", class: "pop-toggle pop-toggle-" + id, "aria-expanded": "false", "aria-controls": "", title: label,
       onclick: () => rack.togglePop(id) }, skIcon(d, { size: 18 }), h("span", { text: id === "fx" ? "FX" : "Layers" }));
     this.btns = { layers: popBtn("layers", "Layers and splits", SK_ICON.layers), fx: popBtn("fx", "FX: the Room and EQ", SK_ICON.fx) };
-    // The multi's key only matters to a voice's Interval: none without one.
-    this.key = rack.model.param(SK_STRIP.interval) ? this.keyField(rack.model) : null;
+    // The multi's scale: what its voices are tuned to, unless one has its own.
+    this.scale = rack.model.info.synth.tuning === false ? null : new ScaleField(app, skMasterScales(rack.model));
+    if (this.scale) this.scale.el.classList.add("multi-key");
     // Link (API.md §5b, links.js): one knob for a control in every voice.
     const links = app.links;
     this.linkBtn = links ? h("button", { type: "button", class: "pop-toggle pop-toggle-link", "aria-pressed": "false",
@@ -949,40 +930,11 @@ class MultiTab {
       h("div", { class: "tab-id" }, this.kicker, this.name.root),
       this.meter.root,
       h("div", { class: "tab-knobs" }, knob("level", "Volume"), knob("pan", "Pan"), knob("tune", "Tune")),
-      this.key ? this.key.root : null,
+      this.scale ? this.scale.el : null,
       h("span", { class: "tab-sep", "aria-hidden": "true" }),
       this.btns.layers, this.btns.fx, this.linkBtn);
     this.unsub = sound ? (() => { const fn = () => this.show(); sound.listeners.add(fn); return () => sound.listeners.delete(fn); })() : () => {};
     this.show();
-  }
-  // The multi's key: the one a voice's Interval counts in, unless the voice
-  // has a scale of its own. It doesn't change the keys you play.
-  keyField(model) {
-    const names = model.info.scales || ["Chromatic"];
-    const write = (scale, key) => {
-      const l = model.layout(), ms = { ...(l.master || {}) };
-      if (scale > 0) { ms.scale = names[scale]; ms.key = key; } else { delete ms.scale; delete ms.key; }
-      if (Object.keys(ms).length) l.master = ms; else delete l.master;
-      model.setLayout(l);
-    };
-    const root = h("select", { class: "voice-sel multi-key-root", "aria-label": "The multi's key note",
-      onchange: () => write(skMultiKey(model).scale, Number(root.value)) }, ...SK_KEY_NAMES.map((n, i) => h("option", { value: i, text: n })));
-    const scale = h("select", { class: "voice-sel multi-key-scale", "aria-label": "The multi's scale",
-      onchange: () => write(Number(scale.value), Number(root.value)) }, ...names.map((n, i) => h("option", { value: i, text: i === 0 ? "No key" : n })));
-    const show = () => {
-      const k = skMultiKey(model);
-      scale.value = String(k.scale);
-      root.value = String(k.key);
-      root.disabled = k.scale === 0;
-    };
-    const unsub = model.onLayout(show);
-    show();
-    return {
-      root: h("div", { class: "play-field multi-key", role: "group", "aria-label": "Key",
-        title: "The multi's key. A voice's Interval counts steps in it (a 3rd above is major or minor as the key has it), unless the voice has a scale of its own. The keys you play aren't changed." },
-        h("span", { class: "play-label", text: "Key" }), root, scale),
-      unsub,
-    };
   }
   show() {
     const n = this.rack.parts;
@@ -1005,7 +957,7 @@ class MultiTab {
     b.classList.toggle("is-open", open);
     b.setAttribute("aria-expanded", String(open));
   }
-  destroy() { this.unsub(); if (this.key) this.key.unsub(); if (this.unsubLink) this.unsubLink(); if (this.lm.destroy) this.lm.destroy(); }
+  destroy() { this.unsub(); if (this.scale) this.scale.destroy(); if (this.unsubLink) this.unsubLink(); if (this.lm.destroy) this.lm.destroy(); }
 }
 
 // A voice's tab in a multi: its name (select it), mute, solo, volume, pan,

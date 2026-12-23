@@ -7,8 +7,7 @@ const KIT_PANELS = {
     ["unisonSpread", "Spread"], ["bendRange", "Bend"],
     ["sk.halfPedal", "Half pedal", "For a continuous sustain pedal: part way down, notes you let go of fade slowly instead of stopping or ringing on, like a piano's dampers. Off: the pedal is simply down past half way. On/off pedals work the same either way."]] },
   master: { title: "Output", controls: [["master", "Level"], ["sk.pan", "Pan"], ["sk.transpose", "Transpose"],
-    ["sk.scale", "Scale", "Keeps the keys you play in a scale: a key outside it plays the nearest note of the scale (ties go down). The sequencer's own notes follow its own scale."],
-    ["sk.scaleKey", "Key"], ["sk.interval", "Interval", "Moves every note this many steps along the Scale (2 is a 3rd above, major or minor as the scale has it there). With Chromatic, a step is a semitone. In a multi, a Chromatic voice counts in the multi's key."],
+    { type: "scale" }, ["sk.interval", "Interval", "Moves every note this many steps along the Scale (2 is a 3rd above, major or minor as the scale has it there). With no scale, a step is a semitone. In a multi, a voice without a scale counts in the multi's."],
     ["sk.counter", "Counter", "Plays a second line against your keys instead of the keys themselves, always in tune with them (3rds, 5ths, 6ths, octaves, 10ths) and never in parallel 5ths or octaves. Below plays as a bass: it brings phrases home to the key's root and favours I, IV and V on strong beats. Above plays as a voice over the tune, mostly in 3rds and 6ths. Melody turns it round: play a bass and it plays a tune over it, in runs to a high point and home to the key's root (Transpose +12 puts it where a melody sits). It counts in the Scale, else the multi's key. Follows one line best; layer it over another voice in a multi to hear both."],
     ["sk.a4", "A4"],
     ["sk.echo", "Echo", "Plays your keys again this long after, in time with the tempo. Without Dry only the echoes play."],
@@ -20,16 +19,16 @@ const KIT_PANELS = {
     // Each mode shows only its own controls.
     show: {
       "arp.mode": (m) => Math.round(m.get("arp.on")) === 1, "arp.octaves": (m) => Math.round(m.get("arp.on")) === 1, "arp.sync": (m) => Math.round(m.get("arp.on")) === 1,
-      "arp.scaleKey": (m) => Math.round(m.get("arp.on")) === 2, "arp.scale": (m) => Math.round(m.get("arp.on")) === 2, "arp.seqSync": (m) => Math.round(m.get("arp.on")) === 2,
+      "arp.rows": (m) => Math.round(m.get("arp.on")) === 2, "arp.seqSync": (m) => Math.round(m.get("arp.on")) === 2,
       "arp.keyLevel": (m) => Math.round(m.get("arp.on")) === 2, "arp.seqLevel": (m) => Math.round(m.get("arp.on")) === 2,
       "arp.quantize": (m) => Math.round(m.get("arp.on")) === 2 && Math.round(m.get("arp.seqSync")) === 1,
       "arp.quantizeTo": (m) => Math.round(m.get("arp.on")) === 2 && Math.round(m.get("arp.seqSync")) === 1 && m.get("arp.quantize") >= 0.5,
       "arp.evolve": (m) => Math.round(m.get("arp.on")) === 2 || (Math.round(m.get("arp.on")) === 1 && Math.round(m.get("arp.mode")) === 7),
     },
     controls: [
-    ["arp.on", "Type"], ["arp.mode", "Mode"], ["arp.scale", "Scale",
-      "Chromatic: the pattern's rows are semitones from each key. A scale: rows are steps along it, so every key's sequence stays in that one key (the key you play itself is never changed)."],
-    ["arp.scaleKey", "Key"], ["arp.rate", "Rate"], ["arp.octaves", "Octaves"], ["arp.gate", "Gate",
+    ["arp.on", "Type"], ["arp.mode", "Mode"], ["arp.rows", "Rows",
+      "What the pattern's rows count from each key you play. Semitones, or steps along the Scale (the voice's, else the multi's), so every key's sequence stays in it."],
+    ["arp.rate", "Rate"], ["arp.octaves", "Octaves"], ["arp.gate", "Gate",
       "Each note's length, as a share of a step. Over 100% notes overlap (in Mono or Legato voice mode they glide)."],
     ["arp.swing", "Swing", "Delays every other step. At 100% the late steps sit a third of a step behind: a triplet feel."],
     ["arp.latch", "Latch"], ["arp.sync", "Sync", "Grid: steps fall on the song's grid. Key: steps count from the first key of a phrase."],
@@ -141,6 +140,8 @@ class Panels {
     // Anything the layout forgot still gets a place, so no parameter is unreachable.
     const rest = this.model.params.filter((p) => !p.hidden && !p.kit && !this.placed.has(p.id));
     if (rest.length) this.root.append(this.section({ title: "More", controls: rest.map((p) => ({ param: p.id })) }));
+    // synth.json's "scale": "full": the scale editor is always on the page.
+    if (this.model.info.synth.scale === "full" && !this.placed.has("sk.scaleSlot")) this.root.append(this.section({ kit: "scale" }));
     return this.root;
   }
 
@@ -425,6 +426,11 @@ class Panels {
     const shape = spec.kit && /^shape(\d+)$/.exec(spec.kit);
     if (shape) return Number(shape[1]) <= this.model.mod.shapes ? new ShapePanel(this.app, Number(shape[1]), spec.title).root : this.missing(spec.kit);
     if (spec.kit === "arpPattern") return this.model.param("arp.pattern") ? new ArpPatternPanel(this.app, spec.title).root : this.missing(spec.kit);
+    if (spec.kit === "scale") {
+      if (!this.model.param("sk.scaleSlot")) return this.missing(spec.kit);
+      this.placed.add("sk.scaleSlot");
+      return new ScalePanel(this.app, spec.title).root;
+    }
     if (spec.kit === "modMatrix") {
       if (!this.model.mod.slots) return this.missing(spec.kit);
       this.app.matrix = new MatrixPanel(this.app);
@@ -438,7 +444,7 @@ class Panels {
       else if (KIT_PANELS[spec.kit]) s = KIT_PANELS[spec.kit];
       else return this.missing(spec.kit);
       if (s.feature && !this.model.param(s.feature)) return this.missing(spec.kit);
-      s = { ...s, title: spec.title || s.title, wide: spec.wide, controls: s.controls.map(([param, label, info]) => (info ? { param, label, info } : { param, label })) };
+      s = { ...s, title: spec.title || s.title, wide: spec.wide, controls: s.controls.map((c) => (Array.isArray(c) ? (c[2] ? { param: c[0], label: c[1], info: c[2] } : { param: c[0], label: c[1] }) : c)) };
     }
     const controls = h("div", { class: "controls" });
     for (const c of s.controls || []) {
@@ -481,6 +487,8 @@ class Panels {
       for (const id of ids) this.placed.add(id);
       return v.root;
     }
+    // The Scale control (scales.js, API.md §4c).
+    if (c.type === "scale") return this.model.param("sk.scaleSlot") ? new ScaleField(this.app, skPatchScales(this.model)).el : null;
     if (c.type === "xy") {
       const [a, b] = (c.params || []).map((id) => this.model.param(id));
       if (!a || !b) { this.problems.push(`An xy control needs two known params (got ${JSON.stringify(c.params)}).`); return null; }

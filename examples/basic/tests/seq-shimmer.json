@@ -1,5 +1,5 @@
 {
-  "patch": "seq-shimmer",
+  "patch": "tests/sounds/seq-shimmer.json",
   "transport": {
     "bpm": 96,
     "playing": true

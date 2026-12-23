@@ -1,5 +1,5 @@
 {
- "multi": "piano-and-strings",
+ "multi": "tests/multis/piano-and-strings",
  "length": 10,
  "events": [
   {

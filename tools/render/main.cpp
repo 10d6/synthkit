@@ -779,6 +779,27 @@ int runCheck(const fs::path& synthDir, const fs::path& outDir) {
     if (multis.empty()) info("no multis in multis/");
   }
 
+  // A scale reaches the sound (API.md §4c): with every key but the root moved
+  // 40 cents, the same notes can't come out the same. This catches a synth that
+  // works out frequencies from `note` rather than the note's pitch.
+  if (si.features.tuning) {
+    std::printf("\nTuning\n");
+    sk::Scale off = sk::pianoScale();
+    for (int i = 1; i < off.n; ++i) off.cents[static_cast<std::size_t>(i)] -= 40.f;
+    Scenario s = standardScenario(loaded.front().second, 48000);
+    s.events.clear();
+    for (int n : {52, 59, 67}) {   // (none is a C, the root)
+      TimedEvent t; t.seconds = 0; t.e = sk::NoteOn{n, 0.8f}; s.events.push_back(t);
+      TimedEvent u; u.seconds = 1.0; u.e = sk::NoteOff{n}; s.events.push_back(u);
+    }
+    std::stable_sort(s.events.begin(), s.events.end(), [](const TimedEvent& x, const TimedEvent& y) { return x.seconds < y.seconds; });
+    auto plain = engineFor(s), moved = engineFor(s);
+    moved->setMultiScale(&off, 0, false);
+    const Render x = render(*plain, s, {}), y = render(*moved, s, {});
+    if (x.l == y.l && x.r == y.r) fail("a scale doesn't change this synth's pitch: use ctx.pitch(), StartInfo::pitch or MidiEvent::pitch, not the note number (or say \"tuning\": false; API.md §4c)");
+    else pass("keys follow a scale's pitches");
+  }
+
   // Block size: rendering in odd block sizes must sound the same.
   std::printf("\nBlock sizes\n");
   {

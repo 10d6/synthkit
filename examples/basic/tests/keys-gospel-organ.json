@@ -1,5 +1,5 @@
 {
- "patch": "gospel-organ",
+ "patch": "tests/sounds/gospel-organ.json",
  "transport": {
   "bpm": 96,
   "playing": true

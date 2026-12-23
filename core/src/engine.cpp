@@ -10,7 +10,7 @@
 #include <stdexcept>
 
 #include "synthkit/error.h"
-#include "synthkit/multi.h"   // multiScaleSnap (the patch's scale, sk.scale)
+#include "synthkit/multi.h"   // counterStep
 
 #include "arp.h"
 #include "eventlog.h"
@@ -261,7 +261,21 @@ SynthInfo SynthInfo::fromJson(const Json& j) {
   o.multi = f["multi"].boolean(false);
   // The kit's key settings (API.md §4): on unless a synth turns them off.
   o.transpose = f["transpose"].boolean(true);
-  o.scale = f["scale"].boolean(true);
+  o.tuning = f["tuning"].boolean(true);
+  o.scale = o.tuning && f["scale"].boolean(true);
+  if (f["scale"].isString()) {
+    const std::string v = f["scale"].string();
+    if (v != "none" && v != "simple" && v != "full") fail("synth.json: features \"scale\" must be \"none\", \"simple\" or \"full\"");
+    o.scale = o.tuning && v != "none";
+    o.scaleFull = o.scale && v == "full";
+  }
+  for (auto& w : j["scales"].items()) {
+    const std::string name = w.string();
+    bool known = false;
+    for (auto& sc : scaleLibrary()) known |= sc.name == name || sc.group == name;
+    if (!known) fail("synth.json: \"scales\" has \"" + name + "\", which is no scale or group in the library (API.md §4c)");
+    s.scales.push_back(name);
+  }
   o.interval = f["interval"].boolean(true);
   o.counter = f["counter"].boolean(true);
   o.echo = f["echo"].boolean(true);
@@ -272,6 +286,21 @@ SynthInfo SynthInfo::fromJson(const Json& j) {
 // ============================================================== Core
 
 namespace detail {
+
+// The patch's scales (API.md §4c), as custom state "sk.scale": {"slots": [A, B, C, D]}.
+struct ScaleBank { std::array<ScaleSetting, kScaleSlots> slot; };
+
+static void saveScales(const ScaleBank& b, Json& j) {
+  int n = kScaleSlots;
+  while (n > 0 && !b.slot[static_cast<std::size_t>(n - 1)].on) --n;
+  Json a = Json::array();
+  for (int i = 0; i < n; ++i) a.push(scaleToJson(b.slot[static_cast<std::size_t>(i)]));
+  j["slots"] = a;
+}
+static void loadScales(const Json& j, ScaleBank& b) {
+  b = ScaleBank{};
+  for (int i = 0; i < kScaleSlots; ++i) scaleFromJson(j["slots"][i], b.slot[static_cast<std::size_t>(i)]);
+}
 
 struct Scheduled {
   Beats beat = 0;
@@ -331,11 +360,40 @@ struct Core {
   std::vector<std::unique_ptr<CustomSlotBase>> customs;
 
   int pMaster = -1, pVoiceMode = -1, pGlide = -1, pBend = -1, pUnison = -1, pUniDetune = -1, pUniSpread = -1, pA4 = -1;
-  int pPan = -1, pTranspose = -1, pScale = -1, pScaleKey = -1, pInterval = -1, pCounter = -1;
+  int pPan = -1, pTranspose = -1, pScaleSlot = -1, pScaleLock = -1, pScaleDepth = -1, pInterval = -1, pCounter = -1;
   // sk.counter: the line played against the keys so far (counterStep).
   CounterState counter;
   std::atomic<bool> fxBypass{false};       // the A/B bypass (setFxBypass)
-  int multiScale = 0, multiScaleKey = 0;   // a Multi's key (setMultiKey): for sk.interval when sk.scale is Chromatic
+  // The scale being played (API.md §4c): the patch's own, else a Multi's
+  // (setMultiScale), else piano tuning. Chosen at each block's start.
+  const CustomSlot<ScaleBank>* scaleBank = nullptr;
+  const Scale* multiScale = nullptr;
+  int multiRoot = 0;
+  bool multiLock = false;
+  const Scale* scale = &pianoScale();
+  int scaleRoot = 0;
+  bool scaleLock = false;
+  double scaleDepth = 1;
+  void chooseScale() {
+    scale = &pianoScale(); scaleRoot = 0; scaleLock = false; scaleDepth = 1;
+    if (!info.features.tuning) return;
+    if (scaleBank) {
+      const ScaleSetting& own = scaleBank->read().slot[static_cast<std::size_t>(std::clamp(stepped(pScaleSlot), 0, kScaleSlots - 1))];
+      if (own.on) {
+        scale = &own.scale;
+        scaleRoot = own.root;
+        scaleLock = stepped(pScaleLock) > 0;
+        scaleDepth = std::clamp(static_cast<double>(store->get(pScaleDepth)) / 100.0, 0.0, 1.0);
+        return;
+      }
+    }
+    if (multiScale) { scale = multiScale; scaleRoot = multiRoot; scaleLock = multiLock; }
+  }
+  // A note's exact pitch, unless it has one for the note it is now.
+  void givePitch(MidiEvent& e) const {
+    if (e.pitchNote == e.note) return;
+    e.setPitch(e.keyswitch ? static_cast<double>(e.note) : scalePitch(*scale, scaleRoot, e.note, scaleDepth));
+  }
   // Echo (sk.echo…, API.md §4): the patch's keys again, later, after the
   // transpose, scale and interval and before the synth and the arpeggiator.
   int pEcho = -1, pEchoRepeats = -1, pEchoDecay = -1, pEchoDry = -1, pEchoClimb = -1;
@@ -353,7 +411,7 @@ struct Core {
   std::vector<MidiEvent> echoTmp;
   std::vector<EchoEv> echoDue = std::vector<EchoEv>(kEchoQueue);
   uint32_t echoId() { if (++echoGen == 0) ++echoGen; return echoGen; }
-  // The patch's transpose and scale (sk.transpose, sk.scale, sk.scaleKey),
+  // The patch's transpose and scale (sk.transpose, sk.scaleSlot…),
   // applied to keys as they arrive. Each key remembers the note it started,
   // so its note-off finds it whatever the settings are by then, and a note
   // two keys share (a scale sends both to it) stops with the last of them.
@@ -541,6 +599,11 @@ struct Core {
       sequencer.setBank(seqSlot.get());
       customs.push_back(std::move(seqSlot));
     }
+    if (info.features.scale) {
+      auto slot = std::make_unique<CustomSlot<ScaleBank>>("sk.scale", CustomIO<ScaleBank>{saveScales, loadScales, ScaleBank{}}, &epoch);
+      scaleBank = slot.get();
+      customs.push_back(std::move(slot));
+    }
     std::unordered_set<std::string> ids;
     for (auto& c : customs)
       if (!ids.insert(c->id()).second) fail("duplicate custom state id '" + c->id() + "'");
@@ -586,10 +649,9 @@ struct Core {
     pPan = b.count(); b.addKit("sk.pan").name("Pan").range(-1, 1).def(0).group("Master");
     if (f.transpose) { pTranspose = b.count(); b.addKit("sk.transpose").name("Transpose").range(-48, 48).integer().def(0).unit("st").group("Tuning"); }
     if (f.scale) {
-      std::vector<std::string> scales;
-      for (int i = 0; i < detail::arpScaleCount(); ++i) scales.emplace_back(detail::arpScale(i).name);
-      pScale = b.count(); b.addKit("sk.scale").name("Scale").choices(scales).group("Tuning");
-      pScaleKey = b.count(); b.addKit("sk.scaleKey").name("Scale Key").choices({"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}).group("Tuning");
+      pScaleSlot = b.count(); b.addKit("sk.scaleSlot").name("Scale").choices({"A", "B", "C", "D"}).group("Tuning");
+      pScaleLock = b.count(); b.addKit("sk.scaleLock").name("Lock Keys to Scale").toggle().def(1).group("Tuning");
+      pScaleDepth = b.count(); b.addKit("sk.scaleDepth").name("Scale Depth").range(0, 100).def(100).unit("%").smoothing(0).group("Tuning");   // read as each note starts
     }
     if (f.interval) { pInterval = b.count(); b.addKit("sk.interval").name("Interval").range(-14, 14).integer().def(0).unit("steps").group("Tuning"); }
     if (f.counter) { pCounter = b.count(); b.addKit("sk.counter").name("Counter").choices({"Off", "Above", "Below", "Melody"}).group("Tuning"); }
@@ -865,6 +927,7 @@ struct Core {
     for (int i = 0; i < store->size(); ++i)
       if (!smoothed[static_cast<std::size_t>(i)]) values[static_cast<std::size_t>(i)] = store->get(i);
     checkMode();
+    chooseScale();
 
     bool jumped;
     updateTransport(offset, n, host, jumped);
@@ -899,6 +962,8 @@ struct Core {
       if (et > 0 || echoBusy()) runEcho(n);
     }
 
+    for (int i = 0; i < inCount; ++i) givePitch(inEv[static_cast<std::size_t>(i)]);
+
     outCount = 0;
     msgCount = 0;
     while (msgCount < static_cast<int>(msgIn.size()) && msgFromPage.pop(msgIn[static_cast<std::size_t>(msgCount)])) ++msgCount;
@@ -918,6 +983,7 @@ struct Core {
       outEv[static_cast<std::size_t>(j + 1)] = e;
     }
     if (hasArp) runArp(n, jumped);
+    for (int i = 0; i < outCount; ++i) givePitch(outEv[static_cast<std::size_t>(i)]);   // the kit's and the synth's own notes
 
     std::fill(mixL.begin(), mixL.begin() + n, 0.f);
     std::fill(mixR.begin(), mixR.begin() + n, 0.f);
@@ -988,6 +1054,8 @@ struct Core {
       else outEv[static_cast<std::size_t>(w++)] = e;
     }
     outCount = w;
+    arp.setOctave(scale->octaveKeys());
+    sequencer.setScale(scale, scaleRoot);
     arp.process(outEv.data(), outCount, arpEv.data(), count, static_cast<int>(arpEv.size()), dropped,
                 arpVals.data(), blockStart, spb, n, transport, jumped);
     outCount = 0;
@@ -1266,16 +1334,14 @@ struct Core {
   int mapNote(int key) const {
     // Stepped parameters: values[] already holds this block's setting.
     int note = std::clamp(key + stepped(pTranspose), 0, 127);
-    const int sc = stepped(pScale);
-    const int sk = stepped(pScaleKey);
-    if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, sk), 0, 127);
-    // The interval, in steps of the patch's own scale, else of a Multi's key.
+    if (scaleLock) note = scaleSnap(note, *scale, scaleRoot);
+    // The interval, in steps of the scale being played.
     const int steps = stepped(pInterval);
     return stepInKey(note, steps);
   }
   // sk.counter: Above (1), Below (2) or Melody (3) plays a counter-voice to the keys in
   // place of the Interval.
-  bool counterOn() const { return stepped(pCounter) > 0; }
+  bool counterOn() const { return stepped(pCounter) > 0 && scale->nearPiano(); }   // (its rules are about semitones)
   // The note a key plays as the counter-voice: after the transpose and scale,
   // against that note, in the patch's scale, else the Multi's key.
   // A key on a strong beat (for sk.counter): within a 32nd note of the bar's
@@ -1292,18 +1358,14 @@ struct Core {
   }
   int counterNote(int key, bool strong) {
     int note = std::clamp(key + stepped(pTranspose), 0, 127);
-    const int sc = stepped(pScale);
-    const int sk = stepped(pScaleKey);
-    if (sc > 0) note = std::clamp(multiScaleSnap(note, sc, sk), 0, 127);
+    if (scaleLock) note = scaleSnap(note, *scale, scaleRoot);
     const auto cmode = static_cast<CounterMode>(std::clamp(stepped(pCounter), 1, 3));
-    return sc > 0 ? counterStep(note, cmode, sc, sk, counter, strong) : counterStep(note, cmode, multiScale, multiScaleKey, counter, strong);
+    return counterStep(note, cmode, *scale, scaleRoot, counter, strong);
   }
-  // `steps` along the patch's scale, else the Multi's key (sk.interval).
+  // `steps` along the scale being played (sk.interval).
   int stepInKey(int note, int steps) const {
     if (steps == 0) return note;
-    const int sc = stepped(pScale);
-    const int sk = stepped(pScaleKey);
-    return std::clamp(sc > 0 ? multiScaleStep(note, steps, sc, sk) : multiScaleStep(note, steps, multiScale, multiScaleKey), 0, 127);
+    return std::clamp(scaleStep(note, steps, *scale, scaleRoot), 0, 127);
   }
 
   // Echo: the keys (as mapKey left them) again, later, each a note of its own.
@@ -1509,8 +1571,8 @@ struct Core {
       if (s.state == VoicePool::State::Released) rel *= releaseScale(values[p.relVel], s);
       s.envs[e].set(values[p.a], values[p.d], values[p.s], rel);
       float velAmt = values[p.vel];
-      float scale = 1.f - velAmt + velAmt * s.vel;
-      for (int i = 0; i < len; ++i) s.envBuf[e][static_cast<std::size_t>(i)] = s.envs[e].next() * scale;
+      float velScale = 1.f - velAmt + velAmt * s.vel;
+      for (int i = 0; i < len; ++i) s.envBuf[e][static_cast<std::size_t>(i)] = s.envs[e].next() * velScale;
     }
     const int arpMode = s.arp ? arpEnvMode() : ArpEnvOff;
     if (s.arp && arpMode == ArpEnvCrossfade) {
@@ -1613,9 +1675,9 @@ struct Core {
 
   double tune(const MidiEvent& e, uint64_t serial) {
     dsp::Rng r(dsp::hashSeed(serial, static_cast<uint64_t>(e.note), 0x7u));
-    NoteContext nc{e.note, e.vel, e.channel, r, transport, gvals};
-    double t = synth->tune(e.note, nc);
-    return std::isfinite(t) ? std::clamp(t, -24.0, 160.0) : static_cast<double>(e.note);
+    NoteContext nc{e.note, e.pitch, e.vel, e.channel, r, transport, gvals};
+    const double t = e.pitch + synth->tune(nc);
+    return std::isfinite(t) ? std::clamp(t, -24.0, 160.0) : e.pitch;
   }
 
   void startSlot(int idx, const MidiEvent& e, double tuned, uint64_t serial, int u, int uc, bool mono, double glideFrom, bool first = false) {
@@ -1656,6 +1718,7 @@ struct Core {
     StartInfo si;
     si.sounding = sounding;
     si.arp = e.arp;
+    si.pitch = s.basePitch;
     s.voice->start(NoteOn{e.note, e.vel, e.channel}, si);
   }
 
@@ -1874,6 +1937,7 @@ struct Core {
       si.legato = legato && !wasReleased;
       si.sounding = true;
       si.arp = fromArp;
+      si.pitch = s.basePitch;
       s.voice->start(NoteOn{note, vel, channel}, si);
     }
   }
@@ -1912,6 +1976,7 @@ struct Core {
       int back = held[heldCount - 1];
       MidiEvent b = e;
       b.note = back;
+      givePitch(b);
       b.vel = vel;
       uint64_t serial = ++serialCounter;
       monoTransition(back, vel, e.channel, tune(b, serial), serial, mode == Legato, e.arp, e.arpLane, gain);
@@ -2133,7 +2198,7 @@ void Engine::setBus(const BusInfo& bus) { core_->bus = bus; }
 void Engine::setFxBypass(bool on) { core_->fxBypass.store(on, std::memory_order_relaxed); }
 bool Engine::fxBypass() const { return core_->fxBypass.load(std::memory_order_relaxed); }
 void Engine::setTuneOffset(float cents) { core_->tuneOffset = static_cast<double>(cents) / 100.0; }
-void Engine::setMultiKey(int scale, int scaleKey) { core_->multiScale = scale; core_->multiScaleKey = scaleKey; }
+void Engine::setMultiScale(const Scale* scale, int root, bool lock) { core_->multiScale = scale; core_->multiRoot = root; core_->multiLock = lock; }
 void Engine::allNotesOff() { core_->reqAllOff.store(1); }
 void Engine::setMetronome(const MetronomeSettings& s) { core_->metronome.set(s); }
 MetronomeSettings Engine::metronome() const { return core_->metronome.get(); }
@@ -2278,6 +2343,12 @@ LoadResult Engine::loadPatch(const Json& in) {
   for (auto& m : params.members())
     if (st.find(m.first) < 0) r.warnings.push_back("unknown parameter '" + m.first + "' ignored");
   for (auto& c : core_->customs) c->load(j["custom"][c->id()]);
+  if (core_->scaleBank)
+    for (int i = 0; i < kScaleSlots; ++i) {
+      ScaleSetting s;
+      std::string why;
+      if (!scaleFromJson(j["custom"]["sk.scale"]["slots"][i], s, &why)) r.warnings.push_back("scale " + std::string(1, static_cast<char>('A' + i)) + ": " + why + "; piano tuning");
+    }
   for (auto& m : j["custom"].members()) {
     bool known = false;
     for (auto& c : core_->customs) known |= c->id() == m.first;
