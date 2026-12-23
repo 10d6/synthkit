@@ -446,6 +446,43 @@ changing the length) redraws the same idea, until the pattern is edited by
 hand. **Undo** brings back the pattern from before. The result is an ordinary
 pattern: edit it, save it with the patch.
 
+**Edit…** changes the notes and leaves the automation (below) alone, except
+that copy and paste take it along and doubling repeats it.
+
+**Automation** (the sequencer's; what it is: API.md §4b) sits under its piano
+roll, step for step. **Add automation** picks what a curve moves: one control,
+or *Mod source* for several through the Modulation panel (**Add route…** adds
+one). There can be four. Each has a strip showing its curve; click it, or ▸, to
+unfold and edit it. What a curve moves is shared by all eight patterns; each
+pattern has its own curves.
+
+- **Draw** draws freehand. Snapped pitches are drawn as held levels.
+- **Points:** drag a point to move it (across, it snaps to quarter steps; Shift
+  places freely), or the line between two to bend it. Double-click adds or
+  removes a point. The buttons above set how the selected point goes to the
+  next: *Step*, *Line*, *Ease in*, *Ease out*, *Ease in and out*. With pitch
+  snapped, the points stay on pitches and only the way between them curves.
+  Keys: `,` and `.` select, arrows move, Delete removes.
+- **Steps** gives each step one level.
+- **Set / Add:** the curve is the control's value, or moves it up and down from
+  the knob. Switching between them keeps the sound as it is.
+- **Snap** (pitch): semitones, steps of the scale, or off.
+- **Glide:** every jump slides, easing in and out, over part of a step. The
+  drawn curve doesn't change. A slide starts on the step, so a note starting
+  there slides too.
+- **Length:** a loop of its own, against the pattern's; the dashed line shows
+  where it repeats.
+- **Notes follow:** whether a note that's been let go but still rings keeps
+  moving with the curve. For pitch it keeps its pitch, unless changed.
+- Right-click a point for its line or to delete it, or anywhere to clear the
+  curve.
+
+While keys play, each one's playhead crosses the strips, the newest brightest.
+A control with a curve on it wears its number, and its ring shows where the
+curve has it. Turning a control that a curve is setting **pauses** the curve
+until you press **Resume** on its strip, as in a DAW; that isn't saved with the
+sound.
+
 **The shape editor** (API.md §6a) draws a grid from the shape's length and the
 time signature and snaps to sixteenths (Shift places freely):
 

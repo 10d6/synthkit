@@ -194,6 +194,10 @@ void Modulation::init(const ParamStore& store, const SynthInfo& info, std::vecto
     iArpEnv_ = add("arp.env", "Arp Envelope", Src::ArpEnv, 0, true, false);
     iArpPhrase_ = add("arp.phrase", "Arp Phrase", Src::ArpPhrase, 0, false, false);
     iArpStep_ = add("arp.step", "Arp Step", Src::ArpStep, 0, false, false);
+    for (int a = 0; a < kAutoLayers; ++a) {
+      const int at = add("arp.auto" + std::to_string(a + 1), "Automation " + std::to_string(a + 1), Src::ArpAuto, a, true, false);
+      if (a == 0) iArpAuto_ = at;
+    }
   }
   firstCustom_ = static_cast<int>(sources_.size());
   for (int c = 0; c < nCustom_; ++c) {
@@ -229,6 +233,9 @@ void Modulation::prepare(double sampleRate, int nParams, const float* values) {
   gshape_.assign(static_cast<std::size_t>(nShape_), {});
   gcustom_.assign(static_cast<std::size_t>(nCustom_), 0.f);
   off_.assign(static_cast<std::size_t>(nParams), 0.f);
+  base_.assign(static_cast<std::size_t>(nParams), 0.0);
+  gauto_ = AutoValues{};
+  auto_ = nullptr;
   isTouched_.assign(static_cast<std::size_t>(nParams), 0);
   modulated_.assign(static_cast<std::size_t>(nParams), 0);
   touched_.clear();
@@ -349,8 +356,17 @@ void Modulation::computeShape(ShapeRun& r, int s, const float* values, const flo
 
 float Modulation::modulatedParam(int p, const float* values, const float* src) const {
   const auto& m = matrix_->read();
+  const auto& sp = store_->spec(p);
+  double base = sp.toNorm(values[p]);
   float off = 0;
   bool hit = false;
+  if (auto_)
+    for (int i = 0; i < auto_->n; ++i) {
+      const auto& a = auto_->items[static_cast<std::size_t>(i)];
+      if (a.param != p) continue;
+      if (a.set) base += (a.v - base) * a.w; else off += a.v * a.w;
+      hit = true;
+    }
   for (const auto& r : m.routes) {
     if (r.dst != p) continue;
     float v = src[r.src] * r.amt;
@@ -359,8 +375,7 @@ float Modulation::modulatedParam(int p, const float* values, const float* src) c
     hit = true;
   }
   if (!hit) return values[p];
-  const auto& sp = store_->spec(p);
-  return static_cast<float>(sp.fromNorm(std::clamp(sp.toNorm(values[p]) + off, 0.0, 1.0)));
+  return static_cast<float>(sp.fromNorm(std::clamp(base + off, 0.0, 1.0)));
 }
 
 void Modulation::applyRoutes(const float* src, const float* values, float* out, bool) const {
@@ -368,15 +383,33 @@ void Modulation::applyRoutes(const float* src, const float* values, float* out, 
   auto& off = const_cast<std::vector<float>&>(off_);
   auto& touched = const_cast<std::vector<int>&>(touched_);
   auto& is = const_cast<std::vector<char>&>(isTouched_);
+  auto& base = const_cast<std::vector<double>&>(base_);
+  auto touch = [&](int p) {
+    const auto k = static_cast<std::size_t>(p);
+    if (is[k]) return;
+    is[k] = 1;
+    touched.push_back(p);
+    off[k] = 0;
+    base[k] = store_->spec(p).toNorm(values[p]);
+  };
+  // The sequencer's automation: Set takes the knob's place, Add moves it;
+  // the routes then add to either.
+  if (auto_)
+    for (int i = 0; i < auto_->n; ++i) {
+      const auto& a = auto_->items[static_cast<std::size_t>(i)];
+      const auto k = static_cast<std::size_t>(a.param);
+      touch(a.param);
+      if (a.set) base[k] += (a.v - base[k]) * a.w; else off[k] += a.v * a.w;
+    }
   for (const auto& r : m.routes) {
     float v = src[r.src] * r.amt;
     if (r.via >= 0) v *= src[r.via];
-    if (!is[static_cast<std::size_t>(r.dst)]) { is[static_cast<std::size_t>(r.dst)] = 1; touched.push_back(r.dst); off[static_cast<std::size_t>(r.dst)] = 0; }
+    touch(r.dst);
     off[static_cast<std::size_t>(r.dst)] += v;
   }
   for (int d : touched) {
     const auto& sp = store_->spec(d);
-    double n = sp.toNorm(values[d]) + off[static_cast<std::size_t>(d)];
+    double n = base[static_cast<std::size_t>(d)] + off[static_cast<std::size_t>(d)];
     out[d] = static_cast<float>(sp.fromNorm(std::clamp(n, 0.0, 1.0)));
     is[static_cast<std::size_t>(d)] = 0;
   }
@@ -385,6 +418,7 @@ void Modulation::applyRoutes(const float* src, const float* values, float* out, 
 
 void Modulation::beginBlock(const float* values, const Transport& t, double, int len, float modwheel, float bend, float aftertouch, const float* ccs) {
   curValues_ = values;
+  auto_ = &gauto_;
   double dt = len / sr_;
   // Simple sources first, so LFOs and shapes can be modulated by them (and by
   // the other LFOs and shapes, as of the previous block).
@@ -411,6 +445,7 @@ void Modulation::beginBlock(const float* values, const Transport& t, double, int
     set(iArpEnv_, 0, true);
     set(iArpPhrase_, arpPhrase_, false);
     set(iArpStep_, arpStep_, false);
+    for (int a = 0; a < kAutoLayers; ++a) set(iArpAuto_ + a, gauto_.src[static_cast<std::size_t>(a)], true);
   }
   for (int c = 0; c < nCustom_; ++c) set(firstCustom_ + c, gcustom_[static_cast<std::size_t>(c)], sources_[static_cast<std::size_t>(firstCustom_ + c)].desc.perVoice);
 
@@ -451,7 +486,10 @@ void Modulation::beginBlock(const float* values, const Transport& t, double, int
       const auto& P = lfoP_[static_cast<std::size_t>(l)];
       int idx = firstLfo_ + l;
       char pv = 0;
-      if (choiceAt(values, P.mode) != LfoVoice)
+      // (automation is each voice's own, too)
+      for (int i = 0; i < gauto_.n; ++i) pv |= gauto_.items[static_cast<std::size_t>(i)].param == P.depth;
+      if (choiceAt(values, P.mode) == LfoVoice) pv = 0;
+      else
         for (const auto& r : m.routes)
           if (r.dst == P.depth && (srcVoice_[static_cast<std::size_t>(r.src)] || (r.via >= 0 && srcVoice_[static_cast<std::size_t>(r.via)]))) { pv = 1; break; }
       lfoPvDepth_[static_cast<std::size_t>(l)] = pv;
@@ -464,6 +502,7 @@ void Modulation::beginBlock(const float* values, const Transport& t, double, int
 }
 
 void Modulation::voiceBlock(ModVoice& v, const VoiceIn& in, const float* values, const Transport& t, int len) {
+  auto_ = in.automation;
   double dt = len / sr_;
   v.age += dt;
   // Shared sources come from gsrc_. A per-voice LFO or shape keeps this
@@ -483,7 +522,10 @@ void Modulation::voiceBlock(ModVoice& v, const VoiceIn& in, const float* values,
   v.src[static_cast<std::size_t>(iAge_)] = static_cast<float>(std::clamp((t.beat - v.startBeat) / span, 0.0, 1.0));
   v.src[static_cast<std::size_t>(iOff_)] = v.offbeat;
   v.src[static_cast<std::size_t>(iRelVel_)] = in.relVel;
-  if (iArpEnv_ >= 0) v.src[static_cast<std::size_t>(iArpEnv_)] = in.arpEnv;
+  if (iArpEnv_ >= 0) {
+    v.src[static_cast<std::size_t>(iArpEnv_)] = in.arpEnv;
+    for (int a = 0; a < kAutoLayers; ++a) v.src[static_cast<std::size_t>(iArpAuto_ + a)] = in.automation ? in.automation->src[static_cast<std::size_t>(a)] : 0.f;
+  }
   for (int c = 0; c < nCustom_; ++c)
     if (!std::isnan(v.custom[static_cast<std::size_t>(c)])) v.src[static_cast<std::size_t>(firstCustom_ + c)] = v.custom[static_cast<std::size_t>(c)];
 
@@ -521,6 +563,7 @@ void Modulation::voiceBlock(ModVoice& v, const VoiceIn& in, const float* values,
   std::copy(values, values + v.vals.size(), v.vals.begin());
   applyRoutes(v.src.data(), values, v.vals.data(), false);
   if (v.fresh) { std::copy(v.vals.begin(), v.vals.end(), v.prevVals.begin()); v.fresh = false; }
+  auto_ = &gauto_;
 }
 
 void Modulation::noteOn(ModVoice& v, int note, float vel, const Transport& t, uint64_t serial, bool firstOfPhrase) {
@@ -599,6 +642,7 @@ void Modulation::publish(const ModVoice* d) {
   const auto& m = matrix_->read();
   std::fill(modulated_.begin(), modulated_.end(), 0);
   for (const auto& r : m.routes) modulated_[static_cast<std::size_t>(r.dst)] = 1;
+  for (int i = 0; i < gauto_.n; ++i) modulated_[static_cast<std::size_t>(gauto_.items[static_cast<std::size_t>(i)].param)] = 1;
   const auto& vals = d ? d->vals : gvals_;
   for (std::size_t i = 0; i < s.params.size(); ++i) s.params[i] = modulated_[i] ? vals[i] : NAN;
   for (int k = 0; k < nShape_; ++k) {

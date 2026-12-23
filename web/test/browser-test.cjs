@@ -683,6 +683,123 @@ async function main() {
         else pass("sequencer: its own controls, interval rows and pattern bank");
       }
 
+      // The sequencer's automation (automation.js): drawing, easing, what it
+      // does to the engine, and keeping curves when the notes change.
+      if (await page.$(".auto")) {
+        const ev = (fn, arg) => page.evaluate(fn, arg);
+        const wait = (ms) => page.waitForTimeout(ms);
+        const routesWere = await ev(() => { const m = window.synthkit.model, was = m.routes(); m.setRoutes([]); return was; });
+        await ev(() => {
+          const m = window.synthkit.model, bank = m.custom("sk.seq");
+          m.set("arp.on", 2); m.set("arp.pattern", 1); m.set("arp.seqSync", 1);
+          bank.patterns[0] = { steps: 8, notes: [[0, 12, 1, 100], [4, 7, 4, 100]] };
+          delete bank.auto;
+          m.setCustom("sk.seq", bank);
+          window.synthkit.app.history.clear();
+          document.querySelector(".auto").scrollIntoView({ block: "center" });
+        });
+        const pick = async (text) => { await page.locator(".auto-add").click(); await page.locator(".pick-search").fill(text); await page.locator(".pick-list .pick-item").first().click(); };
+        const seq = () => ev(() => window.synthkit.model.custom("sk.seq"));
+        const curve = async (id) => ((await seq()).patterns[0].auto || {})[id] || [];
+        // Where step x, height v (0…1) of an open curve is on screen.
+        const spot = async (id, x, v) => {
+          await page.locator(`.auto-c${id} .auto-area`).evaluate((e) => e.scrollIntoView({ block: "center" }));
+          const b = await page.locator(`.auto-c${id} .auto-svg`).boundingBox();
+          return [b.x + 52 + (x * (b.width - 56)) / 8, b.y + 9 + (1 - v) * (b.height - 18)];
+        };
+        const drag = async (id, from, to, n = 12) => {
+          const a = await spot(id, ...from), z = await spot(id, ...to);
+          await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(...z, { steps: n }); await page.mouse.up();
+        };
+        await pick("pitch offset");
+        await page.locator('.auto [data-tool="steps"]').click();
+        await drag(1, [0.5, 0.5 + 3.2 / 24], [3.5, 0.5 + 3.2 / 24]);
+        let c = await curve(1);
+        if (JSON.stringify(c) !== JSON.stringify([[0, 3, 1], [4, 0, 1]])) fail(`automation: snapped steps gave ${JSON.stringify(c)}`);
+        else pass("automation: Steps draws pitches on whole semitones");
+        // Ease from the held +3 down to 0: a line from step 2 to step 4, bent.
+        await page.locator('.auto [data-tool="points"]').click();
+        let p = await spot(1, 2, 0.5 + 3 / 24);
+        await page.mouse.dblclick(...p);
+        await page.locator('.auto [data-shape="s"]').click();
+        c = await curve(1);
+        const eased = c.length === 3 && c[1][0] === 2 && c[1][1] === 3 && c[1][2] === 2 && c[1][3] > 0;
+        await page.locator('.auto [data-shape="line"]').click();
+        await wait(450);
+        await drag(1, [3, 0.5 + 1.5 / 24], [3, 0.5 + 2.6 / 24]);
+        c = await curve(1);
+        const at3 = await ev((pts) => window.synthkit.app.automation.evaluate(pts, 3), c);
+        if (!eased || !(c[1][3] > 0.05) || Math.abs(at3 - 2.6) > 0.2 || c[2][1] !== 0) fail(`automation: easing gave ${JSON.stringify(c)}, ${at3} at step 3`);
+        else pass("automation: a line eases, and bends to where it's dragged, between snapped pitches");
+        await ev(() => window.synthkit.app.history.undo());
+        const straight = (await curve(1))[1];
+        await ev(() => window.synthkit.app.history.redo());
+        if (straight[3] || JSON.stringify(await curve(1)) !== JSON.stringify(c)) fail("automation: undo and redo"); else pass("automation: undo and redo");
+        // Notes edited, generated and doubled: the curves stay.
+        await ev(() => { const panel = document.querySelector(".arp-area"); panel.scrollIntoView({ block: "center" }); panel.focus(); });
+        await page.keyboard.press("."); await page.keyboard.press("ArrowUp");
+        const moved = (await seq()).patterns[0].notes.some((n) => n[1] === 13 || n[1] === 8), kept = JSON.stringify(await curve(1)) === JSON.stringify(c);
+        await page.locator(".arp-bar button", { hasText: "Edit…" }).click();
+        await page.locator(".menu-item", { hasText: "Repeat to double length" }).click();
+        const twice = await curve(1), bank2 = (await seq()).patterns[0];
+        const same = await ev(([a, b]) => [0.5, 2.5, 3.3, 5].every((x) => Math.abs(window.synthkit.app.automation.evaluate(a, x) - window.synthkit.app.automation.evaluate(b, x + 8)) < 1e-3 && Math.abs(window.synthkit.app.automation.evaluate(a, x) - window.synthkit.app.automation.evaluate(b, x)) < 1e-3), [c, twice]);
+        if (!moved || !kept || bank2.steps !== 16 || bank2.notes.length !== 4 || !same) fail(`automation: after editing notes: moved ${moved}, kept ${kept}, doubled ${same}`);
+        else pass("automation: editing notes keeps the curves, and doubling the pattern repeats them");
+        await ev(() => window.synthkit.app.history.undo());
+        // Set and Add of a control; the engine follows the same curve as the page draws.
+        await page.locator(".auto-c1").evaluate((e) => e.scrollIntoView({ block: "center" }));
+        await pick("cutoff");
+        await page.locator('.auto [data-tool="draw"]').click();
+        await drag(2, [0, 0.2], [8, 0.9], 30);
+        c = await curve(2);
+        const units = c[c.length - 1][1] > 3000 && c[0][1] < 200;
+        const freq = () => ev((x) => { const m = window.synthkit.model, l = m.custom("sk.seq"), k = m.norm("filter.cutoff"), y = window.synthkit.app.automation.evaluate(l.patterns[0].auto[2], x); return l.auto[1].mode === "add" ? k + y : m.toNorm("filter.cutoff", y); }, c[1][0]);
+        const asSet = await freq();
+        await page.locator('.auto-c2 .seg-btn', { hasText: "Add" }).click();
+        const asAdd = await freq();
+        await page.locator('.auto-c2 .seg-btn', { hasText: "Set" }).click();
+        if (!units || Math.abs(asSet - asAdd) > 0.02) fail(`automation: cutoff curve ${JSON.stringify(c).slice(0, 120)}, set ${asSet}, add ${asAdd}`);
+        else pass("automation: curves are kept in the control's units, and Set and Add sound the same");
+        await ev(() => { const m = window.synthkit.model, b = m.custom("sk.seq"); b.auto[1].keys = true; b.patterns[0].auto[2] = [[0, 200, 2, 0.4], [6, 8000, 0, -0.5], [8, 300]]; m.setCustom("sk.seq", b); m.set("arp.rate", 3); window.synthkit.app.noteOn(48, 100); });
+        let worst = 0, seen = 0;
+        for (let i = 0; i < 12; i++) {
+          await wait(90);
+          const d = await ev(() => {
+            const app = window.synthkit.app, m = app.model, mm = app.modMeters, at = mm.latest[m.mod.sources.length + m.params.length + m.mod.shapes * 2], v = mm.param(m.param("filter.cutoff").index);
+            if (!(at >= 0) || Number.isNaN(v)) return null;
+            const pts = m.custom("sk.seq").patterns[0].auto[2].map((p) => [p[0], m.toNorm("filter.cutoff", p[1]), p[2] || 0, p[3] || 0]);
+            return Math.abs(m.toNorm("filter.cutoff", v) - window.synthkit.app.automation.evaluate(pts, at % 8)) + (document.querySelectorAll(".auto-c2 .auto-head").length ? 0 : 9);
+          });
+          if (d !== null) { worst = Math.max(worst, d); seen++; }
+        }
+        if (seen < 6 || worst > 0.03) fail(`automation: engine and page differ by ${worst} (${seen} readings)`);
+        else pass(`automation: the engine plays the curve the page draws (within ${worst.toFixed(3)})`);
+        // Turning the knob takes over; Resume hands back. Neither is an edit.
+        const badge = await ev(() => document.querySelector('[data-param="filter.cutoff"]').dataset.auto);
+        const steps0 = await ev(() => window.synthkit.app.history.undoStack.length);
+        await ev(() => window.synthkit.model.setNorm("filter.cutoff", 0.33, "ui"));
+        await wait(150);
+        const held = await ev(() => ({ paused: !!window.synthkit.model.custom("sk.seq").auto[1].paused, saved: JSON.stringify(window.synthkit.model.savePatch().custom["sk.seq"].auto).includes("paused"), ring: window.synthkit.app.modMeters.param(window.synthkit.model.param("filter.cutoff").index) }));
+        await page.locator(".auto-c2 .auto-resume").click();
+        await wait(150);
+        const back = await ev(() => ({ paused: !!window.synthkit.model.custom("sk.seq").auto[1].paused, steps: window.synthkit.app.history.undoStack.length, ring: window.synthkit.app.modMeters.param(window.synthkit.model.param("filter.cutoff").index) }));
+        if (badge !== "2" || !held.paused || held.saved || !(held.ring === null || Number.isNaN(held.ring)) || back.paused || back.steps !== steps0 + 1 || !(back.ring > 0)) fail(`automation: pause ${JSON.stringify({ badge, held, back, steps0 })}`);
+        else pass("automation: turning a control pauses its curve until Resume, and saves neither");
+        await ev(() => window.synthkit.app.noteOff(48));
+        // A mod source: routed from its strip, and its routes go with it.
+        await pick("mod source");
+        await page.locator(".auto-c3 button", { hasText: "Add route" }).click();
+        await page.locator(".pick-search").fill("resonance"); await page.locator(".pick-list .pick-item").first().click();
+        const routed = await ev(() => window.synthkit.model.routes().some((r) => r.src === "arp.auto3" && r.dst === "filter.reso"));
+        const says = await page.locator(".auto-c3 .auto-note").textContent();
+        await page.screenshot({ path: path.join(outDir, "automation.png") });
+        await page.locator(".auto-c3 button", { hasText: "×" }).click();
+        const gone = await ev(() => window.synthkit.model.routes().every((r) => r.src !== "arp.auto3") && window.synthkit.model.custom("sk.seq").auto.length === 2);
+        if (!routed || !/Resonance \+50%/.test(says) || !gone) fail(`automation: mod source routed ${routed}, "${says}", removed ${gone}`);
+        else pass("automation: a mod source is routed from its strip, and removing it removes its routes");
+        await ev((routes) => { const m = window.synthkit.model, b = m.custom("sk.seq"); delete b.auto; for (const q of b.patterns) delete q.auto; m.setCustom("sk.seq", b); m.set("arp.on", 0); m.reset("arp.rate"); m.setRoutes(routes); }, routesWere);
+      }
+
       // Undo / redo (history.js) and the panels' reset buttons (reset.js).
       {
         const ev = (fn, arg) => page.evaluate(fn, arg);
@@ -832,9 +949,9 @@ async function main() {
         const a = await ev(() => window.synthkit.app.presets.current.name);
         await ev(() => window.synthkit.app.presets.step(1));
         const b = await ev(() => window.synthkit.app.presets.current.name);
-        await ev(() => window.synthkit.app.presets.step(1));
+        const pads = ["Arp Pluck", "Seq Dorian Riff", "Seq Slides"];
+        for (let i = 1; i < pads.length; i++) await ev(() => window.synthkit.app.presets.step(1));
         const c = await ev(() => window.synthkit.app.presets.current.name);
-        const pads = ["Arp Pluck", "Seq Dorian Riff"];
         if (JSON.stringify(padList.sort()) !== JSON.stringify(pads) || !pads.includes(a) || !pads.includes(b) || a === b || c !== a)
           fail(`Sequences: lists ${JSON.stringify(padList)}, steps ${a} → ${b} → ${c}`);
         else pass("picking a category lists only its presets, and stepping stays inside it");

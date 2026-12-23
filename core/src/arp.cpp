@@ -89,6 +89,19 @@ void arpLoadBank(const Json& j, ArpBank& b) {
   b = out;
 }
 
+void seqSaveBank(const ArpBank& b, Json& j) {
+  arpSaveBank(b, j);
+  autoSaveLayers(b.autos, j);
+  for (int i = 0; i < kArpPatterns; ++i) autoSaveCurves(b.curves[static_cast<std::size_t>(i)], j["patterns"][static_cast<std::size_t>(i)]);
+}
+
+void seqLoadBank(const Json& j, ArpBank& b, const ParamStore& store) {
+  arpLoadBank(j, b);
+  autoLoadLayers(j, b.autos);
+  for (int i = 0; i < kArpPatterns; ++i) autoLoadCurves(j["patterns"][static_cast<std::size_t>(i)], b.curves[static_cast<std::size_t>(i)]);
+  autoResolve(b.autos, b.curves.data(), kArpPatterns, store);
+}
+
 double arpRateBeats(int i) { return kRates[std::clamp(i, 0, kRateCount - 1)].beats; }
 
 const std::vector<std::string>& arpRateNames() {

@@ -406,8 +406,9 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
     const auto nSrc = engine.modSources().size();
     const auto nPar = static_cast<std::size_t>(engine.params().size());
     const auto nShp = static_cast<std::size_t>(engine.shapeCount()) * 2;
-    modBuf_.resize(nSrc + nPar + nShp);
+    modBuf_.resize(nSrc + nPar + nShp + static_cast<std::size_t>(engine.seqLaneCount()));
     engine.readModMeters(modBuf_.data(), modBuf_.data() + nSrc, modBuf_.data() + nSrc + nPar);
+    engine.readSeqPositions(modBuf_.data() + nSrc + nPar + nShp);
     juce::Array<juce::var> mod;
     mod.ensureStorageAllocated(static_cast<int>(modBuf_.size()));
     for (float v : modBuf_) mod.add(finiteOrNull(v));

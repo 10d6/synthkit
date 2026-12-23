@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "automation.h"
 #include "synthkit/custom.h"
 #include "synthkit/dsp/envelopes.h"
 #include "synthkit/dsp/rng.h"
@@ -47,6 +48,10 @@ struct ArpPattern {
 
 struct ArpBank {
   std::array<ArpPattern, kArpPatterns> patterns{};
+  // The sequencer's automation: what each of the four moves, and each
+  // pattern's curves. Kept out of ArpPattern, which the audio thread copies.
+  AutoLayers autos{};
+  std::array<AutoCurves, kArpPatterns> curves{};
 };
 
 // The pattern generator (arpgen.cpp): a seeded, musical random pattern.
@@ -72,6 +77,9 @@ ArpBank arpDefaultBank();
 ArpBank arpDefaultSeqBank();   // the sequencer's: rows are intervals
 void arpSaveBank(const ArpBank& b, Json& j);
 void arpLoadBank(const Json& j, ArpBank& b);
+// The sequencer's bank: the same, with its automation.
+void seqSaveBank(const ArpBank& b, Json& j);
+void seqLoadBank(const Json& j, ArpBank& b, const ParamStore& store);
 enum ArpEnvMode { ArpEnvOff, ArpEnvMultiply, ArpEnvReplace, ArpEnvCrossfade };
 enum ArpType { ArpTypeOff, ArpTypeArp, ArpTypeSeq };   // arp.on
 enum ArpSync { ArpSyncGrid, ArpSyncKey };

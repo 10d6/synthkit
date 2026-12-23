@@ -97,7 +97,7 @@ SK_EXPORT(sk_init) int sk_init() {
   gEvents.reserve(1024);
   gMeterSources = gEngine->modSources().size();
   gMeterParams = static_cast<std::size_t>(gEngine->params().size());
-  gMeters.assign(gMeterSources + gMeterParams + static_cast<std::size_t>(gEngine->shapeCount()) * 2, 0.f);
+  gMeters.assign(gMeterSources + gMeterParams + static_cast<std::size_t>(gEngine->shapeCount()) * 2 + static_cast<std::size_t>(gEngine->seqLaneCount()), 0.f);
   return 1;
 }
 
@@ -209,6 +209,7 @@ SK_EXPORT(sk_info) const char* sk_info() {
   mod["slots"] = gEngine->modSlots();
   mod["lfos"] = gEngine->lfoCount();
   mod["shapes"] = gEngine->shapeCount();
+  mod["lanes"] = gEngine->seqLaneCount();
   j["mod"] = mod;
   return ret(j.dump(0));
 }
@@ -332,9 +333,11 @@ SK_EXPORT(sk_set_shapes) const char* sk_set_shapes(const char* json) {
   return ret(sk::Json(gEngine->setShapes(v)).dump(0));
 }
 
-// Mod meters: [sources…, params… (NaN = unmodulated), (phase, value) per shape].
+// Mod meters: [sources…, params… (NaN = unmodulated), (phase, value) per shape,
+// position per sequencer lane].
 SK_EXPORT(sk_mod_meters) float* sk_mod_meters() {
   gEngine->readModMeters(gMeters.data(), gMeters.data() + gMeterSources, gMeters.data() + gMeterSources + gMeterParams);
+  gEngine->readSeqPositions(gMeters.data() + gMeterSources + gMeterParams + static_cast<std::size_t>(gEngine->shapeCount()) * 2);
   return gMeters.data();
 }
 SK_EXPORT(sk_mod_meter_count) int sk_mod_meter_count() { return static_cast<int>(gMeters.size()); }

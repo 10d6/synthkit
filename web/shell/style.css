@@ -588,6 +588,56 @@ button, input, select { font: inherit; color: inherit; }
   .shape-hint { display: none; }
 }
 
+/* ---- the sequencer's automation (automation.js) ---- */
+.auto { margin-top: 12px; }
+.auto-c1, [data-auto="1"] { --auto: #b4530a; } .auto-c2, [data-auto="2"] { --auto: #17795a; }
+.auto-c3, [data-auto="3"] { --auto: #8a3fc4; } .auto-c4, [data-auto="4"] { --auto: #b02a66; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :is(.auto-c1, [data-auto="1"]) { --auto: #f0a35e; } :root:not([data-theme="light"]) :is(.auto-c2, [data-auto="2"]) { --auto: #5fcfa3; }
+  :root:not([data-theme="light"]) :is(.auto-c3, [data-auto="3"]) { --auto: #c99af2; } :root:not([data-theme="light"]) :is(.auto-c4, [data-auto="4"]) { --auto: #f58fb8; }
+}
+:root[data-theme="dark"] :is(.auto-c1, [data-auto="1"]) { --auto: #f0a35e; } :root[data-theme="dark"] :is(.auto-c2, [data-auto="2"]) { --auto: #5fcfa3; }
+:root[data-theme="dark"] :is(.auto-c3, [data-auto="3"]) { --auto: #c99af2; } :root[data-theme="dark"] :is(.auto-c4, [data-auto="4"]) { --auto: #f58fb8; }
+.auto-title { font-weight: 650; font-variation-settings: "wdth" 80; }
+.auto-add { margin-left: auto; }
+.auto-strip { border-top: 1px solid var(--edge); padding: 8px 0; }
+.auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; }
+.auto-num { min-width: 18px; height: 18px; border-radius: 9px; background: var(--auto); color: var(--panel); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.auto-note { color: var(--ink-soft); font-size: 12px; }
+.auto-gap { flex: 1; }
+.auto-resume { border-color: var(--auto); color: var(--auto); }
+.auto-field { display: inline-flex; align-items: center; gap: 5px; }
+.auto-field .arp-label { display: inline-flex; align-items: center; gap: 3px; color: var(--ink-soft); font-size: 12px; }
+.auto-field .menu-select { padding: 2px 6px; font-size: 12px; }
+.auto-len { min-width: 4.2em; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.auto-shapes { flex-wrap: wrap; }
+.auto-shape { display: inline-flex; align-items: center; gap: 5px; }
+.auto-shape:disabled { opacity: 0.45; cursor: default; }
+.auto-svg { display: block; width: 100%; height: auto; cursor: crosshair; }
+.auto-strip.is-idle .auto-area { opacity: 0.45; }
+.auto-row-line { stroke: var(--edge); stroke-width: 0.6; opacity: 0.55; }
+.auto-zero { stroke: var(--ink-soft); stroke-width: 1; opacity: 0.7; }
+.auto-knob { stroke: var(--ink-soft); stroke-width: 1; stroke-dasharray: 4 4; }
+.auto-loop { stroke: var(--ink-soft); stroke-width: 1; stroke-dasharray: 3 3; }
+.auto-line { fill: none; stroke: var(--auto); stroke-width: 2; stroke-linejoin: round; }
+.auto-line.is-repeat { opacity: 0.35; }
+.auto-line.is-empty { stroke-dasharray: 5 4; opacity: 0.6; }
+.auto-line.is-sel { stroke: var(--ink); stroke-width: 3; }
+.auto-fill { fill: var(--auto); opacity: 0.14; }
+.auto-fill.is-repeat { opacity: 0.05; }
+.auto-point { fill: var(--panel); stroke: var(--auto); stroke-width: 2; cursor: grab; }
+.auto-point.is-step { fill: var(--auto); }
+.auto-point.is-sel { stroke: var(--ink); stroke-width: 2.5; }
+.auto-head { stroke: var(--ink); stroke-width: 1.2; opacity: 0.8; pointer-events: none; }
+.auto-dot { fill: var(--auto); pointer-events: none; }
+.auto-head.is-older, .auto-dot.is-older { opacity: 0.4; }
+.auto-tip { fill: var(--ink); pointer-events: none; }
+.auto-tip-text { fill: var(--panel); font-size: 11px; pointer-events: none; }
+/* A control a curve moves wears its number; the ring shows where it is. */
+.ctl.is-automated::before { content: attr(data-auto); position: absolute; top: -3px; left: 0; z-index: 1; min-width: 15px; height: 15px; border-radius: 8px; background: var(--auto); color: var(--panel); font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; }
+.ctl.is-automated .knob-mod { stroke: var(--auto); opacity: 0.95; }
+.ctl.is-auto-set :is(.knob-arc, .knob-pointer) { opacity: 0.4; }
+
 /* Dragging controls must never start a text selection. */
 .shape-area, .amt, .knob-dial, .slider-track, .wheel, .xy-pad, .keys, .seg { -webkit-user-select: none; user-select: none; }
 

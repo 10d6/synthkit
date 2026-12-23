@@ -60,7 +60,7 @@ class ArpPatternPanel {
     root.append(this.bar, this.gen, this.area, this.hint);
 
     this.load();
-    for (const id of ["sk.arp", "sk.seq"]) this.m.onCustom(id, () => { if (!this.committing && id === this.bankId()) { this.load(); this.draw(); } });
+    for (const id of ["sk.arp", "sk.seq"]) this.m.onCustom(id, () => { if (!this.committing && id === this.bankId()) { this.load(); this.syncBar(); this.draw(); } });
     const retype = () => { this.sel = -1; this.genLive = false; this.undo = null; this.load(); this.syncBar(); this.syncGen(); this.draw(); };
     this.m.on("arp.on", retype);
     const rescale = () => { if (this.isSeq()) { this.syncBar(); this.draw(); } };
@@ -68,6 +68,9 @@ class ArpPatternPanel {
     if (this.m.param("sk.scaleSlot")) skPatchScales(this.m).watch(rescale); else this.m.onLayout(rescale);
     this.m.on("arp.pattern", () => { this.sel = -1; this.genLive = false; this.undo = null; this.load(); this.syncBar(); this.syncGen(); this.draw(); });
     this.m.on("arp.mode", () => this.syncBar());
+    // The sequencer's automation, its steps under the notes' (automation.js): last,
+    // so it sees this panel's data already up to date.
+    if (this.m.custom("sk.seq") !== undefined) { this.auto = new SeqAutomation(app, this); root.append(this.auto.root); }
     // Playhead: while a phrase is running (its envelope above silence), even
     // between notes, from the arp.step and arp.phrase sources.
     const si = this.m.sourceIndex;
@@ -102,7 +105,7 @@ class ArpPatternPanel {
     this.notes = (p.notes || []).map((n) => ({ s: n[0] | 0, r: Math.round(n[1] || 0), l: Math.max(1, n[2] | 0 || 1), v: n[3] === undefined ? 100 : n[3] | 0, c: n[4] === undefined ? 100 : n[4] | 0 }));
     if (this.sel >= this.notes.length) this.sel = -1;
   }
-  commit(byHand) {
+  commit(byHand, more = {}) {
     if (byHand && this.genLive) { this.genLive = false; this.syncGen(); }
     const notes = this.notes
       .filter((n) => n.s >= 0 && n.s < this.pattern.steps)
@@ -113,7 +116,8 @@ class ArpPatternPanel {
     const fresh = this.m.custom(this.bankId()) || {};
     const pats = Array.isArray(fresh.patterns) ? fresh.patterns : [];
     while (pats.length < SK_ARP.patterns) pats.push({ steps: 16, notes: [] });
-    pats[this.index()] = { steps: this.pattern.steps, notes };
+    // The rest of the pattern (the sequencer's automation) stays as it is.
+    pats[this.index()] = { ...pats[this.index()], steps: this.pattern.steps, notes, ...more };
     this.committing = true;
     this.m.setCustom(this.bankId(), { ...fresh, patterns: pats });
     this.committing = false;
@@ -126,10 +130,11 @@ class ArpPatternPanel {
     n = Math.min(SK_ARP.maxSteps, Math.max(1, Math.round(n)));
     if (n === this.pattern.steps) return;
     this.pattern.steps = n;
-    if (this.genLive) { this.generate(false); this.syncBar(); return; }   // a generated pattern is redrawn at the new length
+    if (this.genLive) { this.generate(false); this.syncBar(); if (this.auto) this.auto.build(); return; }   // a generated pattern is redrawn at the new length
     for (const note of this.notes) note.l = Math.min(note.l, Math.max(1, n - note.s));
     this.commit(true);
     this.syncBar();
+    if (this.auto) this.auto.build();
   }
 
   syncBar() {
@@ -164,7 +169,7 @@ class ArpPatternPanel {
     const [lo, hi] = this.rowRange();
     const rows = hi - lo + 1;
     const rowH = this.W < 480 ? 13 : 15;
-    const labelW = 30, laneGap = 8, laneH = 44;
+    const labelW = this.isSeq() ? 52 : 30, laneGap = 8, laneH = 44;
     const gridTop = 2, gridH = rows * rowH;
     const stepW = (this.W - labelW - 4) / this.pattern.steps;
     return { lo, hi, rows, rowH, labelW, gridTop, gridH, stepW, laneTop: gridTop + gridH + laneGap, laneH, H: gridTop + gridH + laneGap + laneH + 4 };
@@ -172,6 +177,7 @@ class ArpPatternPanel {
   resize() {
     this.W = Math.max(280, Math.round(this.area.clientWidth));
     this.draw();
+    if (this.auto) this.auto.drawAll();
   }
   cellAt(x, y, L = this.layout()) {
     const s = Math.floor((x - L.labelW) / L.stepW);
@@ -479,11 +485,13 @@ class ArpPatternPanel {
   toolsMenu(e) {
     const r = e.currentTarget.getBoundingClientRect();
     const steps = this.pattern.steps;
-    const edit = (fn) => () => { fn(); this.sel = -1; this.dedupe(); this.commit(true); };
+    // fn may return more to change in the pattern: its automation curves.
+    const edit = (fn) => () => { const more = fn(); this.sel = -1; this.dedupe(); this.commit(true, more || {}); if (this.auto) this.auto.build(); };
+    const curves = () => { const p = this.bank.patterns[this.index()]; return this.isSeq() && p.auto ? JSON.parse(JSON.stringify(p.auto)) : undefined; };
     this.app.menu(r.left, r.bottom + 4, [
       { label: "Clear", run: edit(() => { this.notes = []; }) },
-      { label: "Copy pattern", run: () => { skArpClipboard = { steps, notes: this.notes.map((n) => ({ ...n })) }; this.app.toast("Pattern copied"); } },
-      { label: "Paste pattern", disabled: !skArpClipboard, run: edit(() => { this.pattern.steps = skArpClipboard.steps; this.notes = skArpClipboard.notes.map((n) => ({ ...n })); this.syncBar(); }) },
+      { label: "Copy pattern", run: () => { skArpClipboard = { steps, notes: this.notes.map((n) => ({ ...n })), auto: curves() }; this.app.toast("Pattern copied"); } },
+      { label: "Paste pattern", disabled: !skArpClipboard, run: edit(() => { this.pattern.steps = skArpClipboard.steps; this.notes = skArpClipboard.notes.map((n) => ({ ...n })); this.syncBar(); return this.isSeq() && skArpClipboard.auto ? { auto: skArpClipboard.auto } : null; }) },
       null,
       { label: "Shift left a step", run: edit(() => { for (const n of this.notes) n.s = (n.s + steps - 1) % steps; this.clampLengths(); }) },
       { label: "Shift right a step", run: edit(() => { for (const n of this.notes) n.s = (n.s + 1) % steps; this.clampLengths(); }) },
@@ -499,6 +507,7 @@ class ArpPatternPanel {
         this.notes = this.notes.concat(this.notes.map((n) => ({ ...n, s: n.s + steps })));
         this.pattern.steps = steps * 2;
         this.syncBar();
+        return this.auto ? { auto: this.auto.doubled(curves(), steps) } : null;
       }) },
     ]);
   }
