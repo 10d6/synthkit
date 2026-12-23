@@ -29,6 +29,8 @@ void Seq::reset() {
   glive_ = false;
   gv_.fill(0);
   gw_.fill(0);
+  if (take.on) takeEnd(take.pos);
+  take.wait = 0;
 }
 
 float Seq::stepPosAt(int sample) const {
@@ -410,6 +412,10 @@ Seq::AutoVoice Seq::autoStart(int lane, int sample) const {
   v.serial = l.serial;
   v.pos = v.start = v.held = lanePos(l, sample);
   v.pattern = v.heldPattern = lanePattern(l, sample);
+  if (take.live()) {
+    v.heldLayer = v.startLayer = take.layer;
+    v.heldValue = v.startValue = take.heard;
+  }
   return v;
 }
 
@@ -422,7 +428,12 @@ void Seq::autoAdvance(AutoVoice& v, int sample, int len, bool held) const {
   } else {
     v.pos += len / (spb_ * stepLen());
   }
-  if (held) { v.held = v.pos; v.heldPattern = v.pattern; }
+  if (held) {
+    v.held = v.pos;
+    v.heldPattern = v.pattern;
+    v.heldLayer = take.live() ? take.layer : -1;
+    v.heldValue = take.heard;
+  }
 }
 
 float Seq::autoValue(const ArpBank& b, int layer, int pattern, double pos, int note) const {
@@ -430,6 +441,10 @@ float Seq::autoValue(const ArpBank& b, int layer, int pattern, double pos, int n
   const AutoLayer& l = b.autos[li];
   const int len = l.len > 0 ? l.len : std::clamp(b.patterns[pi].steps, 1, kArpMaxSteps);
   const float v = b.curves[pi][li].eval(static_cast<float>(std::fmod(pos, len)), l.glide);
+  return autoOffset(l, v, note);
+}
+
+float Seq::autoOffset(const AutoLayer& l, float v, int note) const {
   if (!l.pitch) return v;
   double st = v;
   if (l.snap == AutoSnap::Scale) {
@@ -453,11 +468,12 @@ void Seq::autoVoice(const AutoVoice& v, bool isKey, int note, AutoValues& out) c
   for (int i = 0; i < kAutoLayers; ++i) {
     const auto k = static_cast<std::size_t>(i);
     const AutoLayer& l = b.autos[k];
-    if (!l.active() || (isKey && !l.keys)) continue;
-    const bool tail = l.follow == AutoFollow::Tail;
+    const bool tail = l.follow == AutoFollow::Tail, byHand = tail ? recording(i) : (l.follow == AutoFollow::Held ? v.heldLayer : v.startLayer) == i;
+    if (!(l.active() || (byHand && l.used)) || (isKey && !l.keys)) continue;
     const int pattern = tail ? v.pattern : v.heldPattern;
-    if (b.curves[static_cast<std::size_t>(pattern)][k].pts.empty()) continue;
-    const float y = autoValue(b, i, pattern, tail ? v.pos : l.follow == AutoFollow::Held ? v.held : v.start, note);
+    if (!byHand && b.curves[static_cast<std::size_t>(pattern)][k].pts.empty()) continue;
+    const float y = byHand ? autoOffset(l, tail ? take.heard : l.follow == AutoFollow::Held ? v.heldValue : v.startValue, note)
+                           : autoValue(b, i, pattern, tail ? v.pos : l.follow == AutoFollow::Held ? v.held : v.start, note);
     if (l.param >= 0) out.items[static_cast<std::size_t>(out.n++)] = {l.param, l.set, l.pitch && l.set ? 0.5f + y : y, 1.f};
     else out.src[k] = y;
   }
@@ -486,11 +502,11 @@ void Seq::autoGlobal(int sample, int len, const ParamStore& store, AutoValues& o
   for (int i = 0; i < kAutoLayers; ++i) {
     const auto k = static_cast<std::size_t>(i);
     const AutoLayer& l = b.autos[k];
-    const bool on = lane && l.active() && !b.curves[static_cast<std::size_t>(gauto_.pattern)][k].pts.empty();
+    const bool byHand = l.used && recording(i), on = lane && (byHand || (l.active() && !b.curves[static_cast<std::size_t>(gauto_.pattern)][k].pts.empty()));
     // A parameter in whole steps can't glide without playing what's between.
     const bool jump = l.param >= 0 && store.spec(l.param).step > 0;
     if (on) {
-      const float y = autoValue(b, i, gauto_.pattern, gauto_.pos, gnote_);
+      const float y = byHand ? autoOffset(l, take.heard, gnote_) : autoValue(b, i, gauto_.pattern, gauto_.pos, gnote_);
       gv_[k] = jump || gw_[k] < 1e-3f ? y : gv_[k] + (y - gv_[k]) * slew;
     }
     gw_[k] = jump ? (on ? 1.f : 0.f) : gw_[k] + ((on ? 1.f : 0.f) - gw_[k]) * slew;
@@ -498,6 +514,117 @@ void Seq::autoGlobal(int sample, int len, const ParamStore& store, AutoValues& o
     if (l.param >= 0) out.items[static_cast<std::size_t>(out.n++)] = {l.param, l.set, l.pitch && l.set ? 0.5f + gv_[k] : gv_[k], gw_[k]};
     else if (l.target.empty()) out.src[k] = gv_[k] * gw_[k];
   }
+}
+
+// ----------------------------------------------------------------- recording it
+
+int Seq::takeLane() const {
+  if (!P_ || !vals_ || !bank_ || choice(P_->on) != ArpTypeSeq) return -1;
+  int best = -1;
+  for (int i = 0; i < kLanes; ++i) {
+    const Lane& l = lanes_[static_cast<std::size_t>(i)];
+    if (l.used && l.gate && (best < 0 || l.serial > lanes_[static_cast<std::size_t>(best)].serial)) best = i;
+  }
+  return best;
+}
+
+void Seq::takeTell(AutomationMove::Kind kind, double at) {
+  AutomationMove m;
+  m.kind = kind;
+  m.layer = take.layer + 1;
+  m.pattern = take.pattern;
+  m.step = static_cast<float>(std::fmod(take.start, take.loop) + (at - take.start));
+  m.value = take.value;
+  take.out.push(m);
+  take.told = 0;
+}
+
+void Seq::takeEnd(double at) {
+  take.on = false;
+  take.wait = 0.6;
+  takeTell(AutomationMove::Kind::End, std::max(at, take.start));
+}
+
+void Seq::takeFollow(int sample) {
+  const Lane& l = lanes_[static_cast<std::size_t>(take.lane)];
+  if (l.used && l.gate && l.serial == take.serial) take.pos = std::max(take.pos, lanePos(l, sample));
+}
+
+void Seq::takeMove(float v, int sample) {
+  if (take.arm.layer < 1 || take.arm.layer > kAutoLayers || !std::isfinite(v)) return;
+  if (take.arm.step > 0) v = std::round(v / take.arm.step) * take.arm.step;
+  if (take.on) {
+    if (v == take.value) return;
+    takeFollow(sample);
+    take.value = v;
+    take.moved = take.pos;
+    take.still = 0;
+    takeTell(AutomationMove::Kind::Move, take.pos);
+    return;
+  }
+  const int li = takeLane();
+  if (li < 0) return;
+  const Lane& l = lanes_[static_cast<std::size_t>(li)];
+  const ArpBank& b = bank_->read();
+  const int layer = take.arm.layer - 1, pattern = lanePattern(l, sample);
+  if (!b.autos[static_cast<std::size_t>(layer)].used) return;
+  if (take.wait <= 0 || take.layer != layer) take.heard = v;   // (else from the last take's value)
+  take.on = true;
+  take.wait = 0;
+  take.layer = layer;
+  take.value = v;
+  take.lane = li;
+  take.serial = l.serial;
+  take.pattern = pattern;
+  const int own = b.autos[static_cast<std::size_t>(layer)].len;
+  take.loop = own > 0 ? own : std::clamp(b.patterns[static_cast<std::size_t>(pattern)].steps, 1, kArpMaxSteps);
+  take.start = take.pos = take.moved = lanePos(l, std::max(sample, l.startAt));
+  take.still = 0;
+  takeTell(AutomationMove::Kind::Start, take.start);
+}
+
+void Seq::takeCommands() {
+  TakeCommand c;
+  while (take.in.pop(c)) {
+    switch (c.type) {
+      case TakeCommand::Type::Arm:
+        if (take.on && c.arm.layer != take.layer + 1) takeEnd(take.pos);
+        take.arm = c.arm;
+        break;
+      case TakeCommand::Type::Touch: takeMove(c.value, 0); break;
+      case TakeCommand::Type::LetGo: if (take.on) { takeFollow(0); takeEnd(take.pos); } break;
+      case TakeCommand::Type::Written: take.wait = 0; break;
+    }
+  }
+}
+
+bool Seq::takeWheel(const MidiEvent& e, int sample) {
+  const bool bend = e.type == MidiEvent::Type::PitchBend;
+  if ((!bend && !e.isCC(1)) || !takesWheels()) return false;
+  const AutomationArm& a = take.arm;
+  if (!bend) { takeMove(a.modLow + (a.high - a.modLow) * std::clamp(e.value, 0.f, 1.f), sample); return true; }
+  // Back at rest, the bend wheel has let go.
+  if (std::fabs(e.value) < 1e-3f) { if (take.on) { takeFollow(sample); takeEnd(take.pos); } return true; }
+  takeMove(a.mid + (e.value > 0 ? a.high - a.mid : a.mid - a.low) * std::clamp(e.value, -1.f, 1.f), sample);
+  return true;
+}
+
+void Seq::takeAdvance(int sample, int len) {
+  if (!take.live()) return;
+  const double secs = len / sr_;
+  // Values in steps are heard as steps; others glide over the jumps between MIDI's 128.
+  if (take.arm.step > 0) take.heard = take.value;
+  else take.heard += (take.value - take.heard) * (1.f - static_cast<float>(std::exp(-secs / 0.005)));
+  if (!take.on) { take.wait = std::max(0.0, take.wait - secs); return; }
+  const Lane& l = lanes_[static_cast<std::size_t>(take.lane)];
+  // Its key was let go, or the pattern changed under it.
+  if (choice(P_->on) != ArpTypeSeq || !l.used || !l.gate || l.serial != take.serial || lanePattern(l, sample) != take.pattern) { takeEnd(take.pos); return; }
+  take.pos = std::max(take.pos, lanePos(l, sample));
+  take.still += secs;
+  take.told += secs;
+  // Once round, a hand holding still would wipe out what it just did.
+  if (take.still > 0.25 && take.pos >= take.start + take.loop) { takeEnd(std::max(take.start + take.loop, take.moved)); return; }
+  if (take.told >= 0.02) takeTell(AutomationMove::Kind::Move, take.pos);
 }
 
 void Seq::autoPositions(float* out, float* keys, int n) const {

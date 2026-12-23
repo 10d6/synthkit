@@ -98,6 +98,7 @@ class ArpPatternPanel {
 
   // Data ---------------------------------------------------------------------------
   type() { return Math.round(this.m.get("arp.on")); }              // 0 off, 1 arp, 2 sequencer
+  stepsOf(i) { const p = this.bank.patterns[i]; return i === this.index() || !p ? this.pattern.steps : Math.min(SK_ARP.maxSteps, Math.max(1, Math.round(p.steps || 16))); }
   isSeq() { return this.type() === 2 && this.m.custom("sk.seq") !== undefined; }
   bankId() { return this.isSeq() ? "sk.seq" : "sk.arp"; }
   scaled() { return this.isSeq() && Math.round(this.m.get("arp.rows")) === 1; }   // rows are steps of the scale being played

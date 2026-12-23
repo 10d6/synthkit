@@ -237,7 +237,7 @@ async function main() {
   const l14 = await page.evaluate(() => ({ parts: window.synthkit.model.layout().parts.length, part: window.synthkit.model.part }));
   check(l14.parts === factoryMulti.parts.length && l14.part === 1, "the DAW's multi loads, with the part the window had selected",
     `after multi state: ${JSON.stringify(l14)}`);
-  check((await sent()).filter((m) => m.t !== "meta" && m.t !== "select").length === 0,
+  check((await sent()).filter((m) => m.t !== "meta" && m.t !== "select" && m.key !== "synthkit:keyboard:velocity").length === 0,   // (saved a moment after it was last changed)
     "a multi from the DAW isn't echoed back", `sent ${JSON.stringify((await sent()).map((m) => m.t))}`);
   check(await page.evaluate(() => window.synthkit.app.sound.mode === "multi" && document.querySelectorAll(".voice-tab").length === 2),
     "a two-part multi from the DAW (saved before the modes) shows as a multi", "not a multi");
@@ -316,6 +316,28 @@ async function main() {
   check(meta14 && typeof meta14.ui.part === "number" && meta14.ui.currents && Array.isArray(meta14.ui.dirtyParts) && meta14.ui.sound && meta14.ui.sound.current,
     "the plugin is told the part, presets and changes per part, and the sound's name",
     `meta ${JSON.stringify(meta14)}`);
+
+  // Recording automation: the plugin is told what's armed; the moves it heard become a curve.
+  await clear();
+  await page.evaluate(() => {
+    const m = window.synthkit.model, b = m.custom("sk.seq");
+    m.set("arp.on", 2);
+    b.patterns[0] = { steps: 8, notes: [[0, 12, 8, 100]] };
+    b.auto = [{ id: 1, target: "sk.pitch", mode: "set", snap: "semitones", follow: "held" }];
+    m.setCustom("sk.seq", b);
+  });
+  const part15 = await page.evaluate(() => window.synthkit.model.part);
+  await page.evaluate(() => document.querySelector(".auto-c1 .auto-rec").click());
+  const arm15 = (await sent("autoArm")).pop();
+  check(arm15 && arm15.layer === 1 && arm15.p === part15 && arm15.low === -12 && arm15.mid === 0 && arm15.high === 12 && arm15.step === 1, "Record arms the curve in the plugin, with what the wheels do", JSON.stringify(arm15));
+  await clear();
+  await page.evaluate((p) => window.__deliver({ t: "autoMoves", list: [[p, 0, 1, 0, 6.02, 3], [p, 1, 1, 0, 7.01, 5], [p, 1, 1, 0, 8.4, 5], [p, 2, 1, 0, 9.03, 5]] }), part15);
+  const pts15 = await page.evaluate(() => window.synthkit.model.custom("sk.seq").patterns[0].auto["1"]);
+  const order15 = (await sent()).map((m) => m.t).filter((t) => t === "custom" || t === "autoWritten");
+  check(JSON.stringify(pts15) === JSON.stringify([[0, 5, 1], [1, 0, 1], [6, 3, 1], [7, 5, 1]]) && order15.join() === "custom,autoWritten", "a take that runs past the loop's end becomes the curve, then the plugin is told", JSON.stringify({ pts15, order15 }));
+  await clear();
+  await page.evaluate(() => window.synthkit.model.selectPart(0));
+  check((await sent("autoArm")).some((m) => m.layer === 0 && m.p === part15), "showing another part disarms it", JSON.stringify(await sent("autoArm")));
 
   await page.screenshot({ path: path.join(outDir, "ui-plugin.png") });
   check(errors.length === 0, "no console errors in plugin mode", `console errors: ${errors.join(" | ")}`);

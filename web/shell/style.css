@@ -606,6 +606,14 @@ button, input, select { font: inherit; color: inherit; }
 .auto-note { color: var(--ink-soft); font-size: 12px; }
 .auto-gap { flex: 1; }
 .auto-resume { border-color: var(--auto); color: var(--auto); }
+.auto-rec { display: inline-flex; align-items: center; gap: 5px; }
+.auto-rec-dot { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--error); }
+.auto-strip .auto-rec[aria-pressed="true"] { background: none; border-color: var(--error); color: var(--error); }
+.auto-rec[aria-pressed="true"] .auto-rec-dot, .is-recording .auto-rec-dot { background: var(--error); }
+.auto-strip.is-recording .auto-rec, .auto-strip.is-recording .auto-rec[aria-pressed="true"] { background: #b3261e; border-color: #b3261e; color: #fff; }
+.is-recording .auto-rec .auto-rec-dot { background: #fff; border-color: #fff; }
+.is-recording .auto-note { color: var(--error); font-weight: 600; }
+.is-recording .auto-head:not(.is-older) { stroke: var(--error); stroke-width: 2; }
 .auto-field { display: inline-flex; align-items: center; gap: 5px; }
 .auto-field .arp-label { display: inline-flex; align-items: center; gap: 3px; color: var(--ink-soft); font-size: 12px; }
 .auto-field .menu-select { padding: 2px 6px; font-size: 12px; }

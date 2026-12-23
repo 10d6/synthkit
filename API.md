@@ -997,6 +997,18 @@ curve for an automation leaves its control to the knob (and its mod source at
 0). `"paused": true` appears on one whose knob was turned by hand on the page
 (PAGE.md §10); patches are saved without it.
 
+**Recording a curve.** The page can arm one (PAGE.md §10). While it's armed and
+a key's sequence plays, moving its control on the page, or the bend wheel or
+CC 1, moves the curve instead: every voice hears the hand's value, and neither
+the parameter nor the sound gets the move (a synth's `processEvents` still sees
+the wheels; a parameter bound to CC 1 with `.cc(1)` stays put). The engine
+notes each move at the step it was heard, so timing doesn't depend on the page
+or the block size. A take ends when the control is let go of, the bend wheel
+is back at rest, the key comes up, or a hand holding still has gone once round
+the loop. A synth has nothing to do for this. An adapter with its own page
+uses `Engine::armAutomation`, `touchAutomation`, `releaseAutomation`,
+`takeAutomationMove` and `automationWritten` (`engine.h`).
+
 **Two envelopes.** Both are applied by the kit, like the amp envelope (§4):
 
 - The **note envelope** shapes each note the arpeggiator or sequencer plays

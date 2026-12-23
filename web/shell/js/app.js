@@ -239,6 +239,7 @@ class App {
       this.sendTransport();
       if (this.fxBypass) this.audio.send({ t: "fxBypass", on: true });
       if (this.metronome) this.metronome.send();
+      if (this.automation) this.automation.rec.sync(true);
     } catch (err) {
       console.error(err);
       this.toast(`Audio couldn't start: ${err.message}`, "error");

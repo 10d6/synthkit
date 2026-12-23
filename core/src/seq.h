@@ -15,6 +15,8 @@
 #include "arp.h"
 #include "synthkit/scale.h"
 
+#include "take.h"
+
 namespace sk::detail {
 
 class Seq {
@@ -39,6 +41,10 @@ class Seq {
     double pos = 0;           // now, in steps since the lane began
     double start = 0, held = 0;   // at its note-on; and the last while it was held
     int pattern = 0, heldPattern = 0;
+    // The curve being recorded, as the voice last had it while held, and as it
+    // started (layer -1: it wasn't).
+    int heldLayer = -1, startLayer = -1;
+    float heldValue = 0, startValue = 0;
   };
   // All for sample `sample` of the block just processed.
   AutoVoice autoStart(int lane, int sample) const;
@@ -50,6 +56,14 @@ class Seq {
   // Each lane's position in steps, newest first; -1 for the rest, and
   // its key. For the page.
   void autoPositions(float* out, float* keys, int n) const;
+
+  // Recording a curve (take.h). At the start of a block, once process() is done:
+  // what the page asked. Then for each stretch of it, in order.
+  AutoTake take;
+  void takeCommands();
+  bool takeWheel(const MidiEvent& e, int sample);   // true: it moved the curve, so the sound doesn't get it
+  bool takesWheels() const { return take.arm.layer > 0 && takeLane() >= 0; }
+  void takeAdvance(int sample, int len);
 
   void process(const ArpParams& P, const MidiEvent* in, int nIn, MidiEvent* out, int& outCount, int outCap, int& dropped,
                const float* vals, Beats blockStart, double spb, int frames, const Transport& t, bool jumped);
@@ -86,6 +100,13 @@ class Seq {
   int lanePattern(const Lane& l, int sample) const { return sample < l.patternAt ? l.patternWas : l.pattern; }
   int patternNow() const { return std::clamp(choice(P_->pattern) - 1, 0, kArpPatterns - 1); }
   float autoValue(const ArpBank& b, int layer, int pattern, double pos, int note) const;
+  float autoOffset(const AutoLayer& l, float v, int note) const;   // a curve's value as the matrix takes it
+  bool recording(int layer) const { return take.layer == layer && take.live(); }
+  int takeLane() const;             // the key a take follows: the newest one held
+  void takeMove(float v, int sample);
+  void takeEnd(double at);
+  void takeFollow(int sample);      // where along the pattern it is now
+  void takeTell(AutomationMove::Kind kind, double at);
   int choice(int i) const { return i >= 0 ? static_cast<int>(std::lround(vals_[i])) : 0; }
   float get(int i) const { return i >= 0 ? vals_[i] : 0.f; }
   double stepLen() const { return arpRateBeats(choice(P_->rate)); }
