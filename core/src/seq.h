@@ -47,8 +47,9 @@ class Seq {
   void autoVoice(const AutoVoice& v, bool isKey, int note, AutoValues& out) const;
   // For what all voices share (effects, a Global LFO's rate): the newest lane.
   void autoGlobal(int sample, int len, const ParamStore& store, AutoValues& out);
-  // Each lane's position in steps, newest first; -1 for the rest. For the page.
-  void autoPositions(float* out, int n) const;
+  // Each lane's position in steps, newest first; -1 for the rest, and
+  // its key. For the page.
+  void autoPositions(float* out, float* keys, int n) const;
 
   void process(const ArpParams& P, const MidiEvent* in, int nIn, MidiEvent* out, int& outCount, int outCap, int& dropped,
                const float* vals, Beats blockStart, double spb, int frames, const Transport& t, bool jumped);

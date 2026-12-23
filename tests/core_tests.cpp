@@ -2648,6 +2648,52 @@ TEST(seq_automation_of_what_voices_share) {
   CHECK(at[0] < 0);
 }
 
+TEST(seq_reports_its_keys_and_notes) {
+  Harness h(256, kArp);
+  seqOn(h, {{"arp.gate", 100}});
+  automate(h, R"([{"id":1,"target":"sk.pitch"}])", R"({"steps":4,"notes":[[0,12,2,100],[0,7,1,100]],"auto":{"1":[[0,2,1]]}})");
+  std::array<float, 16> keys{}, notes{}, bends{};
+  auto down = [&] {
+    h.eng->readSeqNotes(keys.data(), notes.data(), bends.data());
+    std::vector<int> v;
+    for (std::size_t i = 0; i < notes.size(); ++i) if (notes[i] >= 0) { v.push_back(static_cast<int>(notes[i])); CHECK_NEAR(bends[i], 2, 1e-3); }
+    std::sort(v.begin(), v.end());
+    return v;
+  };
+  h.run(2560);
+  CHECK(down().empty() && keys[0] < 0);
+  h.run(3072, {{h.pos, on(60)}});
+  CHECK(down() == (std::vector<int>{67, 72}));      // not the held key
+  CHECK(keys[0] == 60.f && keys[1] < 0);
+  h.run(6144, {{h.pos, on(62)}});
+  h.eng->readSeqNotes(keys.data(), notes.data(), bends.data());
+  CHECK(keys[0] == 62.f && keys[1] == 60.f);        // newest first
+  h.run(24000, {{h.pos, off(60)}, {h.pos + 1, off(62)}});
+  CHECK(down().empty() && keys[0] < 0);
+}
+
+TEST(all_notes_off_lifts_the_pedal_for_sequences) {
+  // As it does for the voices: the page (or a DAW) thinks the pedal is up, so
+  // the next key must stop its arpeggio (1) or sequence (2) when it's let go.
+  auto cc = [](int n, float v) { MidiEvent e; e.type = MidiEvent::Type::CC; e.cc = n; e.value = v; return e; };
+  for (const int type : {1, 2}) for (const bool wasOff : {false, true}) {
+    Harness h(256, kArp);
+    seqOn(h);
+    automate(h, "[]", R"({"steps":2,"notes":[[0,12,2,100]]})");
+    h.eng->params().set(h.param("arp.on"), wasOff ? 0 : type);
+    h.run(2560, {{0, cc(64, 1)}});
+    h.run(2560, {{h.pos, cc(123, 0)}});
+    h.eng->params().set(h.param("arp.on"), type);
+    h.run(2560);
+    h.run(256, {{h.pos, on(60)}});
+    CHECK(h.eng->takeStats().activeVoices > 0);
+    h.run(48000, {{h.pos, off(60)}});
+    int sounding = 0;
+    for (int i = 0; i < 100; ++i) { h.run(256); sounding += h.eng->takeStats().activeVoices; }
+    CHECK(sounding == 0);
+  }
+}
+
 TEST(seq_automation_is_saved) {
   Harness h(256, kArp);
   const char* layers = R"([{"id":1,"target":"sk.pitch","mode":"add","snap":"scale","follow":"held","glide":0.25,"length":12,"keys":true},

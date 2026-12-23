@@ -221,6 +221,7 @@ void Arp::clearAll(bool hard) {
   nChord_ = 0;
   down_.fill(0);
   sustained_.fill(false);
+  pedal_ = false;   // all notes off lifts it, as it does for the voices
   running_ = false;
   gateOn_ = false;
   phraseEnv_.gate(false);
@@ -271,6 +272,7 @@ void Arp::process(const MidiEvent* in, int nIn, MidiEvent* out, int& outCount, i
     // isn't missed when this is turned back on (no later one would ever come).
     for (int i = 0; i < nIn; ++i) {
       if (in[i].isCC(64)) pedal_ = in[i].value >= 0.5f;
+      else if (in[i].isCC(123) || in[i].isCC(120)) pedal_ = false;
       if (outCount >= outCap) { ++dropped; continue; }
       out[outCount++] = in[i];
     }

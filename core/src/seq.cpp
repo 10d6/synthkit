@@ -93,6 +93,7 @@ void Seq::clearAll(bool hard) {
   }
   down_.fill(0);
   sustained_.fill(false);
+  pedal_ = false;   // all notes off lifts it, as it does for the voices
 }
 
 void Seq::process(const ArpParams& P, const MidiEvent* in, int nIn, MidiEvent* out, int& outCount, int outCap, int& dropped,
@@ -129,6 +130,7 @@ void Seq::process(const ArpParams& P, const MidiEvent* in, int nIn, MidiEvent* o
     // isn't missed when this is turned back on (no later one would ever come).
     for (int i = 0; i < nIn; ++i) {
       if (in[i].isCC(64)) pedal_ = in[i].value >= 0.5f;
+      else if (in[i].isCC(123) || in[i].isCC(120)) pedal_ = false;
       if (outCount >= outCap) { ++dropped; continue; }
       out[outCount++] = in[i];
     }
@@ -498,8 +500,9 @@ void Seq::autoGlobal(int sample, int len, const ParamStore& store, AutoValues& o
   }
 }
 
-void Seq::autoPositions(float* out, int n) const {
+void Seq::autoPositions(float* out, float* keys, int n) const {
   std::fill(out, out + n, -1.f);
+  std::fill(keys, keys + n, -1.f);
   if (!P_ || !vals_ || choice(P_->on) != ArpTypeSeq) return;
   uint64_t below = UINT64_MAX;
   for (int k = 0; k < n; ++k) {
@@ -509,6 +512,7 @@ void Seq::autoPositions(float* out, int n) const {
     if (!best) return;
     below = best->serial;
     out[k] = static_cast<float>(lanePos(*best, frames_));
+    keys[k] = static_cast<float>(best->key);
   }
 }
 

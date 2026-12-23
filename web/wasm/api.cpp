@@ -97,7 +97,7 @@ SK_EXPORT(sk_init) int sk_init() {
   gEvents.reserve(1024);
   gMeterSources = gEngine->modSources().size();
   gMeterParams = static_cast<std::size_t>(gEngine->params().size());
-  gMeters.assign(gMeterSources + gMeterParams + static_cast<std::size_t>(gEngine->shapeCount()) * 2 + static_cast<std::size_t>(gEngine->seqLaneCount()), 0.f);
+  gMeters.assign(gMeterSources + gMeterParams + static_cast<std::size_t>(gEngine->shapeCount()) * 2 + static_cast<std::size_t>(gEngine->seqLaneCount()) * 4, 0.f);
   return 1;
 }
 
@@ -334,10 +334,13 @@ SK_EXPORT(sk_set_shapes) const char* sk_set_shapes(const char* json) {
 }
 
 // Mod meters: [sources…, params… (NaN = unmodulated), (phase, value) per shape,
-// position per sequencer lane].
+// position per sequencer lane, key per lane, notes down, their pitch offsets].
 SK_EXPORT(sk_mod_meters) float* sk_mod_meters() {
   gEngine->readModMeters(gMeters.data(), gMeters.data() + gMeterSources, gMeters.data() + gMeterSources + gMeterParams);
-  gEngine->readSeqPositions(gMeters.data() + gMeterSources + gMeterParams + static_cast<std::size_t>(gEngine->shapeCount()) * 2);
+  float* seq = gMeters.data() + gMeterSources + gMeterParams + static_cast<std::size_t>(gEngine->shapeCount()) * 2;
+  const int lanes = gEngine->seqLaneCount();
+  gEngine->readSeqPositions(seq);
+  gEngine->readSeqNotes(seq + lanes, seq + 2 * lanes, seq + 3 * lanes);
   return gMeters.data();
 }
 SK_EXPORT(sk_mod_meter_count) int sk_mod_meter_count() { return static_cast<int>(gMeters.size()); }

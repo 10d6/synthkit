@@ -21,7 +21,7 @@ SHELL = os.path.join(HERE, "shell")
 
 # Page scripts, concatenated in this order into one module script.
 PAGE_JS = ["wasi.js", "model.js", "history.js", "audio.js", "host.js", "controls.js", "dialog.js", "panels.js",
-           "reset.js", "modulation.js", "arp.js", "automation.js", "presets.js", "controllers.js", "keyboard.js", "midi.js", "clock.js", "multi.js", "bus.js", "links.js", "eq.js", "scales.js", "rack.js", "sound.js", "diagnostics.js", "spectrum.js", "metronome.js", "recorder.js", "app.js"]
+           "reset.js", "modulation.js", "sidekeys.js", "arp.js", "automation.js", "presets.js", "controllers.js", "keyboard.js", "midi.js", "clock.js", "multi.js", "bus.js", "links.js", "eq.js", "scales.js", "rack.js", "sound.js", "diagnostics.js", "spectrum.js", "metronome.js", "recorder.js", "app.js"]
 
 
 def read(path):

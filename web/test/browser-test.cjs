@@ -673,7 +673,7 @@ async function main() {
           const r = {
             controls: shown("arp.rows") && shown("arp.keyLevel") && shown("arp.keyOn") && shown("arp.keyOn") === !document.querySelector(".arp-key-sound").hidden && !shown("arp.mode") && !shown("arp.octaves"),
             title: document.querySelector(".arp-pattern-panel .panel-title").textContent,
-            key: [...document.querySelectorAll(".arp-row-label")].some((e) => e.textContent === "Key"),
+            key: !!document.querySelector(".arp-area .side-key-held") && document.querySelectorAll(".arp-area .side-key").length === document.querySelectorAll(".arp-area .key-row").length,
             notes: document.querySelectorAll(".arp-note").length === m.custom("sk.seq").patterns[0].notes.length,
           };
           document.querySelector(".arp-key-sound").click();
@@ -708,11 +708,15 @@ async function main() {
         // Where step x, height v (0…1) of an open curve is on screen.
         const spot = async (id, x, v) => {
           await page.locator(`.auto-c${id} .auto-area`).evaluate((e) => e.scrollIntoView({ block: "center" }));
-          const b = await page.locator(`.auto-c${id} .auto-svg`).boundingBox();
-          return [b.x + 52 + (x * (b.width - 56)) / 8, b.y + 27 + (1 - v) * (b.height - 36)];
+          return ev(([id, x, v]) => {
+            const a = window.synthkit.app.automation, st = a.strips.get(id);
+            a.reveal(st, [x, v]);
+            const G = a.geo(st), r = st.svg.getBoundingClientRect();
+            return [r.x + (G.px(x) * r.width) / G.W, r.y + (G.py(v) * r.height) / G.H];
+          }, [id, x, v]);
         };
         const drag = async (id, from, to, n = 12) => {
-          const a = await spot(id, ...from), z = await spot(id, ...to);
+          await spot(id, ...from); const z = await spot(id, ...to), a = await spot(id, ...from);
           await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(...z, { steps: n }); await page.mouse.up();
         };
         await pick("pitch offset");
@@ -750,40 +754,73 @@ async function main() {
         if (!moved || !kept || bank2.steps !== 16 || bank2.notes.length !== 4 || !same) fail(`automation: after editing notes: moved ${moved}, kept ${kept}, doubled ${same}`);
         else pass("automation: editing notes keeps the curves, and doubling the pattern repeats them");
         await ev(() => window.synthkit.app.history.undo());
-        // Room to draw: a taller curve, zoom, and the whole window.
+        // A window onto the curve: resized by its lower edge, scrolled, zoomed.
+        await page.locator('.auto [data-tool="points"]').click();
         await page.locator(".auto-c1").evaluate((e) => e.scrollIntoView({ block: "center" }));
         const box = (sel) => page.locator(sel).boundingBox();
-        const h0 = (await box(".auto-c1 .auto-svg")).height, grip = await box(".auto-c1 .auto-grip");
+        const geo = () => ev(() => { const a = window.synthkit.app.automation, G = a.geo(a.strips.get(1)); return { v0: G.v0, v1: G.v1, a: G.a, b: G.b, row: G.h / 24, plot: G.plot, ch: G.ch }; });
+        const h0 = (await box(".auto-c1 .auto-svg")).height, grip = await box(".auto-c1 .auto-grip"), g0 = await geo();
         await page.mouse.move(grip.x + grip.width / 2, grip.y + 6); await page.mouse.down(); await page.mouse.move(grip.x + grip.width / 2, grip.y + 66, { steps: 4 }); await page.mouse.up();
-        const h1 = (await box(".auto-c1 .auto-svg")).height, kept1 = await ev(() => Number(localStorage.getItem("synthkit:auto-height")));
-        const labels = () => ev(() => [...document.querySelectorAll(".auto-c1 .auto-svg > .arp-row-label")].map((t) => t.textContent));
-        const before = JSON.stringify(await curve(1));
+        const h1 = (await box(".auto-c1 .auto-svg")).height, kept1 = await ev(() => Number(localStorage.getItem("synthkit:auto-height"))), g1 = await geo();
+        const resized = Math.abs(h0 - 280) < 2 && Math.abs(h1 - h0 - 60) < 2 && kept1 === Math.round(h1) && Math.abs(g1.row - g0.row) < 0.01 && g1.v1 - g1.v0 > g0.v1 - g0.v0;
+        await page.locator('.auto-c1 [data-k="1-fold"]').click();
+        const folded = (await box(".auto-c1 .auto-svg")).height;
+        await page.locator('.auto-c1 [data-k="1-fold"]').click();
+        const again = (await box(".auto-c1 .auto-svg")).height;
         await page.locator(".auto-c1 .auto-svg").evaluate((e) => e.scrollIntoView({ block: "center" }));
         const area = await box(".auto-c1 .auto-svg");
+        await wait(300);
         await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
-        await page.keyboard.down("Control"); for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -100); await page.keyboard.up("Control");
+        await page.mouse.wheel(0, -2000); await wait(80);
+        const topped = await geo();
+        const thumb = await box(".auto-c1 .auto-thumb");
+        await page.mouse.move(thumb.x + 4, thumb.y + thumb.height / 2); await page.mouse.down(); await page.mouse.move(thumb.x + 4, area.y + area.height + 50, { steps: 5 }); await page.mouse.up();
+        const bottomed = await geo();
+        if (!resized || Math.abs(folded - 38) > 2 || Math.abs(again - h1) > 2 || !(topped.v1 > 1) || !(bottomed.v0 < 0)) fail(`automation: window ${JSON.stringify({ h0, h1, kept1, g0, g1, folded, again, topped, bottomed })}`);
+        else pass("automation: the open curve is a window: resized by its edge, scrolled by wheel and bar, folded to its strip");
+        const before = JSON.stringify(await curve(1));
+        await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+        await page.keyboard.down("Control"); for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100); await page.keyboard.up("Control");
         for (let i = 0; i < 2; i++) await page.locator('.auto-c1 [data-k="1-zx+"]').click();
-        const view = await ev(() => window.synthkit.app.automation.views.get(1)), rows = await labels();
-        // Zoomed, a point goes where the pointer is: the middle of what's shown.
-        await page.locator('.auto [data-tool="steps"]').click();
-        const now = await box(".auto-c1 .auto-svg");   // (the row of line shapes above it is gone)
-        await wait(900);
-        await page.mouse.click(now.x + 52 + (now.width - 56) / 2, now.y + 27 + (now.height - 36) * (0.5 + ((view.v0 + view.v1) / 2 * 24 - Math.round((view.v0 + view.v1) / 2 * 24)) / 24 / (view.v1 - view.v0)));   // the middle of the middle row
-        const mid = await ev((v) => { const a = window.synthkit.app.automation, x = (v.x0 + v.x1) / 2; return { want: Math.round(((v.v0 + v.v1) / 2 - 0.5) * 24), got: a.evaluate(a.points(1), Math.floor(x) + 0.5) }; }, view);
-        await ev(() => window.synthkit.app.history.undo());
+        const near = await geo();
         await page.locator('.auto-c1 [data-k="1-zall"]').click();
-        const all = await ev(() => window.synthkit.app.automation.views.size === 0);
-        if (Math.abs(h1 - h0 - 60) > 2 || kept1 !== Math.round(h1) || !(view.v1 - view.v0 < 0.4) || !(view.x1 - view.x0 < 5) || !rows.includes("+1 st") || mid.want !== mid.got || !all || JSON.stringify(await curve(1)) !== before)
-          fail(`automation: zoom ${JSON.stringify({ h0, h1, kept1, view, rows, mid, all })}`);
-        else pass("automation: the curve can be made taller and zoomed, and draws where the pointer is");
-        await page.locator(".auto-c1 button", { hasText: "Expand" }).click();
-        await wait(150);
-        const big = await ev(() => { const r = document.querySelector(".auto-c1 .auto-svg").getBoundingClientRect(), k = document.querySelector(".keyboard").getBoundingClientRect(); return { w: r.width / innerWidth, h: r.height, clear: r.bottom <= k.top + 1 }; });
-        await page.screenshot({ path: path.join(outDir, "automation-expanded.png") });
-        await page.locator(".auto-c1 .auto-area").focus(); await page.keyboard.press("Escape");
-        const small = await ev(() => !document.querySelector(".auto.is-expanded"));
-        if (big.w < 0.9 || !(big.h > 200) || !big.clear || !small) fail(`automation: expand ${JSON.stringify(big)}, back ${small}`);
-        else pass("automation: Expand fills the window above the keyboard, Esc goes back");
+        const all = await geo();
+        if (!(near.row > g1.row * 1.5) || !(near.b - near.a < 5) || !(all.v0 < 0 && all.v1 > 1 && all.b - all.a === 8)) fail(`automation: zoom ${JSON.stringify({ near, all })}`);
+        else pass("automation: zoom, up and down and in time, and All");
+        // The block lit under the pointer is the block a click draws, no more.
+        await page.locator('.auto [data-tool="draw"]').click();
+        await page.locator('.auto [data-k="grid"]').selectOption("0.5");
+        let q = await spot(1, 5.7, 0.5 + 6 / 24);
+        await page.mouse.move(q[0], q[1]);
+        const lit = await ev(() => { const a = window.synthkit.app.automation, st = a.strips.get(1), G = a.geo(st), c = st.ghost.querySelector(".auto-cell"); return { from: G.a + (Number(c.getAttribute("x")) - G.x0) / G.sw, w: Number(c.getAttribute("width")) / G.sw, tip: st.tip.textContent }; });
+        await wait(900);
+        await page.mouse.down(); await page.mouse.up();
+        const drew = await ev(([was, is]) => { const e = window.synthkit.app.automation.evaluate, d = []; for (let i = 0; i < 160; i++) { const x = i / 20 + 0.01; if (Math.abs(e(was, x) - e(is, x)) > 1e-3) d.push(x); } return { from: d[0], to: d[d.length - 1], y: e(is, 5.75) }; }, [JSON.parse(before), await curve(1)]);
+        await wait(900);
+        q = await spot(1, 2.2, 0.5 + 1 / 24); const q2 = await spot(1, 3.6, 0.5 + 1 / 24);
+        await page.mouse.move(q[0], q[1]); await page.mouse.down(); await page.mouse.move(q2[0], q2[1], { steps: 6 }); await page.mouse.up();
+        const across = await ev((is) => { const e = window.synthkit.app.automation.evaluate; return [2.05, 3, 3.95].map((x) => e(is, x)); }, await curve(1));
+        await ev(() => { window.synthkit.app.history.undo(); window.synthkit.app.history.undo(); });
+        if (Math.abs(lit.from - 5.5) > 0.01 || Math.abs(lit.w - 0.5) > 0.01 || !/^Step 6½ to 7: \+6 st/.test(lit.tip) || Math.abs(drew.from - 5.51) > 0.02 || Math.abs(drew.to - 5.96) > 0.02 || drew.y !== 6 || across.some((y) => y !== 1) || JSON.stringify(await curve(1)) !== before)
+          fail(`automation: blocks ${JSON.stringify({ lit, drew, across })}`);
+        else pass("automation: the block lit under the pointer is exactly what a click draws, and a drag fills every block it touches");
+        await page.locator('.auto [data-k="grid"]').selectOption("0.25");
+        // Pitch rows are keys, snapped or not, counted from the key held; what plays is lit.
+        const keysOf = () => ev(() => ({ rows: document.querySelectorAll(".auto-c1 .key-row").length, black: document.querySelectorAll(".auto-c1 .key-row.is-black").length, held: (document.querySelector(".arp-area .side-key-name.is-held") || {}).textContent }));
+        await page.locator('.auto-c1 [data-k="1-snap"]').selectOption("off");
+        const free = await keysOf();
+        await page.locator('.auto-c1 [data-k="1-snap"]').selectOption("semitones");
+        await ev(() => window.synthkit.app.noteOn(50, 100));
+        const seen0 = new Set(), curveLit = new Set();
+        for (let i = 0; i < 30; i++) { await wait(40); const r = await ev(() => { const a = window.synthkit.app.automation, on = (els) => [...els].filter(([, el]) => el.classList.contains("is-lit")).map(([id]) => id); return { roll: on(a.panel.keyEls), curve: on(a.strips.get(1).keyEls), down: a.panel.down }; }); r.roll.forEach((x) => seen0.add(x)); r.curve.forEach((x) => curveLit.add(x)); }
+        const held50 = await keysOf();
+        await page.screenshot({ path: path.join(outDir, "automation-keys.png") });
+        await ev(() => window.synthkit.app.noteOff(50));
+        await wait(500);
+        const dark = await ev(() => document.querySelectorAll(".arp-panel .is-lit, .arp-area .is-lit, .auto .is-lit").length);
+        // Notes at +12 (+3 here) and +7 (and 0): the nearest keys to what sounds.
+        if (free.rows < 15 || free.black < 5 || held50.held !== "D3" || !seen0.has(7) || !curveLit.has(0) || dark) fail(`automation: keys ${JSON.stringify({ free, held50, seen: [...seen0], curveLit: [...curveLit], dark })}`);
+        else pass("automation: rows are the piano's keys with Snap off too, counted from the key held, and light as notes play");
         // Set and Add of a control; the engine follows the same curve as the page draws.
         await page.locator(".auto-c1").evaluate((e) => e.scrollIntoView({ block: "center" }));
         await pick("cutoff");
@@ -831,7 +868,7 @@ async function main() {
         const routed = await ev(() => window.synthkit.model.routes().some((r) => r.src === "arp.auto3" && r.dst === "filter.reso"));
         const says = await page.locator(".auto-c3 .auto-note").textContent();
         await page.screenshot({ path: path.join(outDir, "automation.png") });
-        await page.locator(".auto-c3 button", { hasText: "×" }).click();
+        await page.locator(".auto-c3 button", { hasText: "Remove" }).click();
         const gone = await ev(() => window.synthkit.model.routes().every((r) => r.src !== "arp.auto3") && window.synthkit.model.custom("sk.seq").auto.length === 2);
         if (!routed || !/Resonance \+50%/.test(says) || !gone) fail(`automation: mod source routed ${routed}, "${says}", removed ${gone}`);
         else pass("automation: a mod source is routed from its strip, and removing it removes its routes");

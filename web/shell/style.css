@@ -624,12 +624,30 @@ button, input, select { font: inherit; color: inherit; }
 .auto-ruler-note { fill: var(--accent); opacity: 0.7; }
 .auto-fine-line { stroke: var(--edge); stroke-width: 0.6; opacity: 0.45; stroke-dasharray: 2 3; }
 .auto-row-now { fill: var(--auto); opacity: 0.16; }
-/* The open curve filling the window, over the page but not the keyboard. */
-.auto.is-expanded { position: fixed; z-index: 15; inset: 0 0 var(--auto-below, 0px); margin: 0; padding: 12px 16px; background: var(--panel); display: flex; flex-direction: column; overflow: auto; }
-.auto.is-expanded .auto-list { flex: 1; min-height: 260px; display: flex; flex-direction: column; }
-.auto.is-expanded .auto-strip { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.auto.is-expanded .auto-strip:not(.is-open), .auto.is-expanded .auto-add { display: none; }
-.auto.is-expanded .auto-area { flex: 1; min-height: 180px; overflow: hidden; }
+.auto-area.on-bar .auto-svg { cursor: default; }
+.auto-bar { fill: var(--ink); opacity: 0.07; }
+.auto-thumb { fill: var(--ink-soft); opacity: 0.55; }
+.auto-area.on-bar .auto-thumb { opacity: 0.85; }
+/* What the tool is about to draw. */
+.auto-cell { fill: var(--auto); opacity: 0.2; stroke: var(--auto); pointer-events: none; }
+.auto-cell-line { stroke: var(--auto); stroke-width: 4; stroke-linecap: round; opacity: 0.85; pointer-events: none; }
+.auto-cell-edge { stroke: var(--auto); stroke-width: 1.5; opacity: 0.8; pointer-events: none; }
+.auto-ghost-point { fill: none; stroke: var(--auto); stroke-width: 2; stroke-dasharray: 3 2; pointer-events: none; }
+/* The piano beside the piano roll and pitch curves, and its rows (sidekeys.js). */
+.key-row { fill: var(--ink); opacity: 0.02; }
+.key-row.is-black { fill: #000; opacity: 0.13; }
+.key-row.is-root { fill: var(--accent); opacity: 0.12; }
+.side-key { stroke: var(--key-edge); stroke-width: 0.8; }
+.side-key.is-white, .side-key-gap { fill: var(--key); }
+.side-key.is-black { fill: var(--key-black); stroke: none; }
+.side-key.is-white.is-root { fill: color-mix(in srgb, var(--accent) 34%, var(--key)); }
+.side-key.is-black.is-root { fill: color-mix(in srgb, var(--accent) 45%, var(--key-black)); }
+.side-key.is-lit.is-lit { fill: var(--accent); }
+.side-key-held { fill: var(--ink); }
+.side-key-name { fill: #3d4642; font-size: 9px; pointer-events: none; }
+.side-key-name.on-black { fill: #f1f3ef; }
+.side-key-name.is-lit { fill: var(--panel); }
+.side-key-name.is-held { font-weight: 700; }
 .auto-strip.is-idle .auto-area { opacity: 0.45; }
 .auto-row-line { stroke: var(--edge); stroke-width: 0.6; opacity: 0.55; }
 .auto-zero { stroke: var(--ink-soft); stroke-width: 1; opacity: 0.7; }

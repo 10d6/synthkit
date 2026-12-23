@@ -462,7 +462,7 @@ unfold and edit it. What a curve moves is shared by all eight patterns; each
 pattern has its own curves.
 
 - **Draw** draws freehand. Snapped pitches are drawn as held levels.
-- **Points:** drag a point to move it (across, it snaps to quarter steps; Shift
+- **Points:** drag a point to move it (across, it snaps to the Grid; Shift
   places freely), or the line between two to bend it. Double-click adds or
   removes a point. The buttons above set how the selected point goes to the
   next: *Step*, *Line*, *Ease in*, *Ease out*, *Ease in and out*. With pitch
@@ -482,14 +482,28 @@ pattern has its own curves.
 - Right-click a point for its line or to delete it, or anywhere to clear the
   curve.
 
-- **Room to draw:** drag the bar under the curve for a taller one (the page
-  remembers), or press **Expand** to fill the window above the keyboard (Esc or
-  **Shrink** goes back). **Zoom** ↕ and ↔ look closer up and down or in time;
-  Ctrl and the wheel, or a pinch, does ↕ around the pointer, Alt and the wheel
-  ↔. Zoomed in, the wheel scrolls, as does dragging the numbers at the side or
-  the top; **All** shows everything again. Closer in time, points snap to finer
-  parts of a step. The strip along the top numbers the steps and shows where
-  the pattern's notes are; the pitch under the pointer is lit.
+- **Grid:** the blocks of time Draw and Points work in, from a whole step to
+  1⁄16 of one (¼ to begin with; the page remembers). The block under the pointer
+  is lit, with the level it would get and what that does to the note there
+  (*Step 7 to 7¼: +2 st, B3 → C♯4*; 7¼ is a quarter into step 7). A click draws
+  exactly that block, a drag every block it touches, whole. Points show the
+  place they'd go. Shift, or *Off*, ignores the grid; Steps always uses whole
+  steps.
+- **The window:** drag the bar under the curve to make it taller or shorter
+  (double-click for the usual size; the page remembers). It scrolls with the
+  wheel, the bars at its edges, or by dragging the piano or the step numbers.
+  **Zoom** ↕ and ↔ look closer; Ctrl and the wheel, or a pinch, does ↕ around
+  the pointer, Alt and the wheel ↔. **All** shows everything. The strip along
+  the top numbers the steps and shows where the pattern's notes are.
+
+**The piano** down the left of the sequencer's piano roll and of a pitch curve
+shows which keys the rows are, counted from the key you last held (marked at its
+left), with octaves in blue as on the keyboard: the scale's root, or C. Rows
+are shaded as their keys are, whether or not the curve snaps. In the piano roll
+the sequence's notes light the key they sound at: the nearest one, when a curve
+bends them. On a pitch curve, whose middle row leaves notes where they are, the
+lit key is where the curve is. A label by the pointer gives the interval and
+the note.
 
 While keys play, each one's playhead crosses the strips, the newest brightest.
 A control with a curve on it wears its number, and its ring shows where the

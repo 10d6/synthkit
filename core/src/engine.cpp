@@ -545,7 +545,9 @@ struct Core {
   Seq sequencer;
   bool hasArp = false;
   std::vector<MidiEvent> arpEv;
-  std::array<std::atomic<float>, Seq::kLanes> seqPos{};   // each lane's place in its pattern, for the page
+  // For the page: each lane's place in its pattern and its key, and the
+  // sequence's notes now down, with how far Pitch offset moves each.
+  std::array<std::atomic<float>, Seq::kLanes> seqPos{}, seqKey{}, seqNote{}, seqBend{};
   std::vector<float> arpVals;                 // parameter values the arp/sequencer see this block
   int pPitch = -1, pLevel = -1;
   const float* gvals = nullptr;   // globally modulated values this block
@@ -1028,9 +1030,21 @@ struct Core {
 
     clock = blockEnd;
     if (hasArp) {
-      std::array<float, Seq::kLanes> at{};
-      sequencer.autoPositions(at.data(), Seq::kLanes);
-      for (int i = 0; i < Seq::kLanes; ++i) seqPos[static_cast<std::size_t>(i)].store(at[static_cast<std::size_t>(i)], std::memory_order_relaxed);
+      std::array<float, Seq::kLanes> at{}, key{}, note{}, moved{};
+      sequencer.autoPositions(at.data(), key.data(), Seq::kLanes);
+      note.fill(-1.f);
+      std::size_t down = 0;
+      for (const Slot& s : slots) {
+        if (!s.arp || s.arpLane < 0 || s.state != VoicePool::State::Held || down >= note.size()) continue;
+        note[down] = static_cast<float>(s.note);
+        moved[down++] = pPitch >= 0 ? s.mv.vals[static_cast<std::size_t>(pPitch)] : 0.f;
+      }
+      for (std::size_t i = 0; i < at.size(); ++i) {
+        seqPos[i].store(at[i], std::memory_order_relaxed);
+        seqKey[i].store(key[i], std::memory_order_relaxed);
+        seqNote[i].store(note[i], std::memory_order_relaxed);
+        seqBend[i].store(moved[i], std::memory_order_relaxed);
+      }
     }
     if (mod.enabled()) {
       // Meters follow the most recently started voice that's still sounding.
@@ -2474,6 +2488,14 @@ void Engine::readModMeters(float* sources, float* params, float* shapes) const {
 int Engine::seqLaneCount() const { return core_->hasArp ? detail::Seq::kLanes : 0; }
 void Engine::readSeqPositions(float* steps) const {
   for (int i = 0; i < seqLaneCount(); ++i) steps[i] = core_->seqPos[static_cast<std::size_t>(i)].load(std::memory_order_relaxed);
+}
+void Engine::readSeqNotes(float* keys, float* notes, float* bends) const {
+  for (int i = 0; i < seqLaneCount(); ++i) {
+    const auto k = static_cast<std::size_t>(i);
+    keys[i] = core_->seqKey[k].load(std::memory_order_relaxed);
+    notes[i] = core_->seqNote[k].load(std::memory_order_relaxed);
+    bends[i] = core_->seqBend[k].load(std::memory_order_relaxed);
+  }
 }
 
 std::vector<std::string> Engine::customIds() const {

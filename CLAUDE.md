@@ -77,6 +77,7 @@ web/shell/               the page: template.html, style.css, worklet.js,
   controls.js, panels.js, modulation.js, reset.js, history.js (undo), dialog.js
   scales.js                the Scale control, picker, editor, Scala files, the keyboard's marks
   arp.js                   the piano roll and pattern generator
+  sidekeys.js              the piano down the side of the piano roll and pitch curves
   automation.js            the sequencer's automation curves, under the piano roll
   presets.js, sound.js     the preset menu; the sound menu (single/multi, Make Multi)
   rack.js                  the rack: a voice's row and strip, voice tabs, Add voice, popovers, meters
