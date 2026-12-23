@@ -729,7 +729,7 @@ async function main() {
         c = await curve(1);
         const eased = c.length === 3 && c[1][0] === 2 && c[1][1] === 3 && c[1][2] === 2 && c[1][3] > 0;
         await page.locator('.auto [data-shape="line"]').click();
-        await wait(450);
+        await wait(900);   // (closer edits of the same thing are one undo step)
         await drag(1, [3, 0.5 + 1.5 / 24], [3, 0.5 + 2.6 / 24]);
         c = await curve(1);
         const at3 = await ev((pts) => window.synthkit.app.automation.evaluate(pts, 3), c);
@@ -767,6 +767,7 @@ async function main() {
         // Zoomed, a point goes where the pointer is: the middle of what's shown.
         await page.locator('.auto [data-tool="steps"]').click();
         const now = await box(".auto-c1 .auto-svg");   // (the row of line shapes above it is gone)
+        await wait(900);
         await page.mouse.click(now.x + 52 + (now.width - 56) / 2, now.y + 27 + (now.height - 36) * (0.5 + ((view.v0 + view.v1) / 2 * 24 - Math.round((view.v0 + view.v1) / 2 * 24)) / 24 / (view.v1 - view.v0)));   // the middle of the middle row
         const mid = await ev((v) => { const a = window.synthkit.app.automation, x = (v.x0 + v.x1) / 2; return { want: Math.round(((v.v0 + v.v1) / 2 - 0.5) * 24), got: a.evaluate(a.points(1), Math.floor(x) + 0.5) }; }, view);
         await ev(() => window.synthkit.app.history.undo());
