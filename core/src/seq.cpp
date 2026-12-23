@@ -22,7 +22,7 @@ void Seq::reset() {
   nOffs_ = 0;
   down_.fill(0);
   sustained_.fill(false);
-  pedal_ = allOff_ = false;
+  pedal_ = allOff_ = wasLatched_ = false;
   latest_ = -1;
   stepPos_ = 0;
 }
@@ -146,6 +146,10 @@ void Seq::process(const ArpParams& P, const MidiEvent* in, int nIn, MidiEvent* o
     }
   }
 
+  const bool latched = get(P.latch) >= 0.5f;
+  if (wasLatched_ && !latched) unlatch();
+  wasLatched_ = latched;
+
   int ei = 0;
   for (;;) {
     const int nextEv = ei < nIn ? std::clamp(in[ei].sample, 0, frames - 1) : frames;
@@ -239,6 +243,15 @@ void Seq::releaseKey(int note) {
   if (get(P_->latch) >= 0.5f) return;
   for (auto& l : lanes_)
     if (l.used && l.gate && l.key == note) { l.gate = false; l.env.gate(false); }
+}
+
+void Seq::unlatch() {
+  // Latch turned off: the lanes only it was holding go; a key that's down, or
+  // held by the pedal, keeps its own.
+  for (auto& l : lanes_) {
+    const auto n = static_cast<std::size_t>(l.key);
+    if (l.used && l.gate && down_[n] == 0 && !sustained_[n]) { l.gate = false; l.env.gate(false); }
+  }
 }
 
 void Seq::startLane(int li, const MidiEvent& e, Beats keyBeat) {
