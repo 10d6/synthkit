@@ -66,6 +66,7 @@ class Seq {
   void handle(const MidiEvent& e);
   void startLane(int li, const MidiEvent& e, Beats keyBeat);
   void releaseKey(int note);
+  void unlatch();
   void clearAll(bool hard);
   void step(int li, int sample);
   int heldKeys() const;
@@ -96,7 +97,7 @@ class Seq {
   std::array<uint8_t, 128> down_{};
   std::array<bool, 128> sustained_{};
   bool pedal_ = false;
-  bool wasOn_ = false, allOff_ = false;
+  bool wasOn_ = false, wasLatched_ = false, allOff_ = false;
   uint64_t serial_ = 0;
   int latest_ = -1;
   float stepPos_ = 0, stepPosStart_ = 0;

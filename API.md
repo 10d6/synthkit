@@ -915,7 +915,8 @@ lanes at once (a 17th reuses the oldest released lane, else the oldest).
   playing through the release and stops at silence. Pressing the same key
   again picks its lane back up (from step 1 with Key sync). Latch keeps
   lanes going after their keys are up; the next key pressed with none held
-  lets them all go.
+  lets them all go, and so does turning Latch off (but for lanes whose key is
+  still down or held by the pedal).
 - **Voice modes:** the keys follow `voiceMode` as usual (in Mono or Legato
   they share one voice and glide); the lanes' notes always get voices of
   their own, so they play over the key instead of taking its voice. (The

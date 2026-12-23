@@ -2245,6 +2245,49 @@ TEST(seq_each_key_releases_on_its_own) {
   CHECK(gLog.starts.empty());                              // no tail: stops with the key
 }
 
+// Turning Latch off lets go of the sequences whose keys are up, and only those.
+TEST(seq_latch_turned_off) {
+  auto voices = [](Harness& h) { h.eng->takeStats(); h.run(24000); return h.eng->takeStats().activeVoices; };
+  Harness h(256, kArp);
+  seqOn(h, {{"arp.latch", 1}});
+  h.run(12000, {{0, on(60)}, {10, on(48)}, {6000, off(60)}});   // 60 latched, 48 still down
+  h.run(48000);
+  gLog.starts.clear();
+  h.run(48000);
+  const auto both = gLog.starts.size();
+  CHECK(both > 2);
+  h.eng->params().set(h.param("arp.latch"), 0);
+  h.run(12000);   // 60's phrase fades
+  gLog.starts.clear();
+  h.run(48000);
+  CHECK(gLog.starts.size() * 2 == both);   // 48's alone
+  h.run(48000, {{h.pos, off(48)}});
+  gLog.starts.clear();
+  CHECK(voices(h) == 0);
+  CHECK(gLog.starts.empty());
+
+  // The sustain pedal's keys count as held: they go when it comes up.
+  Harness p(256, kArp);
+  seqOn(p, {{"arp.latch", 1}});
+  p.run(12000, {{0, on(60)}, {10, CC{64, 1.f}}, {6000, off(60)}});
+  p.eng->params().set(p.param("arp.latch"), 0);
+  p.run(12000);
+  gLog.starts.clear();
+  p.run(48000);
+  CHECK(!gLog.starts.empty());
+  p.run(48000, {{p.pos, CC{64, 0.f}}});
+  gLog.starts.clear();
+  CHECK(voices(p) == 0);
+  CHECK(gLog.starts.empty());
+
+  // Latched again, the next sequence holds.
+  p.eng->params().set(p.param("arp.latch"), 1);
+  p.run(48000, {{p.pos, on(62)}, {p.pos + 6000, off(62)}});
+  gLog.starts.clear();
+  p.run(48000);
+  CHECK(!gLog.starts.empty());
+}
+
 TEST(seq_grid_sync_and_latch) {
   Harness h(256, kArp);
   seqOn(h, {{"arp.seqSync", 0}});
