@@ -21,7 +21,7 @@ jobs:
     name: Linux (${{ matrix.name }})
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'windows-only') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -29,11 +29,22 @@ jobs:
           - name: release
             type: Release
             flags: ""
+            checks: true
+            playing: all
             renders: true
-          - name: sanitizers
+          # In three, side by side: together they take 36 to 50 minutes.
+          - name: sanitizers, tests
             type: Debug
             flags: "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
-            renders: false
+            checks: true
+          - name: sanitizers, playing 1
+            type: Debug
+            flags: "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+            playing: 1
+          - name: sanitizers, playing 2
+            type: Debug
+            flags: "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+            playing: 2
     steps:
       - uses: actions/checkout@v5
       - name: Install Ninja
@@ -43,27 +54,25 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Core tests
+        if: matrix.checks
         run: ./build/synthkit_tests
       - name: Example synth checks
+        if: matrix.checks
         run: ./build/examples/basic/basic_render --check examples/basic ${{ matrix.renders && '--out renders' || '' }}
       - name: Reed example checks (own page, messages, sk::wa)
+        if: matrix.checks
         run: ./build/examples/reed/reed_render --check examples/reed ${{ matrix.renders && '--out renders-reed' || '' }}
       - name: Random playing (every note stops)
-        run: |
-          python3 tools/stress.py build/examples/basic/basic_render 60 delay.mix=0 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 60 --mode overlap delay.mix=0 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 40 --multi examples/basic/multis/bass-and-pad.json delay.mix=0 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap --multi examples/basic/multis/pluck-and-pad-by-velocity.json delay.mix=0 --out stuck
-          # Echo: its notes end too (the tail is long enough for the last repeats).
-          python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 sk.echo=6 sk.echoRepeats=4 sk.echoDry=1 sk.echoClimb=1 sk.interval=2 --tail 6 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 40 --multi examples/basic/tests/multis/pluck-echo-a-fifth-up.json --tail 6 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 sk.transpose=9 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap --patch seq-dorian-riff delay.mix=0 arp.on=0 sk.scaleLock=1 sk.counter=2 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 40 --multi examples/basic/multis/pluck-counterpoint.json delay.mix=0 --tail 4 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 40 delay.mix=0 osc1.wave=4 rotary.on=1 rotary.speed=1 chorus.on=1 chorus.mode=1 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 40 --mode overlap delay.mix=0 osc1.wave=3 fm.amount=0.8 --out stuck
-          python3 tools/stress.py build/examples/basic/basic_render 30 --multi examples/basic/tests/multis/organ-chorale.json delay.mix=0 --tail 8 --out stuck
-          python3 tools/stress.py build/examples/reed/reed_render 30 --out stuck
+        if: matrix.playing
+        run: tools/ci/random-playing.sh ${{ matrix.playing != 'all' && matrix.playing || '' }}
+      - name: Upload passages that didn't stop
+        if: matrix.playing && !matrix.renders && failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: stuck-${{ matrix.playing }}
+          path: stuck/*
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload renders
         if: matrix.renders && always()
         uses: actions/upload-artifact@v6

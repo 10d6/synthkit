@@ -1,0 +1,35 @@
+# GitHub sometimes has no macOS machine free: after 15 minutes it gives the job
+# up ("The job was not acquired by Runner"), and the run fails without having
+# tried. This starts such jobs again, twice at most. A run in which any job
+# that did start failed is left alone, and so is one somebody cancelled.
+# (GitHub runs this file from main only.)
+name: Retry jobs that never started
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+        run: |
+          gh api "$RUN/jobs?filter=latest&per_page=100" > jobs.json
+          # Jobs that didn't pass, and how many of those had begun.
+          bad='[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]'
+          jq -r "$bad[] | \"\(.name): \(.conclusion), \(.steps | length) steps\"" jobs.json
+          if jq -e "$bad | length > 0 and all(.[]; .conclusion == \"cancelled\" and (.steps | length) == 0)" jobs.json > /dev/null; then
+            gh api -X POST "$RUN/rerun-failed-jobs"
+            echo "Started them again."
+          else
+            echo "Not only jobs that never started: left as it is."
+          fi

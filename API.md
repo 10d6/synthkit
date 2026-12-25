@@ -391,7 +391,7 @@ void MyVoice::render(VoiceContext& ctx, Buffer& out) {
 | `unisonIndex()`, `unisonCount()` | this voice's unison layer |
 | `rng()` | per-voice random stream (same as `rng()` in `start`) |
 | `lfo(n)`, `shape(n)`, `source(s)`, `setSource(s, v)` | modulation sources (§6) |
-| `modwheel()`, `aftertouch()`, `bend()`, `cc(n)` | controller state (aftertouch = max of channel and poly) |
+| `modwheel()`, `aftertouch()`, `bend()`, `cc(n)` | controller state (aftertouch = max of channel and poly). An automation curve can stand in for the mod wheel (also as `cc(1)`) or the bend, for the notes it moves (§4b) |
 | `noteAge()` | beats since the note started |
 | `transport()`, `sampleRate()`, `frames()` | |
 
@@ -837,7 +837,9 @@ patterns are the same format under `"sk.seq"`, with rows as intervals (row 0
 the key; negative rows below it); both names are the kit's when
 `features.arp` is on. Patterns a patch
 leaves out are empty; a patch without `"sk.arp"` gets the default bank, whose
-pattern 1 is a broken chord. A synth can read or change it like its own
+pattern 1 is a broken chord. Automation curves are saved here too, as `auto`,
+on the bank and on each pattern (**Automation**, below): code that replaces a
+pattern keeps its curves by copying its `auto`. A synth can read or change it like its own
 custom state: `ctx.custom("sk.arp")` in a custom widget or page,
 `Engine::customState("sk.arp")` from code.
 
@@ -941,9 +943,10 @@ four for the arpeggiator. In the sequencer every key's lane reads them from its
 own place in the pattern, so two keys pressed at different times are at
 different places along the same curve. The arpeggiator has one place, counted
 in steps from the start of the phrase, in every `arp.mode`: the curves of the
-pattern `arp.pattern` picks play even when its notes don't. Nothing is written to a parameter: like
-the matrix, a curve applies while a voice plays, so knobs, host automation and
-links (§5b) keep their values, and presets save them unchanged.
+pattern `arp.pattern` picks play even when its notes don't. Nothing is written
+to a parameter: like the matrix, a curve applies while a voice plays, so knobs,
+host automation and links (§5b) keep their values, and presets save them
+unchanged. It comes with `features.arp`.
 
 What each one moves is part of the sound, shared by its eight patterns; the
 curves belong to the pattern, so `arp.pattern` changes them with the notes.
@@ -963,8 +966,9 @@ curves belong to the pattern, so `arp.pattern` changes them with the notes.
 - **A mod source,** `arp.auto1`…`arp.auto4` (0…1), for the matrix (§6): one
   curve, any number of destinations, each with its own amount.
 
-For pitch, automate `sk.pitch` (it needs `modSlots`). Its curve is in semitones in either mode or,
-with `"snap": "scale"`, in steps of the scale being played (§4c), worked out
+For pitch, automate `sk.pitch` (it needs `modSlots`). Its curve is in semitones
+in either mode or, with `"snap": "scale"`, in steps of the scale being played
+(§4c), worked out
 for each note: +2 is a third above it that's in the scale.
 
 Voices see it in `ctx.get()`. `processGlobal`, the master level and everything
@@ -974,8 +978,8 @@ lane ends; so do a Global LFO's Rate and Phase. The `arp.` settings read per
 step can still be reached through a mod source, and then see the curve as it
 was just before the step.
 
-It's saved in `"sk.seq"` (the arpeggiator's, in the same way, in `"sk.arp"`): `auto` beside `patterns` for what each one moves,
-and in each pattern for its curves, by `id`:
+It's saved in `"sk.seq"` (the arpeggiator's, in the same way, in `"sk.arp"`):
+`auto` beside `patterns` for what each one moves, and in each pattern for its curves, by `id`:
 
 ```json
 "sk.seq": {
@@ -1007,8 +1011,9 @@ curve for an automation leaves its control to the knob (and its mod source at
 (PAGE.md §10); patches are saved without it.
 
 **Recording a curve.** The page can arm one (PAGE.md §10). While it's armed and
-a key's sequence (or the arpeggio) plays, moving its control on the page, or the bend wheel or
-CC 1, moves the curve instead: every voice hears the hand's value, and neither
+a key's sequence (or the arpeggio) plays, moving its control on the page, or the
+bend wheel or CC 1, moves the curve instead: every voice hears the hand's
+value, and neither
 the parameter nor the sound gets the move (a synth's `processEvents` still sees
 the wheels; a parameter bound to CC 1 with `.cc(1)` stays put). The engine
 notes each move at the step it was heard, so timing doesn't depend on the page
@@ -1648,7 +1653,7 @@ Turned on by `features`: `modSlots` (matrix routes), `standardLfos` and
 | `random` | a new value for each note, bipolar | ✓ |
 | `aftertouch` | the larger of channel and poly pressure | ✓ |
 | `release.vel` | key-up velocity, from the moment the key goes up (0 while it's down) | ✓ |
-| `modwheel`, `bend` | CC 1; pitch bend (bipolar) | |
+| `modwheel`, `bend` | CC 1; pitch bend (bipolar); or the automation curve standing in for it (§4b) | when a curve stands in |
 | `cc.0` … `cc.119` | any MIDI controller's last value (CC 1 is `modwheel`): `cc.2` breath, `cc.4` foot, `cc.11` expression, `cc.64` sustain pedal, `cc.66` sostenuto, …; a controller MIDI-learned on the page (PAGE.md §1) moves its control instead | |
 | `const` | always 1, so a route adds a fixed offset (useful with `via`) | |
 | `beat.phase` | 0→1 ramp over each quarter note | |
@@ -1659,7 +1664,7 @@ Turned on by `features`: `modSlots` (matrix routes), `standardLfos` and
 | `note.offbeat` | how far the note started from the nearest beat, bipolar: ±1 is half a beat early or late | ✓ |
 | `arp.env` | the arpeggiator's or sequencer's note envelope (or crossfade); 0 for notes it didn't play (§4b) | ✓ |
 | `arp.phrase` | the phrase envelope (the sequencer's most recently started lane) (§4b) | |
-| `arp.auto1`…`arp.auto4` | the sequencer's automation curves (§4b); globally, the newest key's | ✓ |
+| `arp.auto1`…`arp.auto4` | the automation curves of the sequencer or the arpeggiator, whichever is on (§4b); globally, the newest key's | ✓ |
 | `arp.step` | where the arpeggio or sequence is in its cycle, 0→1, stepped (§4b) | |
 | custom | the synth's own, below | if declared per voice |
 

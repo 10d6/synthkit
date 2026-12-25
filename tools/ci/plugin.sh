@@ -67,6 +67,36 @@ echo "::group::Plays like the engine, loaded the way a DAW loads it"
 run "$check" "$vst3"
 echo "::endgroup::"
 
+# On Linux, pluginval sometimes crashes in its own event loop as it unloads a
+# plugin: the loop collects the handlers to call, and one of them frees the
+# next one's data. The plugin isn't involved. JUCE has fixed it (see
+# registerEventHandler in 9.0.4's juce_VST3PluginFormatImpl.h), but pluginval
+# v1.0.4, the latest, was built with an older one: when a newer pluginval is
+# out, try without this. Until then a crash is looked up in its core dump, and
+# that one runs the whole validation again, up to 3 times: it must still pass
+# once from start to finish. Any other crash, and any failure, fails at once.
+validate() {
+  if [ "$os" != Linux ]; then "$bin" "$@"; return; fi
+  local cores log rc try trace
+  cores="$(mktemp -d)"; log="$cores/log"
+  # (%E, the program's path: %e would be the name of the thread that crashed.
+  # The runner's own handler would swallow the dump. Not allowed to change
+  # it, or no gdb: crashes just fail, as ever.)
+  sudo -n sysctl -q -w "kernel.core_pattern=$cores/core.%E.%p" 2> /dev/null || true
+  for try in 1 2 3 4; do
+    rc=0
+    (ulimit -c unlimited; run "$bin" "$@") 2>&1 | tee "$log" || rc=$?
+    [ "$rc" = 0 ] && return 0
+    [ "$rc" = 139 ] || return "$rc"
+    trace="$(gdb -q -batch -ex bt "$bin" "$(ls -t "$cores"/core.*pluginval.* 2> /dev/null | head -1)" 2> /dev/null | grep '^#' | cut -c1-400 || true)"
+    echo "pluginval crashed:"; echo "${trace:-(no backtrace)}"
+    rm -f "$cores"/core.*
+    [[ "$(head -4 <<< "$trace")" == *juce::RunLoop::Impl::registerEventHandler* ]] || return "$rc"
+    echo "::warning title=pluginval::crashed in its own event loop while unloading a plugin (known, not ours); run $try, trying again"
+  done
+  return "$rc"
+}
+
 echo "::group::pluginval"
 pv="$(mktemp -d)"
 case "$os" in
@@ -81,7 +111,7 @@ if command -v unzip > /dev/null; then
 else
   (cd "$pv" && powershell -NoProfile -Command "Expand-Archive -Path pv.zip -DestinationPath . -Force")
 fi
-run "$bin" --strictness-level 10 --validate-in-process --timeout-ms 300000 "$vst3"
+validate --strictness-level 10 --validate-in-process --timeout-ms 300000 "$vst3"
 if [ "$os" = macOS ]; then
   mkdir -p ~/Library/Audio/Plug-Ins/Components
   cp -R "$art/AU/$product.component" ~/Library/Audio/Plug-Ins/Components/

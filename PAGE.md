@@ -426,8 +426,9 @@ stops; no take is dropped to make room.
 
 What the MIDI doesn't have: moves of the page's controls and of controls
 that are MIDI-learned (they're in the WAV; the take says so), and the notes
-the arpeggiator and sequencer make (it has the keys you held, and the same
-synth and sound play the pattern from them).
+the arpeggiator and sequencer make, with what their automation does to them (it
+has the keys you held, and the same synth and sound play the pattern from
+them).
 
 ## 10. Editors: piano roll, shapes, EQ
 
@@ -508,6 +509,8 @@ pattern has its own curves.
     where the knob is when the curve sets a control; Mod starts from no change,
     or from the bottom. While a curve is armed and a key plays, they don't do
     their usual job.
+  - Another way of recording than the page's own **Record** (§9), which makes
+    audio and MIDI files of what you play.
   - The control itself stays where it was: the move goes into the curve. A
     parameter moved by the DAW (its automation, or a knob mapped in the DAW)
     isn't recorded.

@@ -62,10 +62,10 @@ core/src/
   engine.cpp               voices, events, transport, echo, interval, counter
   multi.cpp                a Multi: parts, zones, router, mix
   modulation.cpp           sources, matrix, LFOs, shapes
-  take.h                   recording an automation curve: what the page and the audio thread tell each other
-  autoplay.cpp             plays and records the automation curves, for both of these:
   arp.cpp, seq.cpp         arpeggiator (pattern banks); step sequencer (a lane per key)
-  automation.cpp           the automation curves: the data, and how they're saved
+  automation.cpp           the automation curves (§4b): the data, and how they're saved
+  autoplay.cpp             plays and records them, for the arpeggiator and the sequencer
+  take.h                   recording a curve: what the page and the audio thread tell each other
   arpgen.cpp               pattern generator, Evolve
   eventlog.h               the diagnostics log (§10a)
   metronome.h              the metronome's sounds and timing
@@ -108,7 +108,8 @@ tools/stress.py          random playing through <synth>_render: every note must 
 tools/wa_parity/         synthkit_wa_parity: renders tests/webaudio with sk::wa
 tools/new-synth.py       a new synth repo from template/
 tools/ci/                deps.sh, plugin.sh: CI steps shared by synthkit and
-                         every synth repo (pinned with the submodule)
+                         every synth repo (pinned with the submodule);
+                         random-playing.sh: synthkit's stress runs
 tests/core_tests.cpp     kit unit tests (no framework; TEST/CHECK macros)
 tests/webaudio/          sk::wa parity scenarios
 
@@ -273,7 +274,8 @@ The repo is public, with GitHub Pages serving the `gh-pages` branch: CI
 publishes `main` at https://10d6.github.io/synthkit/ and each PR at
 `/pr/<number>/` (with examples/reed at `…/reed.html`), and comments the link
 on the PR. On every PR: Linux build + tests (release and sanitizers, both
-examples' `--check` and `tools/stress.py`), the browser build, the kit's page,
+examples' `--check` and `tools/ci/random-playing.sh`; the sanitizers run as three
+jobs side by side), the browser build, the kit's page,
 plugin-mode, multi and recording tests, the reed's own-page test, browser-vs-native
 comparisons for both examples and several multis, the
 opt-in SIMD browser build (matches native and the plain build bit for bit), and
@@ -283,6 +285,11 @@ with `<name>_plugin_check` and pluginval (auval on macOS), uploading a zip per
 OS (`synthkit-basic-<os>`) for the owner to install. A `v*` tag makes a
 GitHub release from those zips. The Windows job gets the WebView2 SDK from
 NuGet. The plugin steps live in `tools/ci/` so synth repos run the same ones.
+On Linux, pluginval can crash in its own event loop as it unloads a plugin;
+`plugin.sh` recognises that crash by its backtrace and validates again, and any
+other crash fails. When GitHub has no macOS machine free, a job is given up
+before it starts; `retry-unstarted.yml` starts those again (a run where a job
+really failed is left alone).
 A PR labelled `windows-only` skips the macOS and Linux jobs: run their checks here instead.
 A "Template synth" job scaffolds a synth from `template/` and runs its native,
 browser and Linux plugin checks.
