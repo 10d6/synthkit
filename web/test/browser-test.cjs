@@ -891,6 +891,45 @@ async function main() {
           if (one[0] !== 1 || one[1] !== 1 || !good) fail(`automation: recording the bend wheel ${JSON.stringify({ one, before1, after1 })}`);
           else pass("automation: the bend wheel records pitches, on semitones and the grid, and only one curve is armed at a time");
         }
+        // Wheel range: how far the wheels go when a pitch is recorded.
+        {
+          await page.locator('.auto-c1 .auto-rec').click();
+          const sentArm = () => ev(() => JSON.parse(window.synthkit.app.automation.rec.sent));
+          const wide = await sentArm();
+          await page.locator('.auto-c1 [data-k="1-reach"]').selectOption("2");
+          const near = await sentArm(), kept = await ev(() => localStorage.getItem("synthkit:auto-reach"));
+          const before = await curve(1);
+          const bendTo = (v) => ev((v) => { const n = Math.max(0, Math.min(16383, Math.round(8192 + v * 8191))); window.synthkit.app.controlMidi([0xe0, n & 127, n >> 7]); }, v);
+          await wait(900);
+          await bendTo(1); await wait(500); await bendTo(0); await wait(300);
+          const after = await curve(1), top = after.filter((q) => !before.some((r) => r[0] === q[0] && r[1] === q[1])).map((q) => q[1]);
+          await page.locator('.auto-c1 .auto-rec').click();
+          await wait(900);
+          await ev(() => window.synthkit.app.history.undo());
+          await page.locator('.auto-c1 [data-k="1-reach"]').selectOption("octave");
+          if (wide.high !== 12 || near.high !== 2 || near.low !== -2 || kept !== "2" || !top.includes(2)) fail(`automation: wheel range ${JSON.stringify({ wide, near, kept, before, after })}`);
+          else pass("automation: Wheel range sets how far the wheels go when a pitch is recorded, and is remembered");
+        }
+        // A curve in a wheel's place.
+        {
+          const at = await ev(async () => {
+            const app = window.synthkit.app, a = app.automation, m = window.synthkit.model, was = JSON.stringify(m.custom("sk.seq"));
+            const bank = m.custom("sk.seq");
+            bank.auto = [{ id: 1, target: "sk.bend", mode: "set", follow: "held" }, { id: 2, target: "sk.modwheel", mode: "set", follow: "tail" }];
+            for (const p of bank.patterns) p.auto = { 1: [[0, 0.5, 1]], 2: [[0, 0.8, 1]] };
+            m.setCustom("sk.seq", bank);
+            a.open = 1; a.build();
+            const top = { mod: -1, bend: -1 };
+            for (let i = 0; i < 60; i++) { await new Promise((r) => setTimeout(r, 25)); for (const k of ["mod", "bend"]) top[k] = Math.max(top[k], app.modMeters.latest[m.sourceIndex.get(k === "mod" ? "modwheel" : "bend")]); }
+            const l = a.layer(1), names = [...document.querySelectorAll(".auto .auto-row .pick-btn, .auto .auto-row button")].map((b) => b.textContent).filter((t) => /wheel/.test(t));
+            const out = { ...top, text: a.text(l, 0.75), v: a.toV(l, 0.5), names, note: document.querySelector(".auto-c1 .auto-note").textContent };
+            a.setMode(2, "add"); out.added = m.custom("sk.seq").patterns[0].auto[2][0][1];
+            m.setCustom("sk.seq", JSON.parse(was));
+            return out;
+          });
+          if (Math.abs(at.mod - 0.8) > 0.01 || Math.abs(at.bend - 0.5) > 0.01 || at.v !== 0.75 || !/^\+50% \(\+\d/.test(at.text) || at.names.length < 2 || at.note || Math.abs(at.added - 0.8) > 1e-6) fail(`automation: wheels ${JSON.stringify(at)}`);
+          else pass("automation: a curve stands in for the bend or the mod wheel");
+        }
         // Turning the knob takes over; Resume hands back. Neither is an edit.
         const badge = await ev(() => document.querySelector('[data-param="filter.cutoff"]').dataset.auto);
         const steps0 = await ev(() => window.synthkit.app.history.undoStack.length);
@@ -914,6 +953,34 @@ async function main() {
         const gone = await ev(() => window.synthkit.model.routes().every((r) => r.src !== "arp.auto3") && window.synthkit.model.custom("sk.seq").auto.length === 2);
         if (!routed || !/Resonance \+50%/.test(says) || !gone) fail(`automation: mod source routed ${routed}, "${says}", removed ${gone}`);
         else pass("automation: a mod source is routed from its strip, and removing it removes its routes");
+        // The arpeggiator has its own: drawn, played and recorded the same way.
+        {
+          const seqWas = await ev(() => JSON.stringify(window.synthkit.model.custom("sk.seq")));
+          await ev(() => { const m = window.synthkit.model; m.set("arp.on", 1); m.set("arp.mode", 0); });
+          const empty = await ev(() => ({ hidden: document.querySelector(".auto").hidden, strips: document.querySelectorAll(".auto-strip").length }));
+          await pick("bend wheel"); await pick("cutoff");
+          await page.locator('.auto [data-tool="draw"]').click();
+          const q = await spot(2, 1.3, 0.8);
+          await page.mouse.move(q[0], q[1]); await page.mouse.down(); await page.mouse.up();
+          await ev(() => { for (const n of [55, 48]) window.synthkit.app.noteOn(n, 100); });
+          await wait(300);
+          await page.locator('.auto-c1 .auto-rec').click();
+          const mod = (v) => ev((v) => window.synthkit.app.controlMidi([0xb0, 1, v]), v);
+          await mod(40); await wait(200); await mod(100); await wait(300);
+          const during = await ev(() => ({ lanes: window.synthkit.app.automation.lanes.length, key: window.synthkit.app.automation.panel.refKey, rec: !!document.querySelector(".auto-c1.is-recording"), keys: document.querySelectorAll('.auto [data-k$="-keys"]').length }));
+          await ev(() => { for (const n of [55, 48]) window.synthkit.app.noteOff(n); });
+          await wait(400);
+          const arp = await ev(() => window.synthkit.model.custom("sk.arp")), seqNow = await ev(() => JSON.stringify(window.synthkit.model.custom("sk.seq")));
+          await page.screenshot({ path: path.join(outDir, "automation-arp.png") });
+          await ev(() => window.synthkit.model.set("arp.on", 2));
+          const back = await ev(() => ({ strips: document.querySelectorAll(".auto-strip").length, armed: window.synthkit.app.automation.rec.armed }));
+          await mod(0);
+          const bent = (arp.patterns[0].auto || {})[1] || [], cut = (arp.patterns[0].auto || {})[2] || [];
+          if (empty.hidden || empty.strips || !(during.lanes === 1) || during.key !== 48 || !during.rec || during.keys || seqNow !== seqWas || (arp.auto || []).map((l) => l.target).join() !== "sk.bend,filter.cutoff" || !bent.some((x) => x[1] > 0.7) || !cut.length || back.strips !== 2 || back.armed)
+            fail(`automation: arpeggiator ${JSON.stringify({ empty, during, auto: arp.auto, bent, cut, back, same: seqNow === seqWas })}`);
+          else pass("automation: the arpeggiator has its own curves, drawn and recorded the same way; the sequencer's stay as they were");
+          await ev(() => { const m = window.synthkit.model, b = m.custom("sk.arp"); delete b.auto; for (const q of b.patterns) delete q.auto; m.setCustom("sk.arp", b); m.reset("arp.mode"); });
+        }
         await ev((routes) => { const m = window.synthkit.model, b = m.custom("sk.seq"); delete b.auto; for (const q of b.patterns) delete q.auto; m.setCustom("sk.seq", b); m.set("arp.on", 0); m.reset("arp.rate"); m.setRoutes(routes); }, routesWere);
       }
 
@@ -1066,7 +1133,7 @@ async function main() {
         const a = await ev(() => window.synthkit.app.presets.current.name);
         await ev(() => window.synthkit.app.presets.step(1));
         const b = await ev(() => window.synthkit.app.presets.current.name);
-        const pads = ["Arp Pluck", "Seq Dorian Riff", "Seq Slides"];
+        const pads = ["Arp Pluck", "Arp Swells", "Seq Dorian Riff", "Seq Slides"];
         for (let i = 1; i < pads.length; i++) await ev(() => window.synthkit.app.presets.step(1));
         const c = await ev(() => window.synthkit.app.presets.current.name);
         if (JSON.stringify(padList.sort()) !== JSON.stringify(pads) || !pads.includes(a) || !pads.includes(b) || a === b || c !== a)

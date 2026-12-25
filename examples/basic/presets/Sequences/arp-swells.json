@@ -1,0 +1,152 @@
+{
+  "synthkit": 1,
+  "synth": "sk-basic",
+  "patchVersion": 1,
+  "name": "Arp Swells",
+  "author": "synthkit",
+  "tags": [
+    "arp",
+    "automation"
+  ],
+  "params": {
+    "arp.on": 1,
+    "arp.mode": 2,
+    "arp.octaves": 2,
+    "arp.rate": 9,
+    "arp.gate": 70,
+    "arp.phraseRelease": 0.6,
+    "bendRange": 2,
+    "filter.cutoff": 500,
+    "filter.reso": 0.3,
+    "env2.decay": 0.2,
+    "env2.sustain": 0.2,
+    "delay.mix": 0.2,
+    "master": -4
+  },
+  "mod": [
+    {
+      "src": "modwheel",
+      "dst": "filter.cutoff",
+      "amt": 0.45
+    }
+  ],
+  "custom": {
+    "sk.arp": {
+      "auto": [
+        {
+          "id": 1,
+          "target": "sk.modwheel",
+          "mode": "set",
+          "follow": "tail",
+          "length": 32
+        },
+        {
+          "id": 2,
+          "target": "sk.bend",
+          "mode": "add",
+          "follow": "held",
+          "length": 16
+        }
+      ],
+      "patterns": [
+        {
+          "steps": 8,
+          "notes": [
+            [
+              0,
+              0,
+              1,
+              112
+            ],
+            [
+              1,
+              2,
+              1,
+              88
+            ],
+            [
+              2,
+              1,
+              1,
+              88
+            ],
+            [
+              3,
+              2,
+              1,
+              88
+            ],
+            [
+              4,
+              0,
+              1,
+              112
+            ],
+            [
+              5,
+              3,
+              1,
+              88
+            ],
+            [
+              6,
+              1,
+              1,
+              88
+            ],
+            [
+              7,
+              2,
+              1,
+              88
+            ]
+          ],
+          "auto": {
+            "1": [
+              [
+                0,
+                0,
+                2,
+                0.3
+              ],
+              [
+                20,
+                1,
+                0,
+                -0.4
+              ],
+              [
+                32,
+                0
+              ]
+            ],
+            "2": [
+              [
+                0,
+                0,
+                1
+              ],
+              [
+                12,
+                0,
+                0,
+                0.3
+              ],
+              [
+                14,
+                -1,
+                2,
+                0.4
+              ],
+              [
+                15,
+                0,
+                1
+              ]
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

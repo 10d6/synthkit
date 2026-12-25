@@ -935,10 +935,13 @@ The sequencer's notes are flagged `MidiEvent::arp` with `arpLane` set to their
 lane (0–15); a voice sees them as `ctx.arpNote()`. The mod sources
 `arp.phrase` and `arp.step` follow the most recently started lane.
 
-**Automation.** Up to four curves, drawn under the sequencer's piano roll,
-that move something as the pattern plays. Every key's lane reads them from its
+**Automation.** Up to four curves, drawn under the piano roll, that move
+something as the pattern plays: four for the sequencer and, apart from those,
+four for the arpeggiator. In the sequencer every key's lane reads them from its
 own place in the pattern, so two keys pressed at different times are at
-different places along the same curve. Nothing is written to a parameter: like
+different places along the same curve. The arpeggiator has one place, counted
+in steps from the start of the phrase, in every `arp.mode`: the curves of the
+pattern `arp.pattern` picks play even when its notes don't. Nothing is written to a parameter: like
 the matrix, a curve applies while a voice plays, so knobs, host automation and
 links (§5b) keep their values, and presets save them unchanged.
 
@@ -951,6 +954,12 @@ curves belong to the pattern, so `arp.pattern` changes them with the notes.
   curve is the value, in the parameter's units, in place of the knob's.
   **Add**: it moves the control up or down from the knob, −1…1 of its travel.
   The matrix's routes then add to either.
+- **A wheel:** `sk.modwheel` (0…1) or `sk.bend` (−1…1 of `bendRange`). Notes the
+  curve moves see it in the wheel's place, in `ctx.modwheel()`, `ctx.cc(1)`,
+  `ctx.bend()`, `ctx.pitch()` and the matrix's Mod Wheel and Pitch Bend; other
+  notes keep the player's. **Set** replaces the wheel, **Add** moves it (−1…1),
+  within its ends. No MIDI is sent: `processEvents` sees only what's played,
+  and a parameter bound with `.cc(1)` doesn't move (automate it directly).
 - **A mod source,** `arp.auto1`…`arp.auto4` (0…1), for the matrix (§6): one
   curve, any number of destinations, each with its own amount.
 
@@ -963,9 +972,9 @@ else that's shared follow the newest key's lane (gliding over a few
 milliseconds when another takes over), and go back to the knob when the last
 lane ends; so do a Global LFO's Rate and Phase. The `arp.` settings read per
 step can still be reached through a mod source, and then see the curve as it
-was just before the step. The arpeggiator has no automation.
+was just before the step.
 
-It's saved in `"sk.seq"`: `auto` beside `patterns` for what each one moves,
+It's saved in `"sk.seq"` (the arpeggiator's, in the same way, in `"sk.arp"`): `auto` beside `patterns` for what each one moves,
 and in each pattern for its curves, by `id`:
 
 ```json
@@ -979,13 +988,13 @@ and in each pattern for its curves, by `id`:
 | Field | Values | Default |
 |---|---|---|
 | `id` | 1–4 | |
-| `target` | a parameter ID; left out, it's only a mod source. One this synth doesn't have is kept but does nothing | |
+| `target` | a parameter ID, `sk.modwheel` or `sk.bend`; left out, it's only a mod source. One this synth doesn't have is kept but does nothing | |
 | `mode` | `"set"`, `"add"` | `"set"` |
 | `snap` | for `sk.pitch`: `"semitones"`, `"scale"` (values are scale steps), `"off"`. Semitones and off differ only in the editor | `"semitones"` |
 | `follow` | what a note does once it's let go but still ringing: `"tail"` keeps following, `"held"` keeps the value it had; `"start"` takes the value at its start throughout | `"tail"` |
 | `glide` | 0–4 steps: each jump after a held level takes this long, easing in and out | 0 |
 | `length` | 1–64 steps: a loop of its own, against the pattern's | the pattern's |
-| `keys` | the key itself moves too, not only the sequence's notes | false |
+| `keys` | the sequencer: the key itself moves too, not only the sequence's notes | false |
 | `on` | | true |
 
 A curve is up to 256 points `[step, value, line, bend]`, in order; `line` is
@@ -998,7 +1007,7 @@ curve for an automation leaves its control to the knob (and its mod source at
 (PAGE.md §10); patches are saved without it.
 
 **Recording a curve.** The page can arm one (PAGE.md §10). While it's armed and
-a key's sequence plays, moving its control on the page, or the bend wheel or
+a key's sequence (or the arpeggio) plays, moving its control on the page, or the bend wheel or
 CC 1, moves the curve instead: every voice hears the hand's value, and neither
 the parameter nor the sound gets the move (a synth's `processEvents` still sees
 the wheels; a parameter bound to CC 1 with `.cc(1)` stays put). The engine

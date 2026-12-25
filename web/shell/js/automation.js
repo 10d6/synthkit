@@ -1,11 +1,13 @@
-// The sequencer's automation (API.md §4b, PAGE.md §10): curves under the piano
-// roll that move a control, or act as a mod source, as each key's pattern
-// plays. What each of the four moves is saved once per sound, under
-// "sk.seq".auto; its curves with each pattern, under patterns[i].auto[id]:
+// The sequencer's and the arpeggiator's automation (API.md §4b, PAGE.md §10):
+// curves under the piano roll that move a control, stand in for a wheel or act
+// as a mod source as the pattern plays. Each of the two has its own. What each
+// of the four moves is saved once per sound, under "sk.seq".auto (the
+// arpeggiator's: "sk.arp".auto); its curves with each pattern, under patterns[i].auto[id]:
 // points [x, y, line, bend], x in steps, y in the control's own units.
 
 const SK_AUTO = { max: 4, maxPoints: 256, maxLen: 64, line: 0, step: 1, scurve: 2, ease: 0.45,
   height: 280, minHeight: 140, maxHeight: 1000, rowH: 16,
+  reaches: [1, 2, 3, 5, 7, "octave"],   // how far the wheels go when a pitch is recorded
   grids: [[1, "1 step"], [0.5, "½ step"], [0.25, "¼ step"], [0.125, "⅛ step"], [0.0625, "1⁄16 step"], [0, "Off"]] };
 // A place in time as the ruler counts it: 5¼ is a quarter into step 5.
 function skStepName(x) {
@@ -108,6 +110,8 @@ class SeqAutomation {
     this.height = Math.min(SK_AUTO.maxHeight, Math.max(SK_AUTO.minHeight, Number(skStore.get("synthkit:auto-height", 0)) || SK_AUTO.height));
     const grid = skStore.get("synthkit:auto-grid", 0.25);
     this.grid = SK_AUTO.grids.some(([v]) => v === grid) ? grid : 0.25;   // steps; 0: none
+    const reach = skStore.get("synthkit:auto-reach", "octave");
+    this.reach = SK_AUTO.reaches.includes(reach) ? reach : "octave";
     // A page being scrolled doesn't stop because a curve passes under the pointer.
     this.pageWheel = 0;
     window.addEventListener("wheel", (e) => {
@@ -133,9 +137,11 @@ class SeqAutomation {
     this.root = h("div", { class: "auto" }, h("div", { class: "shape-bar" }, h("span", { class: "auto-title", text: "Automation" }), seg, this.gridBox, this.hint, this.addBtn), this.list);
 
     this.rec = new SkAutoRecorder(this);
-    m.onCustom("sk.seq", () => { if (!this.writing) this.build(); });
+    for (const id of ["sk.arp", "sk.seq"]) m.onCustom(id, () => { if (!this.writing && id === panel.bankId()) this.build(); });
     m.on("arp.pattern", () => { this.sel = -1; this.build(); });
-    m.on("arp.on", () => { if (!panel.isSeq()) this.rec.arm(0); this.build(); });
+    // The arpeggiator and the sequencer each have their own curves.
+    m.on("arp.on", () => { this.rec.arm(0); this.open = 0; this.sel = -1; this.views.clear(); this.lanes = []; this.build(); });
+    m.on("arp.mode", () => this.drawAll());
     m.onMod(() => this.sync());
     m.onAny((i, v, source) => {
       if (i < 0) return;
@@ -152,7 +158,7 @@ class SeqAutomation {
       this.greet = () => {
         if (!m.sink || sent.has(m.part)) return;
         sent.add(m.part);
-        if (this.layers().length) m.sink.custom("sk.seq", JSON.stringify(this.bank()));
+        for (const id of ["sk.arp", "sk.seq"]) { const b = m.custom(id); if (b && this.layers(b).length) m.sink.custom(id, JSON.stringify(b)); }
       };
       m.onPart(this.greet);
       setTimeout(this.greet);
@@ -161,7 +167,7 @@ class SeqAutomation {
   }
 
   // ---- data ---------------------------------------------------------------------
-  bank() { return this.m.custom("sk.seq") || {}; }
+  bank() { return this.m.custom(this.panel.bankId()) || {}; }
   layers(bank = this.bank()) { return Array.isArray(bank.auto) ? bank.auto : []; }
   layer(id) { return this.layers().find((l) => l.id === id); }
   points(id, bank = this.bank(), pattern = this.panel.index()) {
@@ -175,7 +181,7 @@ class SeqAutomation {
     fn(bank);
     if (bank.auto && !bank.auto.length) delete bank.auto;
     this.writing = true;
-    try { this.m.setCustom("sk.seq", bank, { quiet }); } finally { this.writing = false; }
+    try { this.m.setCustom(this.panel.bankId(), bank, { quiet }); } finally { this.writing = false; }
     this.build();
   }
   writePoints(id, pts, pattern = this.panel.index()) {
@@ -187,9 +193,12 @@ class SeqAutomation {
   scaleSize() { const s = skScaleNow(this.m); return s ? s.scale.notes.length : 12; }
   isPitch(l) { return l.target === "sk.pitch"; }
   isAdd(l) { return l.mode === "add"; }
+  isWheel(l) { return l.target === "sk.modwheel" || l.target === "sk.bend"; }
+  // How far up and down the wheels reach on a pitch curve, in its units.
+  reachOf(l) { return this.reach === "octave" ? this.span(l) : Math.min(this.span(l), this.reach); }
   span(l) { return l.snap === "scale" ? this.scaleSize() : 12; }   // pitch: this far up and down
-  toV(l, y) { return !l.target ? y : this.isPitch(l) ? 0.5 + y / (2 * this.span(l)) : this.isAdd(l) ? 0.5 + y / 2 : this.m.toNorm(l.target, y); }
-  fromV(l, v) { return !l.target ? v : this.isPitch(l) ? (v - 0.5) * 2 * this.span(l) : this.isAdd(l) ? (v - 0.5) * 2 : this.m.fromNorm(l.target, v); }
+  toV(l, y) { return !l.target ? y : this.isPitch(l) ? 0.5 + y / (2 * this.span(l)) : this.isAdd(l) || l.target === "sk.bend" ? 0.5 + y / 2 : this.isWheel(l) ? y : this.m.toNorm(l.target, y); }
+  fromV(l, v) { return !l.target ? v : this.isPitch(l) ? (v - 0.5) * 2 * this.span(l) : this.isAdd(l) || l.target === "sk.bend" ? (v - 0.5) * 2 : this.isWheel(l) ? v : this.m.fromNorm(l.target, v); }
   snapV(l, v) {
     v = Math.min(1, Math.max(0, v));
     if (!this.snaps(l)) return v;
@@ -197,28 +206,39 @@ class SeqAutomation {
     return Math.round(v * n) / n;
   }
   snaps(l) { return this.isPitch(l) && l.snap !== "off"; }
-  centred(l) { return !!l.target && (this.isPitch(l) || this.isAdd(l)); }
-  text(l, v) {
+  centred(l) { return !!l.target && (this.isPitch(l) || this.isAdd(l) || l.target === "sk.bend"); }
+  // Where its control is under the curve, 0…1; a wheel is taken to be at rest.
+  knob(l) { return !l.target || this.isWheel(l) ? 0 : this.m.norm(l.target); }
+  // axis: down the side, where there's room for one thing.
+  text(l, v, axis = false) {
     if (this.isPitch(l)) {
       const y = Math.round(this.fromV(l, v) * 10) / 10, n = (y > 0 ? "+" : y < 0 ? "−" : "") + Math.abs(y);
       return l.snap === "scale" ? `${n} ${Math.abs(y) === 1 ? "step" : "steps"}` : `${n} st`;
     }
-    if (l.target && !this.isAdd(l)) return this.m.format(l.target, this.fromV(l, v));
-    const p = Math.round((l.target ? v * 2 - 1 : v) * 100);
-    return (l.target && p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p) + "%";
+    if (l.target && !this.isAdd(l) && !this.isWheel(l)) return this.m.format(l.target, this.fromV(l, v));
+    const p = Math.round((this.centred(l) ? v * 2 - 1 : v) * 100), out = (this.centred(l) && p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p) + "%";
+    if (l.target !== "sk.bend" || !this.m.param("bendRange") || !p) return out;
+    const st = Math.round(p * this.m.get("bendRange") / 10) / 10;   // what that bends by
+    if (axis) return `${st < 0 ? "−" : "+"}${Math.abs(st)} st`;
+    return `${out} (${st < 0 ? "−" : "+"}${Math.abs(st)} st)`;
   }
   // Points with y up the editor.
   viewPoints(l) { return this.points(l.id).map((p) => [p[0], this.toV(l, p[1]), p[2], p[3]]); }
   // Where a curve starts from before anything is drawn: the knob, or no change.
-  neutral(l) { return !l.target ? 0 : this.centred(l) ? 0.5 : this.m.norm(l.target); }
+  neutral(l) { return this.centred(l) ? 0.5 : this.knob(l); }
   len(l) { return l.length || this.panel.pattern.steps; }
 
-  name(id) { const p = id && this.m.param(id); return id ? (p ? p.name : id) : "Mod source"; }
+  name(id) {
+    if (id === "sk.modwheel") return "Mod wheel";
+    if (id === "sk.bend") return "Bend wheel";
+    const p = id && this.m.param(id); return id ? (p ? p.name : id) : "Mod source";
+  }
   // Controls the engine lets a curve move (automation.cpp, autoTargetAllowed).
   targets() {
-    const ok = (id) => !id.startsWith("arp.") || id === "arp.keyLevel" || id === "arp.seqLevel";
+    const ok = (id) => !id.startsWith("arp.") || (this.panel.isSeq() && (id === "arp.keyLevel" || id === "arp.seqLevel"));
     const groups = skDestinationGroups(this.m).map((g) => ({ label: g.label, items: g.items.filter((it) => ok(it.id)) })).filter((g) => g.items.length);
-    return [{ label: "Many controls", items: [{ id: "mod", name: "Mod source", hint: "routed in Modulation" }] }, ...groups];
+    return [{ label: "Many controls", items: [{ id: "mod", name: "Mod source", hint: "routed in Modulation" }] },
+      { label: "Wheels", items: [{ id: "sk.modwheel", name: this.name("sk.modwheel"), hint: "whatever it does in this sound" }, { id: "sk.bend", name: this.name("sk.bend"), hint: "by the sound's bend range" }] }, ...groups];
   }
 
   // ---- what each one does -----------------------------------------------------------
@@ -229,7 +249,7 @@ class SeqAutomation {
     if (!target) return { follow: "tail" };
     // A second curve on the same control adds to the first.
     const taken = this.layers(bank).some((l) => l.id !== id && l.target === target && l.mode !== "add");
-    return { target, mode: taken ? "add" : "set", ...(target === "sk.pitch" ? { snap: "semitones", follow: "held" } : { follow: "tail" }) };
+    return { target, mode: taken ? "add" : "set", ...(target === "sk.pitch" ? { snap: "semitones", follow: "held" } : { follow: target === "sk.bend" ? "held" : "tail" }) };
   }
   add(target) {
     let id = 0;
@@ -247,7 +267,9 @@ class SeqAutomation {
     this.m.history ? this.m.history.batch("removing automation", () => this.removeNow(id)) : this.removeNow(id);
   }
   removeNow(id) {
-    const routes = this.m.routes(), left = routes.filter((r) => r.src !== `arp.auto${id}` && r.via !== `arp.auto${id}`);
+    // (The other of the two may use the same mod source.)
+    const other = this.m.custom(this.panel.isSeq() ? "sk.arp" : "sk.seq") || {}, shared = this.layers(other).some((l) => l.id === id && !l.target);
+    const routes = this.m.routes(), left = shared ? routes : routes.filter((r) => r.src !== `arp.auto${id}` && r.via !== `arp.auto${id}`);
     if (left.length !== routes.length) this.m.setRoutes(left);
     this.write((bank) => {
       bank.auto = this.layers(bank).filter((l) => l.id !== id);
@@ -276,8 +298,8 @@ class SeqAutomation {
   setMode(id, mode) {
     const l = this.layer(id);
     if ((l.mode || "set") === mode) return;
-    if (this.isPitch(l)) { this.change(id, { mode }); return; }
-    const knob = this.m.norm(l.target);
+    if (this.isPitch(l) || l.target === "sk.bend") { this.change(id, { mode }); return; }
+    const knob = this.knob(l);
     this.convert(id, { ...l, mode }, mode === "add" ? (v) => 0.5 + (v - knob) / 2 : (v) => knob + (v - 0.5) * 2);
   }
   setSnap(id, snap) {
@@ -316,7 +338,7 @@ class SeqAutomation {
 
   // ---- the strips --------------------------------------------------------------------
   build() {
-    this.root.hidden = !this.panel.isSeq();
+    this.root.hidden = this.panel.type() === 0;
     this.rec.sync();
     if (this.root.hidden) { this.lanes = []; this.badges(); return; }
     if (this.drag) { this.drag = null; }
@@ -356,7 +378,7 @@ class SeqAutomation {
       onPick: (dst) => { if (this.app.matrix) this.app.matrix.addRoute(`arp.auto${id}`, dst, 0.5); } })));
     if (l.paused) head.append(btn("resume", "Resume", () => this.resume(id), { class: "btn btn-small auto-resume", title: "Its knob was turned, so the curve stands aside. Resume it." }));
     const rec = btn("rec", "", () => this.rec.arm(armed ? 0 : id), { class: "btn btn-small auto-rec", "aria-pressed": String(armed), "aria-label": `Record automation ${id}`,
-      title: armed ? "Stop recording" : `Record: hold a key, then move ${l.target ? this.name(l.target) + ", or " : ""}the bend or mod wheel` });
+      title: armed ? "Stop recording" : `Record: hold a key, then move ${l.target && !this.isWheel(l) ? this.name(l.target) + ", or " : ""}the bend or mod wheel` });
     rec.append(h("span", { class: "auto-rec-dot", "aria-hidden": "true" }), "Record");
     head.append(note, h("span", { class: "auto-gap" }), rec,
       btn("on", on ? "On" : "Off", () => this.change(id, { on: !on }), { "aria-pressed": String(on), "aria-label": `Automation ${id}` }),
@@ -374,6 +396,9 @@ class SeqAutomation {
       const row = h("div", { class: "auto-row" });
       if (l.target) row.append(seg("mode", "Set or add", l.mode || "set", [["set", "Set", "The curve is the value; the knob waits underneath"], ["add", "Add", "The curve moves the control up or down from its knob"]], (v) => this.setMode(id, v)));
       if (this.isPitch(l)) row.append(field("Snap", "", select("snap", "Snap", l.snap || "semitones", [["semitones", "Semitones"], ["scale", "Scale steps"], ["off", "Off"]], (v) => this.setSnap(id, v))));
+      if (this.isPitch(l)) row.append(field("Wheel range", "How far the Bend and Mod wheels go when you record this curve: less is easier to hit exactly.",
+        select("reach", "Wheel range", String(this.reach), SK_AUTO.reaches.map((v) => [String(v), v === "octave" ? "±1 octave" : `±${v} ${l.snap !== "scale" ? "st" : v === 1 ? "step" : "steps"}`]),
+          (v) => { this.reach = v === "octave" ? v : Number(v); skStore.set("synthkit:auto-reach", this.reach); this.rec.sync(); })));
       const glides = [0, 0.125, 0.25, 0.5, 1], g = l.glide || 0;
       row.append(field("Glide", "How long each jump takes, easing in and out. The curve you drew doesn't change.",
         select("glide", "Glide", String(g), [...new Set([...glides, g])].sort((a, b) => a - b).map((v) => [String(v), { 0: "Off", 0.125: "⅛ step", 0.25: "¼ step", 0.5: "½ step", 1: "1 step" }[v] || `${v} steps`]), (v) => this.change(id, { glide: Number(v) }))));
@@ -382,7 +407,7 @@ class SeqAutomation {
       row.append(field("Notes follow", "Whether a note that has ended, but is still ringing, keeps moving with the curve.",
         select("follow", "Notes follow", l.follow || "tail", [["tail", "To the end of the tail"], ["held", "Until they're let go"], ["start", "Only where they start"]], (v) => this.change(id, { follow: v }))));
       const keys = h("input", { type: "checkbox", "data-k": k("keys"), checked: !!l.keys, onchange: () => this.change(id, { keys: keys.checked }) });
-      row.append(h("label", { class: "auto-field" }, keys, h("span", { class: "arp-label", text: "The held key too" })));
+      if (this.panel.isSeq()) row.append(h("label", { class: "auto-field" }, keys, h("span", { class: "arp-label", text: "The held key too" })));
       root.append(row);
       if (this.tool === "points") {
         const shapes = [["step", "Step", "M1 11H9V1H17"], ["line", "Line", "M1 11L17 1"], ["in", "Ease in", "M1 11C10 11 15 8 17 1"], ["out", "Ease out", "M1 11C3 4 8 1 17 1"], ["s", "Ease in and out", "M1 11C10 11 8 1 17 1"]];
@@ -415,7 +440,7 @@ class SeqAutomation {
       }
       if (l.target) {
         const p = this.m.param(l.target);
-        note.textContent = !p ? "This synth has no such control" : l.paused ? "Paused: you turned its knob" : "";
+        note.textContent = !p && !this.isWheel(l) ? "This synth has no such control" : l.paused ? "Paused: you turned its knob" : "";
         continue;
       }
       const mine = routes.filter((r) => r.src === `arp.auto${l.id}`);
@@ -425,7 +450,7 @@ class SeqAutomation {
   // Which curve moves a control, on the control itself.
   badges() {
     const by = new Map();
-    if (this.panel.isSeq()) for (const l of this.layers()) if (l.target && l.on !== false && !l.paused && this.points(l.id).length) by.set(l.target, l);
+    if (!this.root.hidden) for (const l of this.layers()) if (l.target && l.on !== false && !l.paused && this.points(l.id).length) by.set(l.target, l);
     for (const c of this.app.controls) {
       const l = by.get(c.p.id);
       c.root.classList.toggle("is-automated", !!l);
@@ -545,7 +570,7 @@ class SeqAutomation {
     cp.append(svg("rect", { x: G.x0 - 6, y: G.big ? G.top - 6 : 0, width: G.right - G.x0 + 10, height: G.big ? G.bottom - G.top + 12 : G.H }));
     s.append(cp, body);
     const line = (cls, x1, y1, x2, y2, to = body) => to.append(svg("line", { class: cls, x1, y1, x2, y2 }));
-    const label = (v, y) => { const t = svg("text", { class: "arp-row-label", x: G.x0 - 8, y, "text-anchor": "end" }); t.textContent = this.text(l, v); s.append(t); };
+    const label = (v, y) => { const t = svg("text", { class: "arp-row-label", x: G.x0 - 8, y, "text-anchor": "end" }); t.textContent = this.text(l, v, true); s.append(t); };
     st.keyEls = new Map();
     if (G.big && this.isPitch(l)) {
       // A row for each pitch, shaded as the key it is, counted from the key
@@ -571,7 +596,7 @@ class SeqAutomation {
     for (let i = Math.ceil(G.a - 1e-6); i <= G.b + 1e-6; i++) line(i % 16 === 0 ? "grid-bar" : i % 4 === 0 ? "grid-beat" : "grid-sub", G.px(i), G.top, G.px(i), G.bottom);
     if (G.big) { this.drawRuler(s, G); this.drawBars(s, G); }
     if (this.centred(l)) line("auto-zero", G.x0, G.py(0.5), G.right, G.py(0.5));
-    else if (G.big && l.target && drawn.length) {
+    else if (G.big && l.target && !this.isWheel(l) && drawn.length) {
       const y = G.py(this.m.norm(l.target));
       line("auto-knob", G.x0, y, G.right, y);
       const t = svg("text", { class: "arp-row-label", x: G.x0 + 5, y: y + (y > G.H / 2 ? -4 : 11) }); t.textContent = "knob"; body.append(t);
@@ -612,7 +637,7 @@ class SeqAutomation {
     const p = this.panel, g = svg("g", { class: "auto-ruler" }), steps = p.pattern.steps, every = [1, 2, 4, 8, 16].find((k) => k * G.sw >= 24) || 16;
     g.append(svg("rect", { class: "auto-ruler-back", x: G.x0, y: 1, width: G.right - G.x0, height: 20 }));
     for (let i = Math.ceil(G.a - 1e-6); i < Math.min(G.n, G.b); i++) if (i % every === 0) { const t = svg("text", { class: "arp-row-label", x: G.px(i) + 3, y: 11 }); t.textContent = i + 1; g.append(t); }
-    for (let from = 0; from < G.n; from += steps) for (const n of p.notes) {
+    for (let from = 0; from < G.n; from += steps) for (const n of p.playsNotes() ? p.notes : []) {
       const a = Math.max(G.x0, G.px(from + n.s) + 1), b = Math.min(G.end, G.px(from + Math.min(steps, n.s + n.l)) - 1);
       if (b > a) g.append(svg("rect", { class: "auto-ruler-note", x: a, y: 15, width: b - a, height: 4, rx: 2 }));
     }
@@ -624,7 +649,7 @@ class SeqAutomation {
   cell(G, x, g) { const i = Math.floor(Math.min(x, G.len - 1e-6) / g + 1e-9); return [i, i * g, Math.min(G.len, (i + 1) * g)]; }
   // For a pitch, what the pattern's note there becomes.
   becomes(l, x, v) {
-    if (!this.isPitch(l)) return "";
+    if (!this.isPitch(l) || !this.panel.isSeq()) return "";   // (which note an arpeggio plays there depends on the chord)
     const p = this.panel, at = x % p.pattern.steps, n = p.notes.find((q) => at >= q.s && at < q.s + q.l), y = this.fromV(l, v);
     if (!n) return "";
     const from = skRowKey(this.m, p.refKey, n.r, p.scaled()), to = l.snap === "scale" ? skRowKey(this.m, from, Math.round(y), true) : from + Math.round(y);

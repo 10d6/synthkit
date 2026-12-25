@@ -63,8 +63,9 @@ core/src/
   multi.cpp                a Multi: parts, zones, router, mix
   modulation.cpp           sources, matrix, LFOs, shapes
   take.h                   recording an automation curve: what the page and the audio thread tell each other
+  autoplay.cpp             plays and records the automation curves, for both of these:
   arp.cpp, seq.cpp         arpeggiator (pattern banks); step sequencer (a lane per key)
-  automation.cpp           the sequencer's automation: its curves and how they're saved
+  automation.cpp           the automation curves: the data, and how they're saved
   arpgen.cpp               pattern generator, Evolve
   eventlog.h               the diagnostics log (§10a)
   metronome.h              the metronome's sounds and timing
@@ -79,7 +80,7 @@ web/shell/               the page: template.html, style.css, worklet.js,
   scales.js                the Scale control, picker, editor, Scala files, the keyboard's marks
   arp.js                   the piano roll and pattern generator
   sidekeys.js              the piano down the side of the piano roll and pitch curves
-  automation.js            the sequencer's automation curves, under the piano roll
+  automation.js            the automation curves, under the piano roll
   autorecord.js            recording those curves from a control or a wheel
   presets.js, sound.js     the preset menu; the sound menu (single/multi, Make Multi)
   rack.js                  the rack: a voice's row and strip, voice tabs, Add voice, popovers, meters

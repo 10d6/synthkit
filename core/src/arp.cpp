@@ -89,13 +89,13 @@ void arpLoadBank(const Json& j, ArpBank& b) {
   b = out;
 }
 
-void seqSaveBank(const ArpBank& b, Json& j) {
+void arpSaveAll(const ArpBank& b, Json& j) {
   arpSaveBank(b, j);
   autoSaveLayers(b.autos, j);
   for (int i = 0; i < kArpPatterns; ++i) autoSaveCurves(b.curves[static_cast<std::size_t>(i)], j["patterns"][static_cast<std::size_t>(i)]);
 }
 
-void seqLoadBank(const Json& j, ArpBank& b, const ParamStore& store) {
+void arpLoadAll(const Json& j, ArpBank& b, const ParamStore& store) {
   arpLoadBank(j, b);
   autoLoadLayers(j, b.autos);
   for (int i = 0; i < kArpPatterns; ++i) autoLoadCurves(j["patterns"][static_cast<std::size_t>(i)], b.curves[static_cast<std::size_t>(i)]);
@@ -172,6 +172,23 @@ float Arp::stepPosAt(int sample) const {
   return v;
 }
 
+bool Arp::lane(int sample, AutoLane& o) const {
+  if (!vals_) return false;
+  o.used = running_;
+  o.gate = gateOn_;
+  o.sounding = gateOn_ || phraseBuf_[static_cast<std::size_t>(std::clamp(sample, 0, static_cast<int>(phraseBuf_.size()) - 1))] > 0;
+  o.key = 128;
+  for (int i = 0; i < nChord_; ++i) o.key = std::min(o.key, chord_[static_cast<std::size_t>(i)].note);
+  if (o.key > 127) o.key = 60;
+  o.serial = phraseCount_;
+  o.startAt = startAt_;
+  o.pattern = sample < patternAt_ ? patternWas_ : pattern_;
+  // As Seq::lanePos: on a straight line through the next step, before swing.
+  const Beats beat = blockStart_ + (sample + 1.01) / spb_;
+  o.pos = std::max(0.0, static_cast<double>(stepIndex_) + (beat - gridBeat_) / stepLen());
+  return true;
+}
+
 int Arp::choice(int i) const { return i >= 0 ? static_cast<int>(std::lround(vals_[i])) : 0; }
 
 double Arp::stepLen() const {
@@ -242,6 +259,7 @@ void Arp::process(const MidiEvent* in, int nIn, MidiEvent* out, int& outCount, i
   envPos_ = 0;
   stepPosStart_ = stepPos_;
   nStepMarks_ = 0;
+  startAt_ = patternAt_ = 0;
   phraseEnv_.set(get(P.pa), get(P.pd), get(P.ps), get(P.pr));
 
   if (allOff_) { allOff_ = false; clearAll(false); }
@@ -353,6 +371,8 @@ void Arp::newPhrase(const MidiEvent& e) {
   gateOn_ = true;
   phraseEnv_.gate(true);
   ++phraseCount_;
+  startAt_ = std::clamp(e.sample, 0, frames_ - 1);
+  pattern_ = patternWas_ = patternNow();
   rng_.seed(dsp::hashSeed(phraseCount_, 0xA4Fu, static_cast<uint64_t>(e.note)));
   lastRandom_ = -1;
   start(blockStart_ + std::clamp(e.sample, 0, frames_ - 1) / spb_);
@@ -461,6 +481,7 @@ void Arp::step(int sample) {
   const Beats at = stepBeat_;
   const int mode = std::clamp(choice(P.mode), 0, static_cast<int>(ArpPatternMode));
   const int oct = std::clamp(choice(P.octaves), 1, 4);
+  if (const int pn = patternNow(); pn != pattern_) { patternWas_ = pattern_; patternAt_ = sample; pattern_ = pn; }
 
   int base[kMaxNotes], chan[kMaxNotes];
   float bvel[kMaxNotes], bgain[kMaxNotes];

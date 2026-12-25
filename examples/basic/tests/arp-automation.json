@@ -1,0 +1,53 @@
+{
+  "patch": "presets/Sequences/arp-swells.json",
+  "transport": {
+    "bpm": 100,
+    "playing": true
+  },
+  "lengthBeats": 14,
+  "events": [
+    {
+      "beat": 0,
+      "on": 48,
+      "vel": 100
+    },
+    {
+      "beat": 0,
+      "on": 55,
+      "vel": 100
+    },
+    {
+      "beat": 0,
+      "on": 60,
+      "vel": 100
+    },
+    {
+      "beat": 4,
+      "cc": 1,
+      "value": 127
+    },
+    {
+      "beat": 8,
+      "off": 48
+    },
+    {
+      "beat": 8,
+      "off": 55
+    },
+    {
+      "beat": 8,
+      "off": 60
+    }
+  ],
+  "expect": {
+    "soundBy": 0.1,
+    "levelAt": [
+      {
+        "beat": 4,
+        "window": 0.5,
+        "above": -40
+      }
+    ],
+    "silentAfter": 13.8
+  }
+}

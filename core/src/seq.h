@@ -15,8 +15,6 @@
 #include "arp.h"
 #include "synthkit/scale.h"
 
-#include "take.h"
-
 namespace sk::detail {
 
 class Seq {
@@ -31,39 +29,11 @@ class Seq {
   // The scale its rows count in (arp.rows), valid until process() returns.
   void setScale(const Scale* s, int root, double depth = 1) { scale_ = s; root_ = root; depth_ = depth; }
 
-  // Automation (API.md §4b). A voice remembers which lane it belongs to and
-  // where along the curves it is. While that lane plays, it reads the lane's
-  // position; once the lane has ended or gone to another key, the voice's tail
-  // carries on by itself.
-  struct AutoVoice {
-    int lane = -1;            // -1: no automation
-    uint64_t serial = 0;
-    double pos = 0;           // now, in steps since the lane began
-    double start = 0, held = 0;   // at its note-on; and the last while it was held
-    int pattern = 0, heldPattern = 0;
-    // The curve being recorded, as the voice last had it while held, and as it
-    // started (layer -1: it wasn't).
-    int heldLayer = -1, startLayer = -1;
-    float heldValue = 0, startValue = 0;
-  };
-  // All for sample `sample` of the block just processed.
-  AutoVoice autoStart(int lane, int sample) const;
+  // For the automation (autoplay.h): where lane i is at a sample of the block
+  // just processed (false: nothing has run yet), and the newest one (-1: none).
+  bool lane(int i, int sample, AutoLane& out) const;
+  int latest() const { return latest_; }
   int laneOf(int key, int channel) const;   // the lane this key started, or -1
-  void autoAdvance(AutoVoice& v, int sample, int len, bool held) const;
-  void autoVoice(const AutoVoice& v, bool isKey, int note, AutoValues& out) const;
-  // For what all voices share (effects, a Global LFO's rate): the newest lane.
-  void autoGlobal(int sample, int len, const ParamStore& store, AutoValues& out);
-  // Each lane's position in steps, newest first; -1 for the rest, and
-  // its key. For the page.
-  void autoPositions(float* out, float* keys, int n) const;
-
-  // Recording a curve (take.h). At the start of a block, once process() is done:
-  // what the page asked. Then for each stretch of it, in order.
-  AutoTake take;
-  void takeCommands();
-  bool takeWheel(const MidiEvent& e, int sample);   // true: it moved the curve, so the sound doesn't get it
-  bool takesWheels() const { return take.arm.layer > 0 && takeLane() >= 0; }
-  void takeAdvance(int sample, int len);
 
   void process(const ArpParams& P, const MidiEvent* in, int nIn, MidiEvent* out, int& outCount, int outCap, int& dropped,
                const float* vals, Beats blockStart, double spb, int frames, const Transport& t, bool jumped);
@@ -97,16 +67,7 @@ class Seq {
   struct Off { Beats beat = 0; int note = 0; int channel = 0; int lane = 0; };
 
   double lanePos(const Lane& l, int sample) const;
-  int lanePattern(const Lane& l, int sample) const { return sample < l.patternAt ? l.patternWas : l.pattern; }
   int patternNow() const { return std::clamp(choice(P_->pattern) - 1, 0, kArpPatterns - 1); }
-  float autoValue(const ArpBank& b, int layer, int pattern, double pos, int note) const;
-  float autoOffset(const AutoLayer& l, float v, int note) const;   // a curve's value as the matrix takes it
-  bool recording(int layer) const { return take.layer == layer && take.live(); }
-  int takeLane() const;             // the key a take follows: the newest one held
-  void takeMove(float v, int sample);
-  void takeEnd(double at);
-  void takeFollow(int sample);      // where along the pattern it is now
-  void takeTell(AutomationMove::Kind kind, double at);
   int choice(int i) const { return i >= 0 ? static_cast<int>(std::lround(vals_[i])) : 0; }
   float get(int i) const { return i >= 0 ? vals_[i] : 0.f; }
   double stepLen() const { return arpRateBeats(choice(P_->rate)); }
@@ -156,12 +117,6 @@ class Seq {
   static constexpr int kMaxStepMarks = 256;
   std::array<std::pair<int, float>, kMaxStepMarks> stepMarks_{};
   int nStepMarks_ = 0;
-  // Global automation glides over a few milliseconds when another key takes
-  // over, and back to the knob when the last one ends.
-  AutoVoice gauto_;
-  int gnote_ = 60;
-  bool glive_ = false;
-  std::array<float, kAutoLayers> gv_{}, gw_{};
 };
 
 }  // namespace sk::detail
