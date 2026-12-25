@@ -30,21 +30,17 @@ jobs:
             type: Release
             flags: ""
             checks: true
-            playing: all
+            playing: true
             renders: true
-          # In three, side by side. -O1: unoptimised, they take about three times as long.
+          # In two, side by side. -O1: unoptimised, they take about three times as long.
           - name: sanitizers, tests
             type: Debug
             flags: "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
             checks: true
-          - name: sanitizers, playing 1
+          - name: sanitizers, playing
             type: Debug
             flags: "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
-            playing: 1
-          - name: sanitizers, playing 2
-            type: Debug
-            flags: "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
-            playing: 2
+            playing: true
     steps:
       - uses: actions/checkout@v5
       - name: Install Ninja
@@ -64,12 +60,12 @@ jobs:
         run: ./build/examples/reed/reed_render --check examples/reed ${{ matrix.renders && '--out renders-reed' || '' }}
       - name: Random playing (every note stops)
         if: matrix.playing
-        run: tools/ci/random-playing.sh ${{ matrix.playing != 'all' && matrix.playing || '' }}
+        run: tools/ci/random-playing.sh
       - name: Upload passages that didn't stop
         if: matrix.playing && !matrix.renders && failure()
         uses: actions/upload-artifact@v6
         with:
-          name: stuck-${{ matrix.playing }}
+          name: stuck
           path: stuck/*
           if-no-files-found: ignore
           retention-days: 14
@@ -86,20 +82,52 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The pages, on their own so the plugin builds can start before the browser
+  # tests are done. Everything after uses these files.
+  page:
+    name: Page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install toolchains
+        run: tools/ci/deps.sh web
+      - name: Build the page
+        run: |
+          cmake -S . -B build-web -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/wasm32-wasi.cmake -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-web
+      - name: Upload the page
+        uses: actions/upload-artifact@v6
+        with:
+          name: web-basic
+          path: build-web/web/*.html
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload the module (the SIMD build is compared with it)
+        uses: actions/upload-artifact@v6
+        with:
+          name: web-basic-wasm
+          path: build-web/examples/basic/basic_wasm.wasm
+          if-no-files-found: error
+          retention-days: 1
+
   web:
-    name: Browser build
+    name: Browser tests
+    needs: page
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Install toolchains
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build clang-18 lld-18 wasi-libc libc++-18-dev-wasm32 libclang-rt-18-dev-wasm32
-      - name: Build the page
-        run: |
-          cmake -S . -B build-web -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/wasm32-wasi.cmake -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-web
+        run: tools/ci/deps.sh web
+      - uses: actions/download-artifact@v7
+        with:
+          name: web-basic
+          path: build-web/web
+      - uses: actions/download-artifact@v7
+        with:
+          name: web-basic-wasm
+          path: build-web/examples/basic
       - name: Build the native renderer (for comparison)
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -167,14 +195,12 @@ jobs:
           mkdir -p web-test/wa
           ./build/synthkit_wa_parity tests/webaudio/parity.json web-test/wa
           node web/test/webaudio-parity.cjs tests/webaudio/parity.json web-test/wa web-test/wa
-      - name: Upload the page
+      - name: Upload screenshots and renders
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: web-basic
+          name: web-test
           path: |
-            build-web/web/basic.html
-            build-web/web/reed.html
             web-test/*.png
             web-test/reed/*.png
             web-test/*.f32
@@ -214,11 +240,11 @@ jobs:
         working-directory: ${{ runner.temp }}/newsynth
         run: synthkit/tools/ci/plugin.sh . template_test . build-web/web plugin.zip
 
-  # VST3 (+ AU on macOS) and Standalone builds. The plugin window is the page
-  # built by the web job, so these wait for it.
+  # VST3 (+ AU on macOS) and Standalone builds. The plugin window is the page,
+  # so these wait for it, but not for its tests.
   plugin:
     name: Plugin (${{ matrix.name }})
-    needs: web
+    needs: page
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -240,17 +266,38 @@ jobs:
       - name: Install dependencies
         shell: bash
         run: tools/ci/deps.sh plugin
+      # JUCE's objects, from the last build on main. Not on Windows (ccache
+      # can't sit in front of a Visual Studio build), and never for a release:
+      # a tag builds everything from scratch.
+      - name: Install ccache
+        if: ${{ runner.os != 'Windows' && !startsWith(github.ref, 'refs/tags/') }}
+        run: tools/ci/deps.sh ccache
+      - name: Restore compiled files
+        id: ccache
+        if: ${{ runner.os != 'Windows' && !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/cache/restore@v5
+        with:
+          path: .ccache
+          key: ccache-plugin-${{ matrix.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-plugin-${{ matrix.slug }}-
       - name: Build, check (plugin check, pluginval, auval) and package
         shell: bash
         env:
           PLUGINVAL_AU_REPEAT: 3   # about 40 s a run
-        run: tools/ci/plugin.sh . basic examples/basic page/build-web/web plugin.zip
+        run: tools/ci/plugin.sh . basic examples/basic page plugin.zip
       - name: Upload
         uses: actions/upload-artifact@v6
         with:
           name: synthkit-basic-${{ matrix.slug }}
           path: plugin.zip
           retention-days: 30
+      # main's is the one PRs start from; a PR saves its own only if there was none.
+      - name: Save compiled files
+        if: ${{ steps.ccache.outcome == 'success' && (github.ref == 'refs/heads/main' || steps.ccache.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v5
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
 
   # On a version tag (v0.2.0 …): a GitHub release with the plugin zips, once
   # every test has passed.
@@ -313,8 +360,8 @@ jobs:
           for attempt in 1 2 3 4 5; do
             if git fetch -q --depth 1 origin gh-pages; then git checkout -q -B gh-pages FETCH_HEAD; else git checkout -q --orphan gh-pages; fi
             mkdir -p "$dest"
-            cp ../page/build-web/web/basic.html "$dest/index.html"
-            cp ../page/build-web/web/reed.html "$dest/reed.html"
+            cp ../page/basic.html "$dest/index.html"
+            cp ../page/reed.html "$dest/reed.html"
             touch .nojekyll
             git add -A
             git commit -q -m "Preview for $what (${{ github.sha }})" || exit 0   # unchanged
