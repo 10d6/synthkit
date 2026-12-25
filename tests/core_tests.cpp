@@ -691,6 +691,8 @@ TEST(patch_load_migrate_and_warn) {
   CHECK(r.ok);
   CHECK_NEAR(h.eng->params().get(h.param("gain")), 0.25, 1e-6);
   CHECK(r.warnings.size() == 1);
+  // Saved with the version it's now at, or a later version wouldn't know to migrate it.
+  CHECK(h.eng->savePatch()["patchVersion"].number(0) == 2);
   auto bad = h.eng->loadPatch(Json::parse(R"({"synth":"other"})"));
   CHECK(!bad.ok);
 }
@@ -841,10 +843,13 @@ TEST(lfo_and_shape_params_are_mod_destinations) {
     ps.set(h.param("lfo1.rate"), 1);
     loadMod(h, R"({"mod":[{"src":"lfo1","dst":"mod","amt":1},{"src":"const","dst":"lfo1.rate","amt":0.5}]})");
     h.run(96000, {{0, on(60)}});
-    // Rate rises well above 1 Hz, so the phase at beat 1.2 differs from the unmodulated case.
-    bool differs = false;
-    for (double b : {0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8}) if (std::fabs(modAt(b) - 0.0f) > 0.5) differs = true;
-    CHECK(differs || modAt(1.2) > 0.5);
+    // Two seconds of a square wave: two flips a cycle, at half the knob's travel above 1 Hz.
+    const auto& sp = ps.spec(h.param("lfo1.rate"));
+    const double hz = sp.fromNorm(std::min(1.0, sp.toNorm(1) + 0.5));
+    int flips = 0;
+    for (std::size_t i = 1; i < gLog.mods.size(); ++i) flips += (gLog.mods[i].value > 0.5f) != (gLog.mods[i - 1].value > 0.5f);
+    CHECK(hz > 5);
+    CHECK_NEAR(flips, 4 * hz, 2);
   }
   // Shape depth: pulled to 0 by a constant route.
   {
@@ -944,6 +949,21 @@ TEST(shape_release_segment) {
   CHECK_NEAR(modAt(1.5), 1.0, 1e-3);      // holding at the release point
   CHECK_NEAR(modAt(2.25), 0.5, 0.03);     // released: half way down the tail
   CHECK_NEAR(modAt(2.9), 0.0, 1e-3);
+}
+
+TEST(shape_ping_pong) {
+  Harness h(256, kMod);
+  auto& ps = h.eng->params();
+  ps.set(h.param("shape1.length"), 7);   // one beat
+  ps.set(h.param("shape1.loop"), 3);     // ping-pong
+  loadMod(h, R"({"mod":[{"src":"shape1","dst":"mod","amt":1}],
+                 "shapes":[{"curves":[{"points":[[0,0,0,0],[1,1,0,0]]}]}]})");
+  h.run(96000, {{0, on(60)}});
+  CHECK_NEAR(modAt(0.25), 0.25, 0.02);   // up
+  CHECK_NEAR(modAt(1.25), 0.75, 0.02);   // and back down
+  CHECK_NEAR(modAt(1.75), 0.25, 0.02);
+  CHECK_NEAR(modAt(2.25), 0.25, 0.02);   // up again
+  CHECK_NEAR(modAt(3.25), 0.75, 0.02);
 }
 
 TEST(shape_curves_with_handles) {
@@ -2383,6 +2403,28 @@ TEST(seq_many_keys_and_block_size) {
   CHECK(worst < 1e-5);
 }
 
+// More keys than lanes: the oldest key's sequence gives way, and its note ends with it. The
+// others' play on.
+TEST(seq_stolen_lane_ends_its_notes) {
+  Harness h(256, R"(,"arp":true,"modSlots":4,"voices":64)");
+  seqOn(h, {{"arp.gate", 100}});
+  seqPattern(h, R"({"steps":16,"notes":[[0,20,16,100]]})");   // one long note, 20 semitones up
+  std::vector<std::pair<long, MidiEvent>> ev;
+  for (int i = 0; i < 16; ++i) ev.push_back({i * 50, on(40 + i)});   // a key for every lane
+  h.run(12000, ev);
+  auto sounding = [&](int note) {
+    return std::any_of(gLog.mods.begin(), gLog.mods.end(), [&](auto& m) { return m.key == note; });
+  };
+  gLog.mods.clear();
+  h.run(2400);
+  for (int i = 0; i < 16; ++i) CHECK(sounding(60 + i));
+  h.run(2400, {{h.pos, on(90)}});                            // a seventeenth: takes the first key's lane
+  gLog.mods.clear();
+  h.run(2400);
+  CHECK(!sounding(60) && sounding(110));
+  for (int i = 1; i < 16; ++i) CHECK(sounding(60 + i));
+}
+
 TEST(seq_keeps_the_key_in_mono_and_legato) {
   // The keys follow the voice mode; the sequence's notes get voices of their
   // own, so the key (and its glide) carries on under them.
@@ -3138,7 +3180,7 @@ static Case make(int mode, int seed) {
     g.beatOffset = beatOffset;
     g.playing = playing;
     for (int i = 0; i < 12; ++i) {
-      t += rnd(seed % 5 == 0 ? 200000 : 9000);
+      t += rnd(seed % 5 == 0 ? 40000 : 9000);   // some with gaps long enough for phrases to end
       int n = 48 + rnd(14), k = rnd(10);
       if (k == 0) {
         pedal = !pedal || rnd(3) == 0;   // sometimes down again while down

@@ -1,5 +1,5 @@
 // Headless-Chromium checks for a packed synth page:
-//   node web/test/browser-test.cjs <synth.html> <out dir> [scenario.json] [--kit-ui]
+//   node web/test/browser-test.cjs <synth.html> <out dir> [scenario.json …] [--kit-ui | --render-only]
 // - the page boots with no console errors, at desktop and phone width
 //   (screenshots written to <out dir>)
 // - under a real browser's autoplay rule, the first click starts the sound;
@@ -9,6 +9,7 @@
 //   of the keys (the engine's start-up included; the time is reported)
 // - a scenario rendered offline through the real AudioWorklet is written
 //   to <out dir>/web-render.f32 for comparison with the native renderer
+//   (with several scenarios, each to web-render-<name>.f32)
 const { chromium } = require("playwright");
 // How long the first chord may take, keys to voices (start-up included).
 const FIRST_NOTE_MS = 1500;
@@ -20,7 +21,9 @@ async function main() {
   // --kit-ui: also run the kit's UI tests, which use the example synth's
   // controls and presets (synthkit's own CI). Synth repos run the rest.
   const kitUi = args.includes("--kit-ui");
-  const [html, outDir, scenarioPath] = args.filter((a) => !a.startsWith("--"));
+  // --render-only: just render the scenarios, for a page already checked.
+  const renderOnly = args.includes("--render-only");
+  const [html, outDir, ...scenarios] = args.filter((a) => !a.startsWith("--"));
   fs.mkdirSync(outDir, { recursive: true });
   const url = "file://" + path.resolve(html);
   const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -28,7 +31,7 @@ async function main() {
   const fail = (m) => { failures.push(m); console.log("  FAIL  " + m); };
   const pass = (m) => console.log("  PASS  " + m);
 
-  for (const [name, vp] of [["desktop", { width: 1440, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
+  for (const [name, vp] of renderOnly ? [] : [["desktop", { width: 1440, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
     const page = await browser.newPage({ viewport: vp });
     const errors = [];
     // Web fonts may be unreachable (offline, sandboxed CI); that's not a page error.
@@ -1304,7 +1307,7 @@ async function main() {
   // MIDI keyboard arrives through Web MIDI (a fake one). Every synth's page,
   // the kit's or its own, must start on the first click, offer Connect MIDI,
   // play MIDI notes and follow its mapped controllers (API.md §3, §9a).
-  {
+  if (!renderOnly) {
     const strict = await chromium.launch();
     const page = await strict.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = [];
@@ -1369,7 +1372,7 @@ async function main() {
   }
 
   // Dark is the default theme; also check the light one (chosen from the header).
-  {
+  if (!renderOnly) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await page.goto(url);
     await page.waitForFunction(() => window.synthkit && window.synthkit.model);
@@ -1385,7 +1388,7 @@ async function main() {
     await page.close();
   }
 
-  if (scenarioPath) {
+  for (const scenarioPath of scenarios) {
     const sc = JSON.parse(fs.readFileSync(scenarioPath, "utf8"));
     // The synth's folder: the nearest one up from the scenario with a
     // synth.json, as the native render tool finds it.
@@ -1498,7 +1501,7 @@ async function main() {
     const n = out.left.length;
     const buf = Buffer.alloc(n * 8);
     for (let i = 0; i < n; i++) { buf.writeFloatLE(out.left[i], i * 8); buf.writeFloatLE(out.right[i], i * 8 + 4); }
-    fs.writeFileSync(path.join(outDir, "web-render.f32"), buf);
+    fs.writeFileSync(path.join(outDir, scenarios.length > 1 ? `web-render-${path.basename(scenarioPath, ".json")}.f32` : "web-render.f32"), buf);
     pass(`offline render through the worklet: ${(n / (sc.sampleRate || 48000)).toFixed(2)} s`);
     await page.close();
   }

@@ -249,7 +249,7 @@ ringing then is a voice.
 
 Run the native checks before every PR. For DSP changes, also look at the renders
 (spectrograms show clicks as vertical lines) and run a sanitizer build:
-`-DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined"`
+`-DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-O1 -fsanitize=address,undefined"`
 (use GCC; clang's ASan runtime isn't installed in the workspace).
 
 ## Targets
@@ -287,7 +287,7 @@ GitHub release from those zips. The Windows job gets the WebView2 SDK from
 NuGet. The plugin steps live in `tools/ci/` so synth repos run the same ones.
 On Linux, pluginval can crash in its own event loop as it unloads a plugin;
 `plugin.sh` recognises that crash by its backtrace and validates again, and any
-other crash fails. When GitHub has no macOS machine free, a job is given up
+other crash fails. A release waits for every test job, not just the plugins. When GitHub has no macOS machine free, a job is given up
 before it starts; `retry-unstarted.yml` starts those again (a run where a job
 really failed is left alone).
 A PR labelled `windows-only` skips the macOS and Linux jobs: run their checks here instead.

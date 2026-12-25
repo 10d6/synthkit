@@ -4,8 +4,8 @@
 #
 #   tools/ci/random-playing.sh [1|2]     one half, or both without an argument
 #
-# In halves because the sanitizer build needs about 25 minutes for all of it
-# (12 or so each). Failing passages are saved in stuck/.
+# In halves so the sanitizer build, much slower than release, can play them
+# side by side in CI. Passages play in parallel, one per CPU. Failing passages are saved in stuck/.
 set -euo pipefail
 part="${1:-all}"
 case "$part" in 1|2|all) ;; *) echo "usage: $0 [1|2]"; exit 2 ;; esac
