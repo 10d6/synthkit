@@ -166,7 +166,10 @@ class Control {
     if (label) { if (!on && why) label.title = why; else label.removeAttribute("title"); }
   }
   kind() { return "base"; }
-  norm() { return this.model.norm(this.p.index); }
+  norm() {
+    const t = this.model.taker, hand = t && t.hand;   // held somewhere by a hand recording automation
+    return hand && hand.i === this.p.index ? this.model.toNorm(this.p.index, hand.v) : this.model.norm(this.p.index);
+  }
   setNorm(n) {
     if (this.discrete && this.steps > 0) n = Math.round(Math.min(1, Math.max(0, n)) * this.steps) / this.steps;
     this.model.setNorm(this.p.index, n, "ui");

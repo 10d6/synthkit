@@ -956,7 +956,7 @@ struct Core {
       // Controllers mapped to parameters (ParamDef::cc) move them at the
       // CC's own sample (below), so the result doesn't depend on the host's
       // block size; the synth still sees the CC.
-      if (e.type == MidiEvent::Type::CC)
+      if (e.type == MidiEvent::Type::CC && !(e.cc == 1 && hasArp && sequencer.takesWheels()))
         for (auto& r : ccRoutes)
           if (r.cc == e.cc && ccMoveCount < static_cast<int>(ccMoves.size()))
             ccMoves[static_cast<std::size_t>(ccMoveCount++)] = {e.sample, r.param, store->spec(r.param).fromNorm(r.nlo + (r.nhi - r.nlo) * e.value)};
@@ -988,7 +988,7 @@ struct Core {
       }
       outEv[static_cast<std::size_t>(j + 1)] = e;
     }
-    if (hasArp) runArp(n, jumped);
+    if (hasArp) { runArp(n, jumped); sequencer.takeCommands(); }
     for (int i = 0; i < outCount; ++i) givePitch(outEv[static_cast<std::size_t>(i)]);   // the kit's and the synth's own notes
 
     std::fill(mixL.begin(), mixL.begin() + n, 0.f);
@@ -1006,7 +1006,12 @@ struct Core {
         moveParam(m.param, m.value);
       }
       const int first = oi;
-      while (oi < outCount && outEv[static_cast<std::size_t>(oi)].sample <= pos) handle(outEv[static_cast<std::size_t>(oi++)]);
+      while (oi < outCount && outEv[static_cast<std::size_t>(oi)].sample <= pos) {
+        const MidiEvent& e = outEv[static_cast<std::size_t>(oi++)];
+        // (A bend already under way goes on to the sound until it's back at rest.)
+        const bool bent = e.type == MidiEvent::Type::PitchBend && bendTarget != 0;
+        if (!hasArp || bent || !sequencer.takeWheel(e, pos)) handle(e);
+      }
       gctx.eventsBegin_ = outEv.data() + first;   // ctx.events() in processGlobal
       gctx.eventsEnd_ = outEv.data() + oi;
       int next = std::min(n, pos + kControlBlock);
@@ -1198,6 +1203,7 @@ struct Core {
     for (auto& s : slots) heldNow |= s.state == VoicePool::State::Held;
     if (anyHeld && !heldNow) mod.allKeysUp();
     anyHeld = heldNow;
+    if (hasArp) sequencer.takeAdvance(pos, len);
     if (mod.enabled()) {
       if (hasArp) {
         if (arpType() == ArpTypeSeq) mod.setArp(sequencer.phraseAt(pos), sequencer.stepPosAt(pos));
@@ -2497,6 +2503,12 @@ void Engine::readSeqNotes(float* keys, float* notes, float* bends) const {
     bends[i] = core_->seqBend[k].load(std::memory_order_relaxed);
   }
 }
+
+void Engine::armAutomation(const AutomationArm& arm) { detail::TakeCommand c; c.arm = arm; core_->sequencer.take.in.push(c); }
+void Engine::touchAutomation(float v) { detail::TakeCommand c; c.type = detail::TakeCommand::Type::Touch; c.value = v; core_->sequencer.take.in.push(c); }
+void Engine::releaseAutomation() { detail::TakeCommand c; c.type = detail::TakeCommand::Type::LetGo; core_->sequencer.take.in.push(c); }
+void Engine::automationWritten() { detail::TakeCommand c; c.type = detail::TakeCommand::Type::Written; core_->sequencer.take.in.push(c); }
+bool Engine::takeAutomationMove(AutomationMove& out) { return core_->sequencer.take.out.pop(out); }
 
 std::vector<std::string> Engine::customIds() const {
   std::vector<std::string> ids;

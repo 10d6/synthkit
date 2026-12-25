@@ -132,14 +132,15 @@ class SeqAutomation {
     this.list = h("div", { class: "auto-list" });
     this.root = h("div", { class: "auto" }, h("div", { class: "shape-bar" }, h("span", { class: "auto-title", text: "Automation" }), seg, this.gridBox, this.hint, this.addBtn), this.list);
 
+    this.rec = new SkAutoRecorder(this);
     m.onCustom("sk.seq", () => { if (!this.writing) this.build(); });
     m.on("arp.pattern", () => { this.sel = -1; this.build(); });
-    m.on("arp.on", () => this.build());
+    m.on("arp.on", () => { if (!panel.isSeq()) this.rec.arm(0); this.build(); });
     m.onMod(() => this.sync());
     m.onAny((i, v, source) => {
       if (i < 0) return;
       if (source === "ui") this.pauseFor(i);
-      if (this.layers().some((l) => l.target === m.params[i].id)) this.drawAll();
+      if (this.layers().some((l) => l.target === m.params[i].id)) { this.drawAll(); this.rec.sync(); }
     });
     if (m.param("sk.scaleSlot")) skPatchScales(m).watch(() => this.drawAll()); else m.onLayout(() => this.drawAll());
     if (m.sourceIndex.has("arp.phrase"))
@@ -163,8 +164,8 @@ class SeqAutomation {
   bank() { return this.m.custom("sk.seq") || {}; }
   layers(bank = this.bank()) { return Array.isArray(bank.auto) ? bank.auto : []; }
   layer(id) { return this.layers().find((l) => l.id === id); }
-  points(id, bank = this.bank()) {
-    const p = (bank.patterns || [])[this.panel.index()];
+  points(id, bank = this.bank(), pattern = this.panel.index()) {
+    const p = (bank.patterns || [])[pattern];
     return ((p && p.auto && p.auto[id]) || []).map((q) => [q[0], q[1], q[2] || 0, q[3] || 0]);
   }
   // Changes the bank through fn, as one undo step. quiet: what the page does by
@@ -177,8 +178,8 @@ class SeqAutomation {
     try { this.m.setCustom("sk.seq", bank, { quiet }); } finally { this.writing = false; }
     this.build();
   }
-  writePoints(id, pts) {
-    this.write((bank) => { const p = bank.patterns[this.panel.index()]; p.auto = { ...p.auto, [id]: pts.slice(0, SK_AUTO.maxPoints).map((q) => q.map((v) => Math.round(v * 1e5) / 1e5)) }; });
+  writePoints(id, pts, pattern = this.panel.index()) {
+    this.write((bank) => { const p = (bank.patterns || [])[pattern]; if (!p) return; p.auto = { ...p.auto, [id]: pts.slice(0, SK_AUTO.maxPoints).map((q) => q.map((v) => Math.round(v * 1e5) / 1e5)) }; });
   }
   change(id, patch) { this.write((bank) => Object.assign(bank.auto.find((l) => l.id === id), patch)); }
 
@@ -242,6 +243,7 @@ class SeqAutomation {
     });
   }
   remove(id) {
+    if (this.rec.armed === id) this.rec.arm(0);
     this.m.history ? this.m.history.batch("removing automation", () => this.removeNow(id)) : this.removeNow(id);
   }
   removeNow(id) {
@@ -315,6 +317,7 @@ class SeqAutomation {
   // ---- the strips --------------------------------------------------------------------
   build() {
     this.root.hidden = !this.panel.isSeq();
+    this.rec.sync();
     if (this.root.hidden) { this.lanes = []; this.badges(); return; }
     if (this.drag) { this.drag = null; }
     const focus = document.activeElement && this.root.contains(document.activeElement) ? document.activeElement.dataset.k : null;
@@ -333,7 +336,7 @@ class SeqAutomation {
     if (focus) { const el = this.root.querySelector(`[data-k="${focus}"]`); if (el) el.focus({ preventScroll: true }); }
   }
   strip(l) {
-    const id = l.id, open = this.open === id, k = (n) => `${id}-${n}`, on = l.on !== false;
+    const id = l.id, armed = this.rec.armed === id, open = this.open === id, k = (n) => `${id}-${n}`, on = l.on !== false;
     const btn = (key, text, run, more = {}) => h("button", { type: "button", class: "btn btn-small", "data-k": k(key), onclick: run, ...more }, text);
     const select = (key, label, value, options, run) => {
       const s = h("select", { class: "menu-select", "aria-label": label, "data-k": k(key), onchange: () => run(s.value) }, ...options.map(([v, t]) => h("option", { value: v, text: t })));
@@ -352,10 +355,13 @@ class SeqAutomation {
     if (!l.target && this.m.mod.slots) head.append(btn("route", "Add route…", (e) => skPicker.open(this.app, e.currentTarget, { title: `Automation ${id} moves`, groups: skDestinationGroups(this.m),
       onPick: (dst) => { if (this.app.matrix) this.app.matrix.addRoute(`arp.auto${id}`, dst, 0.5); } })));
     if (l.paused) head.append(btn("resume", "Resume", () => this.resume(id), { class: "btn btn-small auto-resume", title: "Its knob was turned, so the curve stands aside. Resume it." }));
-    head.append(note, h("span", { class: "auto-gap" }),
+    const rec = btn("rec", "", () => this.rec.arm(armed ? 0 : id), { class: "btn btn-small auto-rec", "aria-pressed": String(armed), "aria-label": `Record automation ${id}`,
+      title: armed ? "Stop recording" : `Record: hold a key, then move ${l.target ? this.name(l.target) + ", or " : ""}the bend or mod wheel` });
+    rec.append(h("span", { class: "auto-rec-dot", "aria-hidden": "true" }), "Record");
+    head.append(note, h("span", { class: "auto-gap" }), rec,
       btn("on", on ? "On" : "Off", () => this.change(id, { on: !on }), { "aria-pressed": String(on), "aria-label": `Automation ${id}` }),
       btn("remove", "Remove", () => this.remove(id), { "aria-label": `Remove automation ${id}`, title: "Remove this automation and its curves" }));
-    const root = h("div", { class: `auto-strip auto-c${id}` + (open ? " is-open" : "") + (on && !l.paused ? "" : " is-idle") }, head);
+    const root = h("div", { class: `auto-strip auto-c${id}` + (open ? " is-open" : "") + (armed ? " is-armed" : "") + (this.rec.take && this.rec.take.id === id ? " is-recording" : "") + (on && !l.paused ? "" : " is-idle") }, head);
     const st = { l, root, note, shape: null };
 
     if (open) {
@@ -364,7 +370,7 @@ class SeqAutomation {
         "↕", zoom("zv-", "−", "Zoom out, up and down", () => this.zoom(st, "v", 1 / 1.5)), zoom("zv+", "+", "Zoom in, up and down", () => this.zoom(st, "v", 1.5)),
         "↔", zoom("zx-", "−", "Zoom out in time", () => this.zoom(st, "x", 1 / 1.5)), zoom("zx+", "+", "Zoom in, in time", () => this.zoom(st, "x", 1.5)),
         zoom("zall", "All", "Show the whole curve", () => { this.views.set(id, { ch: 1, v1: 2, x0: 0, x1: 0 }); this.draw(st, st.pts); })),
-        head.querySelector(`[data-k="${k("on")}"]`));
+        rec);
       const row = h("div", { class: "auto-row" });
       if (l.target) row.append(seg("mode", "Set or add", l.mode || "set", [["set", "Set", "The curve is the value; the knob waits underneath"], ["add", "Add", "The curve moves the control up or down from its knob"]], (v) => this.setMode(id, v)));
       if (this.isPitch(l)) row.append(field("Snap", "", select("snap", "Snap", l.snap || "semitones", [["semitones", "Semitones"], ["scale", "Scale steps"], ["off", "Off"]], (v) => this.setSnap(id, v))));
@@ -402,6 +408,11 @@ class SeqAutomation {
   sync() {
     const routes = this.strips.size ? this.m.routes() : [];
     for (const { l, note } of this.strips.values()) {
+      if (this.rec.armed === l.id) {
+        const p = l.target && this.m.param(l.target);
+        note.textContent = this.rec.take && this.rec.take.id === l.id ? "Recording" : `Ready: hold a key, then move ${p ? p.name + ", " : ""}Bend or Mod`;
+        continue;
+      }
       if (l.target) {
         const p = this.m.param(l.target);
         note.textContent = !p ? "This synth has no such control" : l.paused ? "Paused: you turned its knob" : "";

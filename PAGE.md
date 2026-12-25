@@ -482,6 +482,25 @@ pattern has its own curves.
 - Right-click a point for its line or to delete it, or anywhere to clear the
   curve.
 
+- **Record** arms a curve (one at a time). Hold a key so its sequence plays,
+  then move the curve's own control, the **Bend** wheel or the **Mod** wheel,
+  on the page or on a MIDI keyboard (in a DAW, too). You hear what you do, and
+  it goes into the curve at the newest key's place, replacing only the part you
+  play over. It's one undo step per take.
+  - A take begins when you first move something. It ends when you let go of the
+    control, the bend wheel springs back, or you let go of the key. The mod
+    wheel can't be let go of: left still, it writes its level until it has been
+    once round the loop, then stops, so it can't erase what it just recorded.
+    Move it again for another take.
+  - Snapped pitches land on whole pitches and on the Grid; everything else is
+    kept as played (Grid *Off* keeps a pitch's timing too).
+  - The wheels cover the curve's whole height. Bend at rest is no change, or
+    where the knob is when the curve sets a control; Mod starts from no change,
+    or from the bottom. While a curve is armed and a key plays, they don't do
+    their usual job.
+  - The control itself stays where it was: the move goes into the curve. A
+    parameter moved by the DAW (its automation, or a knob mapped in the DAW)
+    isn't recorded.
 - **Grid:** the blocks of time Draw and Points work in, from a whole step to
   1⁄16 of one (¼ to begin with; the page remembers). The block under the pointer
   is lit, with the level it would get and what that does to the note there

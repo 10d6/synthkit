@@ -69,6 +69,7 @@ class Model {
   set(id, v, source) {
     const p = this.param(id);
     if (!p) return;
+    if (this.taker && this.taker.set(p, v, source)) return;   // an automation curve is recording it (autorecord.js)
     const before = this.get(p.index);
     this.x.sk_set_param(p.index, v);
     const now = this.get(p.index);
@@ -103,6 +104,7 @@ class Model {
   gesture(id, on) {
     const p = this.param(id);
     if (!p) return;
+    if (this.taker && this.taker.gesture(p, on)) return;
     if (this.history) { if (on) this.history.begin("p:" + p.index); else this.history.end("p:" + p.index); }
     if (this.sink && this.sink.gesture) this.sink.gesture(p.index, on);
   }

@@ -2672,6 +2672,112 @@ TEST(seq_reports_its_keys_and_notes) {
   CHECK(down().empty() && keys[0] < 0);
 }
 
+// ---- recording automation (§4b)
+
+static MidiEvent wheel(float v) { MidiEvent e; e.type = MidiEvent::Type::PitchBend; e.value = v; return e; }
+static MidiEvent modWheel(float v) { return CC{1, v}; }
+static std::vector<AutomationMove> movesOf(Harness& h) {
+  std::vector<AutomationMove> v;
+  AutomationMove m;
+  while (h.eng->takeAutomationMove(m)) v.push_back(m);
+  return v;
+}
+static AutomationArm pitchArm(int layer = 1) { AutomationArm a; a.layer = layer; a.low = -12; a.mid = 0; a.high = 12; a.step = 1; return a; }
+
+TEST(recording_the_bend_wheel_as_pitch) {
+  for (const int block : {64, 256, 1024}) {
+    Harness h(block, kArp);
+    seqOn(h, {{"arp.gate", 100}});
+    // Steps of 6000 samples (120 BPM, sixteenths).
+    automate(h, R"([{"id":1,"target":"sk.pitch","follow":"held"}])", R"({"steps":8,"notes":[[0,12,8,100]],"auto":{"1":[[0,-3,1]]}})");
+    h.eng->armAutomation(pitchArm());
+    h.run(36000, {{0, on(60)}, {9000, wheel(0.5f)}, {15000, wheel(0.6f)}, {21000, wheel(0)}, {30000, wheel(0)}});
+    // The sound follows the hand while it's off centre, the curve before.
+    CHECK(allNear(heardOn(72, 0, 8900 / 24000.0, true), -3));
+    CHECK(allNear(heardOn(72, 9100 / 24000.0, 14900 / 24000.0, true), 6));
+    CHECK(allNear(heardOn(72, 15100 / 24000.0, 20900 / 24000.0, true), 7));
+    auto m = movesOf(h);
+    CHECK(m.size() > 4 && m.front().kind == AutomationMove::Kind::Start && m.back().kind == AutomationMove::Kind::End);
+    CHECK(m.front().layer == 1 && m.front().pattern == 0);
+    CHECK_NEAR(m.front().step, 1.5, 0.003);
+    CHECK_NEAR(m.front().value, 6, 1e-6);
+    CHECK_NEAR(m.back().step, 3.5, 0.003);
+    float at7 = 0;
+    for (auto& x : m) if (x.value == 7.f && at7 == 0) at7 = x.step;
+    CHECK_NEAR(at7, 2.5, 0.003);
+    // Until the page has written it (or 0.6 s), its last value holds.
+    CHECK(allNear(heardOn(72, 21100 / 24000.0, 35000 / 24000.0, true), 7));
+    h.eng->automationWritten();
+    h.run(4800);
+    CHECK(allNear(heardOn(72, 36300 / 24000.0, 40000 / 24000.0, true), -3));
+    // Disarmed, the wheel is the sound's again.
+    h.eng->armAutomation({});
+    h.run(2400);
+    gLog.mods.clear();
+    h.run(4800, {{h.pos, wheel(1)}});
+    CHECK(movesOf(h).empty());
+    CHECK(!allNear(heardOn(72, 0, 100, true), -3));
+  }
+}
+
+TEST(recording_a_control_until_it_is_let_go) {
+  Harness h(256, kArp);
+  seqOn(h, {{"arp.gate", 100}});
+  automate(h, R"([{"id":2}])", R"({"steps":4,"notes":[[0,12,4,100]]})");
+  AutomationArm a;
+  a.layer = 2;
+  h.eng->armAutomation(a);
+  h.eng->touchAutomation(0.4f);     // nothing is playing: nothing to record
+  h.run(2560);
+  CHECK(movesOf(h).empty());
+  h.run(1024, {{h.pos, on(60)}});
+  h.eng->touchAutomation(0.4f);
+  h.run(3072);
+  h.eng->touchAutomation(0.8f);
+  h.run(3072);
+  h.eng->releaseAutomation();
+  h.run(512);
+  auto m = movesOf(h);
+  CHECK(m.front().kind == AutomationMove::Kind::Start && m.back().kind == AutomationMove::Kind::End);
+  CHECK_NEAR(m.front().value, 0.4, 1e-6);
+  CHECK_NEAR(m.back().value, 0.8, 1e-6);
+  CHECK_NEAR(m.front().step, 1024 / 6000.0, 0.05);
+  CHECK_NEAR(m.back().step - m.front().step, 6144 / 6000.0, 0.02);
+  // Letting go of the key ends a take too.
+  h.eng->touchAutomation(0.2f);
+  h.run(3072);
+  h.run(3072, {{h.pos, off(60)}});
+  m = movesOf(h);
+  CHECK(!m.empty() && m.back().kind == AutomationMove::Kind::End);
+  // So does stopping everything.
+  h.run(1024, {{h.pos, on(60)}});
+  h.eng->touchAutomation(0.6f);
+  h.run(3072);
+  h.eng->panic();
+  h.run(3072);
+  m = movesOf(h);
+  CHECK(!m.empty() && m.back().kind == AutomationMove::Kind::End);
+}
+
+TEST(recording_stops_before_a_still_wheel_erases_it) {
+  Harness h(256, kArp);
+  seqOn(h, {{"arp.gate", 100}});
+  automate(h, R"([{"id":1}])", R"({"steps":4,"notes":[[0,12,4,100]]})");
+  AutomationArm a;
+  a.layer = 1;
+  h.eng->armAutomation(a);
+  // Moved at steps 1 and 2, then left up: written on to step 5 (1 again), not over it.
+  h.run(48000, {{0, on(60)}, {6000, modWheel(0.5f)}, {12000, modWheel(1)}});
+  auto m = movesOf(h);
+  CHECK(m.back().kind == AutomationMove::Kind::End);
+  CHECK_NEAR(m.back().step, 5, 0.01);
+  // Moving it again records again.
+  h.run(3072, {{h.pos, modWheel(0.25f)}});
+  m = movesOf(h);
+  CHECK(!m.empty() && m.front().kind == AutomationMove::Kind::Start && std::fabs(m.front().value - 0.25f) < 0.01f);
+  CHECK(m.front().step >= 0 && m.front().step < 4.01f);
+}
+
 TEST(all_notes_off_lifts_the_pedal_for_sequences) {
   // As it does for the voices: the page (or a DAW) thinks the pedal is up, so
   // the next key must stop its arpeggio (1) or sequence (2) when it's let go.

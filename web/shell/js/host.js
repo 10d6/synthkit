@@ -66,6 +66,8 @@ class HostAudio {
       if (this.onLog) this.onLog(m.msg, m.kind);
     } else if (m.t === "msgs") {
       if (this.onMessages) this.onMessages(m.list || []);
+    } else if (m.t === "autoMoves") {
+      if (this.onAutoMoves) this.onAutoMoves(m.list || []);
     } else if (m.t === "diag") {
       const resolve = this.diagWait && this.diagWait.get(m.id);
       if (resolve) { this.diagWait.delete(m.id); try { resolve(JSON.parse(m.json)); } catch (e) { resolve(null); } }

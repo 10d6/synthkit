@@ -849,6 +849,48 @@ async function main() {
         }
         if (seen < 6 || worst > 0.03) fail(`automation: engine and page differ by ${worst} (${seen} readings)`);
         else pass(`automation: the engine plays the curve the page draws (within ${worst.toFixed(3)})`);
+        // Recording: the knob, by mouse; its own value stays, what it did is in the curve.
+        {
+          const m0 = () => ev(() => { const m = window.synthkit.model; return { cutoff: m.get("filter.cutoff"), pts: m.custom("sk.seq").patterns[0].auto, undo: window.synthkit.app.history.undoStack.length, dirty: m.dirty }; });
+          await wait(900);
+          const was = await m0();
+          await page.locator('.auto-c2 .auto-rec').click();
+          const ready = await ev(() => document.querySelector(".auto-c2 .auto-note").textContent);
+          const dial = page.locator('[data-param="filter.cutoff"] .knob-dial').first();
+          await dial.evaluate((e) => e.scrollIntoView({ block: "center" }));
+          const d = await dial.boundingBox(), cx = d.x + d.width / 2, cy = d.y + d.height / 2;
+          await page.mouse.move(cx, cy); await page.mouse.down();
+          await page.mouse.move(cx, cy - 20, { steps: 3 });
+          const seenRec = await page.waitForFunction(() => document.querySelector(".auto-c2.is-recording"), null, { timeout: 3000 }).then(() => true, () => false);
+          for (let i = 0; i < 10; i++) { await page.mouse.move(cx, cy - 20 - i * 5); await wait(40); }
+          const mid = await ev(() => { const app = window.synthkit.app, p = app.model.param("filter.cutoff"), hand = app.automation.rec.hand; return { heard: app.modMeters.param(p.index), hand: hand && hand.v, shown: Number(document.querySelector('[data-param="filter.cutoff"] [aria-valuenow]').getAttribute("aria-valuenow")) }; });
+          await page.mouse.up();
+          await page.waitForFunction(() => !window.synthkit.app.automation.rec.take, null, { timeout: 3000 }).catch(() => {});
+          await wait(200);
+          const now = await m0();
+          const follows = Math.abs(Math.log2(mid.heard / mid.hand)) < 0.1 && mid.hand !== was.cutoff;
+          const changed = JSON.stringify(now.pts[2]) !== JSON.stringify(was.pts[2]), top = Math.max(...now.pts[2].map((q) => q[1]));
+          await ev(() => window.synthkit.app.history.undo());
+          const undone = await m0();
+          if (!/^Ready: hold a key, then move .*Bend or Mod/.test(ready) || !seenRec || !follows || now.cutoff !== was.cutoff || !changed || now.undo !== was.undo + 1 || JSON.stringify(undone.pts) !== JSON.stringify(was.pts) || now.pts[2].length > 60)
+            fail(`automation: recording a knob ${JSON.stringify({ ready, seenRec, mid, top, was: was.cutoff, now: now.cutoff, changed, undo: [was.undo, now.undo], n: now.pts[2].length })}`);
+          else pass("automation: Record takes what the knob does into the curve, heard as it's moved, and leaves the knob where it was; one undo step");
+          // The bend wheel (as a MIDI controller sends it) on pitch: whole semitones, on the grid.
+          await page.locator('.auto-c1 .auto-rec').click();
+          const one = await ev(() => [document.querySelectorAll('.auto-rec[aria-pressed="true"]').length, window.synthkit.app.automation.rec.armed]);
+          const before1 = await curve(1);
+          const bendTo = (v) => ev((v) => { const n = Math.max(0, Math.min(16383, Math.round(8192 + v * 8191))); window.synthkit.app.controlMidi([0xe0, n & 127, n >> 7]); }, v);
+          await bendTo(0.3); await wait(20); await bendTo(0.6); await wait(400); await bendTo(0.6 + 1 / 12); await wait(300); await bendTo(0.2); await bendTo(0);
+          await wait(300);
+          const after1 = await curve(1), e1 = after1.filter((q) => !before1.some((r) => r[0] === q[0] && r[1] === q[1]));
+          const good = e1.length >= 2 && after1.every((q) => Math.abs(q[1] - Math.round(q[1])) < 1e-6) && e1.every((q) => Math.abs(q[0] * 4 - Math.round(q[0] * 4)) < 1e-3) && e1.some((q) => q[1] === 7) && e1.some((q) => q[1] === 8);
+          await page.screenshot({ path: path.join(outDir, "automation-record.png") });
+          await page.locator('.auto-c1 .auto-rec').click();
+          await wait(900);
+          await ev(() => window.synthkit.app.history.undo());
+          if (one[0] !== 1 || one[1] !== 1 || !good) fail(`automation: recording the bend wheel ${JSON.stringify({ one, before1, after1 })}`);
+          else pass("automation: the bend wheel records pitches, on semitones and the grid, and only one curve is armed at a time");
+        }
         // Turning the knob takes over; Resume hands back. Neither is an edit.
         const badge = await ev(() => document.querySelector('[data-param="filter.cutoff"]').dataset.auto);
         const steps0 = await ev(() => window.synthkit.app.history.undoStack.length);

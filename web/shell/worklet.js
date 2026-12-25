@@ -94,6 +94,10 @@ class SynthkitProcessor extends AudioWorkletProcessor {
       case "rec": this.tap.request(m.cmd); break;
       case "fxBypass": x.sk_set_fx_bypass(m.on ? 1 : 0); break;
       case "metronome": x.sk_set_metronome(m.on ? 1 : 0, m.sound | 0, +m.volume || 0, m.accent ? 1 : 0); break;
+      // Recording automation (API.md §4b).
+      case "autoArm": x.sk_auto_arm(m.layer | 0, +m.low || 0, +m.mid || 0, +m.high || 0, +m.modLow || 0, +m.step || 0); break;
+      case "autoTouch": x.sk_auto_touch(+m.v || 0, m.on ? 1 : 0); break;
+      case "autoWritten": x.sk_auto_written(); break;
       // Diagnostics (API.md §10a): between blocks, so the engine is idle.
       case "diag": this.port.postMessage({ t: "diag", id: m.id, json: this.w.str(x.sk_diagnostics()) }); break;
     }
@@ -174,6 +178,14 @@ class SynthkitProcessor extends AudioWorkletProcessor {
       const list = [];
       for (let k = 0; k < nm; k++) list.push([mb[k * 7 + 1], Array.from(mb.subarray(k * 7 + 3, k * 7 + 3 + mb[k * 7 + 2])), mb[k * 7]]);
       this.port.postMessage({ t: "msgs", list });
+    }
+
+    // What a hand did to the automation curve being recorded.
+    const na = x.sk_auto_moves();
+    if (na) {
+      const mb = new Float32Array(this.x.memory.buffer, x.sk_auto_moves_buffer(), na * 6), list = [];
+      for (let k = 0; k < na; k++) list.push(Array.from(mb.subarray(k * 6, k * 6 + 6)));
+      this.port.postMessage({ t: "autoMoves", list });
     }
 
     if (!this.meters) return true;

@@ -102,6 +102,8 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
     // mixdown.
     setFxBypass(false);
     setMetronome(sk::MetronomeSettings{});
+    // Nor would an armed curve keep the wheels with nothing here to show it.
+    for (int part = 0; part < proc_.partCount(); ++part) proc_.engine(part).armAutomation({});
     settings_->removeListener(settingsToken_);
     for (int part = 0; part < proc_.partCount(); ++part)
       for (int i = 0; i < proc_.paramsPerPart(); ++i) proc_.gesture(part, i, false);
@@ -247,6 +249,18 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
       else if (static_cast<int>(m["to"]) >= 0) proc_.engine(juce::jlimit(0, proc_.partCount() - 1, static_cast<int>(m["to"]))).sendMessage(i, v, n);
       else
         for (int p = 0; p < (proc_.isMulti() ? proc_.multi()->layout().parts : 1); ++p) proc_.engine(p).sendMessage(i, v, n);
+    } else if (t == "autoArm") {
+      // Recording automation (API.md §4b): lock-free, from this thread only.
+      auto num = [&](const char* k) { return static_cast<float>(static_cast<double>(m[k])); };
+      sk::AutomationArm a;
+      a.layer = m["layer"];
+      a.low = num("low"); a.mid = num("mid"); a.high = num("high"); a.modLow = num("modLow"); a.step = num("step");
+      engine.armAutomation(a);
+    } else if (t == "autoTouch") {
+      if (static_cast<bool>(m["on"])) engine.touchAutomation(static_cast<float>(static_cast<double>(m["v"])));
+      else engine.releaseAutomation();
+    } else if (t == "autoWritten") {
+      engine.automationWritten();
     } else if (t == "fxBypass") {
       setFxBypass(static_cast<bool>(m["on"]));
     } else if (t == "metronome") {
@@ -371,6 +385,7 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
     if (!changes.isEmpty()) send(obj({{"t", "params"}, {"changes", changes}}));
     sendMeters();
     sendMessages();
+    sendAutoMoves();
 
     // Remember the window size once resizing settles.
     if (sizeChangedAt_ && juce::Time::getMillisecondCounter() - sizeChangedAt_ > 600) {
@@ -392,6 +407,16 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
         list.add(juce::Array<juce::var>{msg.id.index, v, part});
       }
     if (!list.isEmpty()) send(obj({{"t", "msgs"}, {"list", list}}));
+  }
+
+  // What a hand did to the automation curve being recorded (API.md §4b).
+  void sendAutoMoves() {
+    juce::Array<juce::var> list;
+    sk::AutomationMove m;
+    for (int part = 0; part < proc_.partCount(); ++part)
+      while (proc_.engine(part).takeAutomationMove(m))
+        list.add(juce::Array<juce::var>{part, static_cast<int>(m.kind), m.layer, m.pattern, m.step, m.value});
+    if (!list.isEmpty()) send(obj({{"t", "autoMoves"}, {"list", list}}));
   }
 
   void sendMeters() {

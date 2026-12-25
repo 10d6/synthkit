@@ -22,6 +22,7 @@ class Audio {
     this.onLog = null;
     this.onMessages = null;   // ([[index, values], …]) from the synth
     this.onParams = null;     // ([[index, value], …]) parameters the engine moved
+    this.onAutoMoves = null;  // ([[part, kind, layer, pattern, step, value], …]) automation being recorded
     this.onRecord = null;     // (message) from a take being recorded (recorder.js)
     this.onSend = null;       // (message) about to go to the synth (recorder.js)
     this.starting = null;
@@ -61,6 +62,7 @@ class Audio {
         if (m.t === "meter" && this.onMeter) this.onMeter(m);
         else if (m.t === "msgs" && this.onMessages) this.onMessages(m.list);
         else if (m.t === "params" && this.onParams) this.onParams(m.changes);
+        else if (m.t === "autoMoves") { if (this.onAutoMoves) this.onAutoMoves(m.list); }
         else if (m.t === "rec") { if (this.onRecord) this.onRecord(m); }
         else if (m.t === "diag") this.diagReply(m);
         else if (m.t === "log") { console.error("[synth]", m.msg); if (this.onLog) this.onLog(m.msg); }

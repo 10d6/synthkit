@@ -62,6 +62,23 @@ struct SynthInfo {
   static SynthInfo fromJson(const Json& j);  // throws std::invalid_argument
 };
 
+// What the wheels do to the automation curve being recorded, in the units it
+// counts in: knob travel (0…1, or -1…1 for Add), semitones or scale steps for
+// Pitch offset, 0…1 for a mod source.
+struct AutomationArm {
+  int layer = 0;                       // 1…4; 0: nothing armed
+  float low = 0, mid = 0, high = 1;    // the bend wheel right down, at rest, right up
+  float modLow = 0;                    // the mod wheel at 0 (at the top: high)
+  float step = 0;                      // values are multiples of this; 0: any
+};
+struct AutomationMove {
+  enum class Kind : uint8_t { Start, Move, End } kind = Kind::Move;
+  int layer = 0;                       // 1…4
+  int pattern = 0;                     // 0-based
+  float step = 0;                      // where: counted on from the loop it started in, so past its length is the next time round
+  float value = 0;
+};
+
 struct EngineStats {
   int activeVoices = 0;
   float limiterReductionDb = 0;   // max since last call
@@ -165,6 +182,19 @@ class Engine {
   // in no order, with how many semitones Pitch offset moves each. -1: none.
   // seqLaneCount() values each.
   void readSeqNotes(float* keys, float* notes, float* bends) const;
+
+  // Recording the sequencer's automation (API.md §4b). The calls are for one
+  // thread, the page's; takeAutomationMove's moves are for the page too.
+  // Arms one curve (layer 0: none). From then on, with a sequence playing, the
+  // bend and mod wheels move that curve instead of the sound.
+  void armAutomation(const AutomationArm& arm);
+  // Its control, moved by hand to v (in the curve's units); and let go of.
+  void touchAutomation(float v);
+  void releaseAutomation();
+  // The take that ended is in the curve now (until this, or 0.6 s, its last
+  // value holds).
+  void automationWritten();
+  bool takeAutomationMove(AutomationMove& out);
 
   // Messages (API.md §9b). Ids in declaration order; index -1 if unknown.
   const std::vector<std::string>& messageIds() const;

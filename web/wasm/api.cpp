@@ -380,6 +380,31 @@ SK_EXPORT(sk_take_messages) int sk_take_messages() {
   }
   return n;
 }
+// Recording automation (API.md §4b), on the selected part.
+SK_EXPORT(sk_auto_arm) void sk_auto_arm(int layer, float low, float mid, float high, float modLow, float step) {
+  sk::AutomationArm a;
+  a.layer = layer; a.low = low; a.mid = mid; a.high = high; a.modLow = modLow; a.step = step;
+  gEngine->armAutomation(a);
+}
+SK_EXPORT(sk_auto_touch) void sk_auto_touch(float v, int down) { if (down) gEngine->touchAutomation(v); else gEngine->releaseAutomation(); }
+SK_EXPORT(sk_auto_written) void sk_auto_written() { gEngine->automationWritten(); }
+// Every part's moves since the last call: how many, laid out in
+// sk_auto_moves_buffer() as [part, kind (0 start, 1 move, 2 end), layer, pattern, step, value] each.
+static float gMoves[64 * 6];
+SK_EXPORT(sk_auto_moves) int sk_auto_moves() {
+  int n = 0;
+  sk::AutomationMove m;
+  for (int p = 0; p < (gMulti ? gMulti->maxParts() : 1); ++p) {
+    sk::Engine& e = gMulti ? gMulti->part(p) : *gEngine;
+    while (n < 64 && e.takeAutomationMove(m)) {
+      float* o = gMoves + n++ * 6;
+      o[0] = static_cast<float>(p); o[1] = static_cast<float>(m.kind); o[2] = static_cast<float>(m.layer);
+      o[3] = static_cast<float>(m.pattern); o[4] = m.step; o[5] = m.value;
+    }
+  }
+  return n;
+}
+SK_EXPORT(sk_auto_moves_buffer) float* sk_auto_moves_buffer() { return gMoves; }
 SK_EXPORT(sk_message_buffer) float* sk_message_buffer() { return gMsgOut; }
 
 // Parameters the engine moved (mapped MIDI controllers, ctx.setParam): up to
