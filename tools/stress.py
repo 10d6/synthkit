@@ -34,6 +34,7 @@ A failing passage is saved as stuck_<seed>.json, a scenario to render and invest
 Exits 1 if any passage left sound ringing, 2 if a render failed. Standard library only.
 """
 import argparse
+import concurrent.futures
 import json
 import math
 import os
@@ -120,6 +121,7 @@ def main():
     p.add_argument("--no-pedal", action="store_true")
     p.add_argument("--patch", default="init")
     p.add_argument("--multi", help="a multi's JSON file, played instead of --patch")
+    p.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="passages rendered at once (default: one per CPU)")
     p.add_argument("--out", default=tempfile.gettempdir())
     a, rest = p.parse_known_args()
     # positional `mode` too, as the piano's first version took it
@@ -140,26 +142,35 @@ def main():
         with open(a.multi) as f:
             multi = json.load(f)
     work = tempfile.mkdtemp(prefix="synthkit-stress-")
-    js, wav = os.path.join(work, "s.json"), os.path.join(work, "s.wav")
-    fails = 0
-    for seed in range(a.count):
+
+    def play(seed):
+        js, wav = os.path.join(work, f"{seed}.json"), os.path.join(work, f"{seed}.wav")
         ev, end = passage(seed, a.mode, lo, hi, not a.no_pedal)
         sc = {"params": params, "length": round(end + a.tail + 1.0, 3), "events": ev}
         sc["multi" if multi else "patch"] = multi or a.patch
         with open(js, "w") as f:
             json.dump(sc, f)
         r = subprocess.run([a.render, js, "--out", wav], capture_output=True, text=True)
-        if r.returncode != 0:   # the same for every passage, most likely: a bad setting
-            print(f"seed {seed}: the render failed\n{(r.stdout + r.stderr).strip()}")
-            sys.exit(2)
-        tail = peak_after(wav, end + a.tail)
-        if tail > a.below:
-            fails += 1
-            out = os.path.join(a.out, f"stuck_{seed}.json")
-            with open(out, "w") as f:
-                json.dump(sc, f)
-            print(f"seed {seed}: still {tail:.1f} dBFS {a.tail:g} s after everything was released "
-                  f"({len(ev)} events): {out}")
+        tail = peak_after(wav, end + a.tail) if r.returncode == 0 else None
+        for f in (js, wav):
+            if os.path.exists(f):
+                os.remove(f)
+        return seed, r, tail, sc, len(ev)
+
+    fails = 0
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
+        for seed, r, tail, sc, n in ex.map(play, range(a.count)):
+            if tail is None:   # the same for every passage, most likely: a bad setting
+                print(f"seed {seed}: the render failed\n{(r.stdout + r.stderr).strip()}", flush=True)
+                ex.shutdown(cancel_futures=True)
+                sys.exit(2)
+            if tail > a.below:
+                fails += 1
+                out = os.path.join(a.out, f"stuck_{seed}.json")
+                with open(out, "w") as f:
+                    json.dump(sc, f)
+                print(f"seed {seed}: still {tail:.1f} dBFS {a.tail:g} s after everything was released "
+                      f"({n} events): {out}")
     print(f"{a.mode}: {fails} of {a.count} passages left sound ringing {a.tail:g} s after release")
     if fails:
         print("If the synth has a delay or reverb, its tail may be what is ringing, not a note: run again with\n"

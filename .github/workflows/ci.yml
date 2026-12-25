@@ -32,18 +32,18 @@ jobs:
             checks: true
             playing: all
             renders: true
-          # In three, side by side: together they take 36 to 50 minutes.
+          # In three, side by side. -O1: unoptimised, they take about three times as long.
           - name: sanitizers, tests
             type: Debug
-            flags: "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+            flags: "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
             checks: true
           - name: sanitizers, playing 1
             type: Debug
-            flags: "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+            flags: "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
             playing: 1
           - name: sanitizers, playing 2
             type: Debug
-            flags: "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+            flags: "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
             playing: 2
     steps:
       - uses: actions/checkout@v5
@@ -118,10 +118,13 @@ jobs:
           python3 web/test/compare.py web-test/web-render.f32 web-test/native.wav
           # Scenarios the browser test must read as the render tool does:
           # the FX bypass, a multi with notes on several channels, the EQ, and the metronome.
+          # (Only rendered: the step above has checked the page itself.)
+          T=examples/basic/tests
+          node web/test/browser-test.cjs build-web/web/basic.html web-test/scenarios --render-only \
+            $T/fx-bypass.json $T/multi-channels.json $T/eq.json $T/metronome.json $T/scale-bayati.json
           for t in fx-bypass multi-channels eq metronome scale-bayati; do
-            node web/test/browser-test.cjs build-web/web/basic.html web-test/$t examples/basic/tests/$t.json
-            ./build/examples/basic/basic_render examples/basic/tests/$t.json --block 128 --out web-test/$t/native.wav
-            python3 web/test/compare.py web-test/$t/web-render.f32 web-test/$t/native.wav
+            ./build/examples/basic/basic_render $T/$t.json --block 128 --out web-test/scenarios/native-$t.wav
+            python3 web/test/compare.py web-test/scenarios/web-render-$t.f32 web-test/scenarios/native-$t.wav
           done
       - name: Multis in the page (parts, zones, saved multis), compared with native
         run: |
@@ -249,10 +252,11 @@ jobs:
           path: plugin.zip
           retention-days: 30
 
-  # On a version tag (v0.2.0 …): a GitHub release with the plugin zips.
+  # On a version tag (v0.2.0 …): a GitHub release with the plugin zips, once
+  # every test has passed.
   release:
     name: Release
-    needs: plugin
+    needs: [linux, web, template, plugin]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

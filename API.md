@@ -2503,7 +2503,8 @@ of the keys; that time includes the engine's start-up (`prepare`), and the
 test reports it, with a note past 500 ms. Most of a typical start-up is
 `dsp::Reverb`'s first build of its spaces (§8b); a synth's own expensive
 `prepare` work (tables, calibrations) is worth computing ahead or once per
-process.
+process. To compare more scenarios with native, list them after `--render-only`:
+it skips these page checks and writes each to `web-render-<name>.f32`.
 
 **Commands** (built as `<name>_render`):
 
@@ -2536,7 +2537,8 @@ python3 synthkit/tools/stress.py build/<name>_render 300 --keys 21-88 --tail 5 e
 `--keys LO-HI` (default 21-108) keeps passages to the keys that should stop
 (say, below the keys a piano leaves undamped), `--tail` and `--below` set how
 long after the last release and how quiet, `--no-pedal` leaves CC 64 out,
-`--patch` picks the starting patch, and `id=value` sets a parameter in every
+`--patch` picks the starting patch, `--jobs` sets how many passages render at
+once (default: one per CPU), and `id=value` sets a parameter in every
 passage. Passage n always uses seed n, so a run is repeatable. A failing
 passage is saved as `stuck_<seed>.json` (in `--out`, default the temp
 directory), a scenario to render and investigate. It exits 1 if any failed.
