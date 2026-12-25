@@ -1,9 +1,9 @@
-// Internal: recording a sequencer automation curve (API.md §4b). While one is
+// Internal: recording an automation curve (API.md §4b). While one is
 // armed, moving its control on the page, or the bend or mod wheel, takes the
 // curve over: every voice hears the hand, and the audio thread reports each
 // move at the step it was heard. The page turns that into a curve, writes it,
 // and says so; until then the hand's last value holds, so the old curve is
-// never heard in between. seq.cpp runs it.
+// never heard in between. autoplay.cpp runs it.
 #pragma once
 
 #include <array>
@@ -54,6 +54,7 @@ struct AutoTake {
   bool on = false;             // the hand has it
   double wait = 0;             // seconds left to hold the last value, for the page to write the take
   float value = 0, heard = 0;  // the hand's value, and what's heard of it (gliding a few ms)
+  int from = 0;                // whose curve: the arpeggiator's (1) or the sequencer's (2)
   int layer = -1;              // the one being recorded (it can be disarmed meanwhile)
   int lane = -1;
   uint64_t serial = 0;

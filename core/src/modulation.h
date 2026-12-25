@@ -116,7 +116,8 @@ struct VoiceIn {
   float aftertouch;
   float arpEnv;      // the arpeggiator's note envelope (0 for other notes)
   float relVel;      // key-up velocity (0 while the key is down)
-  const AutoValues* automation = nullptr;   // the sequencer's curves, for this voice
+  const AutoValues* automation = nullptr;   // the automation curves, for this voice
+  float modwheel = 0, bend = 0;             // the wheels as this voice has them (a curve can stand in)
 };
 
 class Modulation {
@@ -138,7 +139,7 @@ class Modulation {
   // Audio thread -------------------------------------------------------------------
   // Once per control block, before voices: global sources and global values.
   void beginBlock(const float* values, const Transport& t, double seconds, int len,
-                  float modwheel, float bend, float aftertouch, const float* ccs);
+                  float modwheel, float bend, float aftertouch, const float* ccs, bool ownModwheel = false, bool ownBend = false);   // own: voices may each have their own
   const float* globalValues() const { return gvals_.data(); }
   // Global modulation applied to `vals` in place, with the sources as they
   // were at the last control block: for code that runs before this block's

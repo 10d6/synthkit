@@ -173,7 +173,8 @@ class Engine {
   // (NaN when not modulated), and (phase or -1, value) per shape. Values are
   // for the most recently started voice, or global when none is sounding.
   void readModMeters(float* sources, float* params, float* shapes) const;
-  // How far each of the sequencer's lanes has played, in steps since it began
+  // How far each of the sequencer's lanes (or the arpeggiator's one phrase)
+  // has played, in steps since it began
   // (fractional; -1: not playing), the most recently started first. For the
   // page's playheads. seqLaneCount() values; none without features.arp.
   int seqLaneCount() const;
@@ -183,7 +184,7 @@ class Engine {
   // seqLaneCount() values each.
   void readSeqNotes(float* keys, float* notes, float* bends) const;
 
-  // Recording the sequencer's automation (API.md §4b). The calls are for one
+  // Recording automation (API.md §4b). The calls are for one
   // thread, the page's; takeAutomationMove's moves are for the page too.
   // Arms one curve (layer 0: none). From then on, with a sequence playing, the
   // bend and mod wheels move that curve instead of the sound.

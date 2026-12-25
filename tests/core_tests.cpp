@@ -38,7 +38,7 @@ struct Reg { Reg(const char* n, std::function<void()> f) { registry().emplace_ba
 struct Log {
   struct Start { int note; Beats beat; double pitch; bool legato; bool arp = false; };
   std::vector<Start> starts;
-  struct Mod { Beats beat; float value; int key; double pitch; };
+  struct Mod { Beats beat; float value; int key; double pitch; float wheel = 0, bend = 0; };
   std::vector<Mod> mods;  // ctx.get(mod) each block, per voice
 };
 static Log gLog;
@@ -103,11 +103,13 @@ struct TestSynth : Synth {
   BusInfo seenBus;
   bool ownSend = false;
   float seenMod = 0;
+  float seenWheel = 0;
   bool seenBypass = false;   // the A/B bypass (API.md §8)
   void processGlobal(GlobalContext& ctx, Buffer&) override {
     seenBus = ctx.bus();
     seenBypass = ctx.fxBypassed();
     seenMod = ctx.get(modp);
+    seenWheel = ctx.modwheel();
     if (ownSend) ctx.send();
     for (auto& e : ctx.events())
       if (heard.size() < heard.capacity()) heard.push_back({clock, e});
@@ -133,7 +135,7 @@ struct TestSynth : Synth {
 
 void TestVoice::render(VoiceContext& ctx, Buffer& out) {
   if (pendingLog) { gLog.starts.push_back({ctx.key(), ctx.transport().beat, ctx.pitch(), wasLegato, wasArp}); pendingLog = false; }
-  if (gLog.mods.size() < gLog.mods.capacity()) gLog.mods.push_back({ctx.transport().beat, ctx.get(synth.modp), ctx.key(), ctx.pitch()});
+  if (gLog.mods.size() < gLog.mods.capacity()) gLog.mods.push_back({ctx.transport().beat, ctx.get(synth.modp), ctx.key(), ctx.pitch(), ctx.modwheel(), ctx.bend()});
   if (synth.setCustomTo >= 0) ctx.setSource(synth.custom, synth.setCustomTo);
   double inc = ctx.pitchHz() / ctx.sampleRate();
   float g = ctx.get(synth.gain);
@@ -2776,6 +2778,104 @@ TEST(recording_stops_before_a_still_wheel_erases_it) {
   m = movesOf(h);
   CHECK(!m.empty() && m.front().kind == AutomationMove::Kind::Start && std::fabs(m.front().value - 0.25f) < 0.01f);
   CHECK(m.front().step >= 0 && m.front().step < 4.01f);
+}
+
+// The wheels as the voices playing `key` had them from beat a to b.
+static std::vector<std::pair<double, double>> wheelOn(int key, double a, double b, bool bend) {
+  std::vector<std::pair<double, double>> v;
+  for (auto& m : gLog.mods)
+    if (m.key == key && m.beat >= a - 1e-9 && m.beat < b - 1e-9) v.push_back({m.beat, bend ? m.bend : m.wheel});
+  return v;
+}
+
+TEST(automation_stands_in_for_the_wheels) {
+  Harness h(256, kArp);
+  loadMod(h, R"({"mod":[{"src":"modwheel","dst":"mod","amt":1}]})");
+  seqOn(h, {{"arp.gate", 100}, {"bendRange", 12}});
+  automate(h, R"([{"id":1,"target":"sk.modwheel"},{"id":2,"target":"sk.bend"}])",
+           R"({"steps":2,"notes":[[0,12,2,100]],"auto":{"1":[[0,0.25,1],[1,0.75,1]],"2":[[0,0.5,1],[1,-1,1]]}})");
+  // Steps of a quarter beat. The player's own wheels are elsewhere.
+  h.run(11000, {{0, CC{1, 1.f}}, {0, on(60)}});
+  CHECK(allNear(wheelOn(72, 0, 0.24, false), 0.25));
+  CHECK(allNear(wheelOn(72, 0.26, 0.45, false), 0.75));
+  CHECK(allNear(wheelOn(72, 0, 0.24, true), 0.5));
+  CHECK(allNear(heardOn(72, 0, 0.24, true), 6));          // half of a 12-semitone bend range
+  CHECK(allNear(heardOn(72, 0.26, 0.45, true), -12));
+  CHECK(allNear(heardOn(72, 0.001, 0.24, false), 0.25));  // a route from the wheel follows it
+  CHECK(allNear(wheelOn(60, 0, 0.45, false), 1));         // the key itself keeps the real one
+  CHECK_NEAR(h.synth->seenWheel, 0.75, 1e-3);             // what's shared follows the newest key's
+  // Nothing real moved: when the sequence stops, the wheel is where it was.
+  h.run(48000, {{h.pos, off(60)}});
+  CHECK_NEAR(h.synth->seenWheel, 1, 1e-3);
+
+  // Add: on top of the player's, and never past the wheel's ends.
+  Harness k(256, kArp);
+  seqOn(k, {{"arp.gate", 100}});
+  automate(k, R"([{"id":1,"target":"sk.modwheel","mode":"add"}])",
+           R"({"steps":2,"notes":[[0,12,2,100]],"auto":{"1":[[0,-0.25,1],[1,0.75,1]]}})");
+  k.run(11000, {{0, CC{1, 0.5f}}, {0, on(60)}});
+  CHECK(allNear(wheelOn(72, 0, 0.24, false), 0.25));
+  CHECK(allNear(wheelOn(72, 0.26, 0.45, false), 1));
+}
+
+TEST(arpeggiator_automation) {
+  for (const int block : {64, 256, 1024}) for (const int mode : {0, 7}) {   // Up, Pattern
+    Harness h(block, kArp);
+    arpOn(h, {{"arp.gate", 100}, {"arp.sync", 1}, {"arp.mode", static_cast<double>(mode)}});
+    Json bank = h.eng->customState("sk.arp");
+    bank["auto"] = Json::parse(R"([{"id":1,"target":"mod"},{"id":2,"target":"sk.pitch","follow":"held"},{"id":4,"target":"sk.bend","paused":true}])");
+    bank["patterns"][std::size_t{0}] = Json::parse(R"({"steps":4,"notes":[[0,0,1,100],[1,1,1,100],[2,0,1,100],[3,1,1,100]],"auto":{"1":[[0,0],[4,1]],"2":[[0,0,1],[2,5,1]]}})");
+    CHECK(h.eng->setCustomState("sk.arp", bank));
+    // The chord begins 1000 samples in; its curve does too (steps of 6000).
+    const double t0 = 1000 / 24000.0;
+    h.run(27000, {{1000, on(60)}, {1000, on(64)}});
+    int n = 0;
+    for (auto& m : gLog.mods) {
+      const double x = std::fmod((m.beat - t0) * 4, 4.0);
+      if (m.beat < t0 + 0.002 || x < 0.02 || x > 3.98) continue;
+      ++n;
+      CHECK_NEAR(m.value, x / 4, 0.01);
+    }
+    CHECK(n > 100);
+    CHECK(allNear(heardOn(60, t0, t0 + 0.24, true), 0));
+    CHECK(allNear(heardOn(60, t0 + 0.51, t0 + 0.74, true), 5));
+    // A new phrase starts the curve again.
+    h.run(24000, {{h.pos, off(60)}, {h.pos, off(64)}});
+    gLog.mods.clear();
+    const int at = h.pos;
+    h.run(3000, {{at, on(67)}});
+    CHECK(!gLog.mods.empty());
+    CHECK_NEAR(gLog.mods.back().value, 0.125, 0.02);
+    // Saved and loaded with the sound; the sequencer's own bank has none.
+    Json patch = h.eng->savePatch();
+    CHECK(patch["custom"]["sk.arp"]["auto"].size() == 3);
+    CHECK(!patch["custom"]["sk.arp"]["auto"][2].contains("paused"));
+    CHECK(!patch["custom"]["sk.seq"].contains("auto"));
+    Harness k(block, kArp);
+    CHECK(k.eng->loadPatch(patch).ok);
+    CHECK(k.eng->savePatch()["custom"]["sk.arp"] == patch["custom"]["sk.arp"]);
+  }
+}
+
+TEST(recording_over_the_arpeggiator) {
+  Harness h(256, kArp);
+  arpOn(h, {{"arp.gate", 100}, {"arp.sync", 1}});
+  Json bank = h.eng->customState("sk.arp");
+  bank["auto"] = Json::parse(R"([{"id":3,"target":"sk.modwheel"}])");
+  CHECK(h.eng->setCustomState("sk.arp", bank));
+  AutomationArm a;
+  a.layer = 3;
+  h.eng->armAutomation(a);
+  // Steps of 6000: the wheel moves at 1.5, its real place unchanged for the sound.
+  h.run(24000, {{0, on(60)}, {9000, modWheel(0.5f)}, {15000, modWheel(0.75f)}, {21000, off(60)}});
+  auto m = movesOf(h);
+  CHECK(m.size() > 3 && m.front().kind == AutomationMove::Kind::Start && m.back().kind == AutomationMove::Kind::End);
+  CHECK(m.front().layer == 3);
+  CHECK_NEAR(m.front().step, 1.5, 0.003);
+  CHECK_NEAR(m.front().value, 0.5, 0.01);
+  CHECK_NEAR(m.back().step, 3.5, 0.05);
+  CHECK(allNear(wheelOn(60, 0, 0.37, false), 0));
+  CHECK(allNear(wheelOn(60, 0.42, 0.62, false), 0.5, 0.01));
 }
 
 TEST(all_notes_off_lifts_the_pedal_for_sequences) {

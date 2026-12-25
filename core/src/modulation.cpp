@@ -416,7 +416,7 @@ void Modulation::applyRoutes(const float* src, const float* values, float* out, 
   touched.clear();
 }
 
-void Modulation::beginBlock(const float* values, const Transport& t, double, int len, float modwheel, float bend, float aftertouch, const float* ccs) {
+void Modulation::beginBlock(const float* values, const Transport& t, double, int len, float modwheel, float bend, float aftertouch, const float* ccs, bool ownModwheel, bool ownBend) {
   curValues_ = values;
   auto_ = &gauto_;
   double dt = len / sr_;
@@ -430,8 +430,8 @@ void Modulation::beginBlock(const float* values, const Transport& t, double, int
   set(iKey_, 0, true);
   set(iRandom_, 0, true);
   set(iAT_, aftertouch, true);
-  set(iMW_, modwheel, false);
-  set(iBend_, bend, false);
+  set(iMW_, modwheel, ownModwheel);
+  set(iBend_, bend, ownBend);
   set(iConst_, 1, false);
   set(iBeat_, frac(t.beat), false);
   set(iBar_, static_cast<float>(std::clamp(inBar / t.beatsPerBar(), 0.0, 1.0)), false);
@@ -518,6 +518,8 @@ void Modulation::voiceBlock(ModVoice& v, const VoiceIn& in, const float* values,
   v.src[static_cast<std::size_t>(iKey_)] = std::clamp((in.note - 60) / 60.f, -1.f, 1.f);
   v.src[static_cast<std::size_t>(iRandom_)] = v.random;
   v.src[static_cast<std::size_t>(iAT_)] = in.aftertouch;
+  v.src[static_cast<std::size_t>(iMW_)] = in.modwheel;
+  v.src[static_cast<std::size_t>(iBend_)] = in.bend;
   double span = pAgeSpan_ >= 0 ? values[pAgeSpan_] : 4.0;
   v.src[static_cast<std::size_t>(iAge_)] = static_cast<float>(std::clamp((t.beat - v.startBeat) / span, 0.0, 1.0));
   v.src[static_cast<std::size_t>(iOff_)] = v.offbeat;

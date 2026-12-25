@@ -1,4 +1,4 @@
-// Recording the sequencer's automation (API.md §4b, PAGE.md §10). One curve at
+// Recording automation (API.md §4b, PAGE.md §10). One curve at
 // a time can be armed. From then on, with a key's sequence playing, its own
 // control, the bend wheel or the mod wheel takes the curve over: the synth
 // plays what the hand does and reports each move at the step it was heard
@@ -13,6 +13,7 @@ class SkAutoRecorder {
     this.armed = 0;       // the curve (its id), of part this.part
     this.part = 0;
     this.sent = "";
+    this.bankId = "";     // whose curve it is: the sequencer's or the arpeggiator's
     this.take = null;     // { id, pattern, ev: [[step, value], …] } while one is under way
     this.hand = null;     // { i, v }: the control that's moving the curve, and where it's held
     this.app.audio.onAutoMoves = (list) => this.moves(list);
@@ -27,7 +28,7 @@ class SkAutoRecorder {
     if (id === this.armed) return;
     if (this.armed) this.app.audio.send({ t: "autoArm", layer: 0, p: this.part });
     this.letGo();
-    this.armed = id; this.part = this.m.part || 0; this.sent = "";
+    this.armed = id; this.part = this.m.part || 0; this.sent = ""; if (id) this.bankId = this.auto.panel.bankId();
     if (id) {
       const l = this.auto.layer(id);
       this.auto.open = id; this.auto.sel = -1;
@@ -37,14 +38,14 @@ class SkAutoRecorder {
     this.auto.build();
   }
   // Tells the synth what's armed and what the wheels do to it, if that changed.
-  // The wheels cover the curve's height: at rest, bend is no change (or the
+  // The wheels cover the curve's height (for a pitch, the Wheel range): at rest, bend is no change (or the
   // knob), and mod starts from there or from the bottom.
   sync(again = false) {
     const l = this.armed && this.auto.layer(this.armed);
     if (this.armed && !l) { this.arm(0); return; }
     if (!l) return;
-    const a = this.auto, span = a.isPitch(l) ? a.span(l) : 1, centred = a.centred(l), p = l.target && this.m.param(l.target);
-    const msg = { t: "autoArm", layer: l.id, p: this.part, low: centred ? -span : 0, mid: centred || !l.target ? 0 : this.m.norm(l.target), high: span, modLow: 0, step: this.grain(l, p) };
+    const a = this.auto, span = a.isPitch(l) ? a.reachOf(l) : 1, centred = a.centred(l), p = l.target && this.m.param(l.target);
+    const msg = { t: "autoArm", layer: l.id, p: this.part, low: centred ? -span : 0, mid: centred ? 0 : a.knob(l), high: span, modLow: 0, step: this.grain(l, p) };
     const text = JSON.stringify(msg);
     if (text === this.sent && !again) return;
     this.sent = text;
@@ -119,7 +120,7 @@ class SkAutoRecorder {
     a.draw(st, this.curve(T, st.l, a.viewPoints(st.l)));
   }
   finish(T) {
-    const a = this.auto, l = T.pattern >= 0 && this.part === (this.m.part || 0) && a.layer(T.id);
+    const a = this.auto, l = T.pattern >= 0 && this.bankId === a.panel.bankId() && this.part === (this.m.part || 0) && a.layer(T.id);
     // A MIDI knob: whatever it does next is a new take.
     if (this.hand && this.held === undefined) { const { i } = this.hand; this.hand = null; clearTimeout(this.timer); this.show(i, this.m.get(i)); }
     if (l) {
@@ -134,7 +135,7 @@ class SkAutoRecorder {
   // in; where it went round more than once, the last time counts.
   curve(T, l, base) {
     const a = this.auto, L = l.length || a.panel.stepsOf(T.pattern), grain = this.grain(l), held = grain > 0, step = SK_AUTO.step;
-    const up = (y) => (a.isPitch(l) || a.isAdd(l) || !l.target ? a.toV(l, y) : y);   // (Set comes as knob travel, which is up the editor)
+    const up = (y) => (a.isPitch(l) || a.isAdd(l) || a.isWheel(l) || !l.target ? a.toV(l, y) : y);   // (Set comes as knob travel, which is up the editor)
     // The synth reports the hand's place every 20 ms as well as its moves. While
     // it moves, a repeat in between would draw a stair: only a real stop counts.
     const stops = (i) => { let n = 0; while (i - n > 0 && T.ev[i - n - 1][1] === T.ev[i][1]) n++; return n; };

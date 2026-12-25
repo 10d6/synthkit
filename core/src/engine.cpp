@@ -15,6 +15,7 @@
 #include "arp.h"
 #include "eventlog.h"
 #include "metronome.h"
+#include "autoplay.h"
 #include "seq.h"
 #include "modulation.h"
 #include <unordered_set>
@@ -335,7 +336,8 @@ struct Slot {
   bool arp = false;                           // played by the arpeggiator or sequencer
   int arpLane = -1;                           // the sequencer's lane (-1: the arpeggiator)
   float keyOn = -1;                           // the sequencer's Key sound switch, faded (-1: not started)
-  Seq::AutoVoice automation;                  // where it is along the sequencer's automation
+  AutoPlay::Voice automation;                 // where it is along the automation curves
+  float modwheel = 0, bend = 0;               // the wheels as it has them (a curve can stand in)
   AutoValues autoValues;                      // and what that makes of its parameters
   bool played = false;                        // started by a key from outside (MidiEvent::input), not arp or synth
   dsp::Adsr arpEnv;                           // its note envelope
@@ -450,6 +452,7 @@ struct Core {
   bool sendTouched = false;  // the synth called ctx.send() in this control block
 
   float modwheel = 0, aftertouch = 0, bend = 0, bendTarget = 0;
+  float globalModwheel = 0;   // as a curve standing in for it has it
   float ccs[128] = {};
   bool sustain = false;   // pedal fully down: key-ups are held
   bool sostenuto = false; // CC 66 down: the notes it caught are held (Slot::sos)
@@ -543,6 +546,7 @@ struct Core {
   Modulation mod;
   Arp arp;
   Seq sequencer;
+  AutoPlay curves{arp, sequencer};
   bool hasArp = false;
   std::vector<MidiEvent> arpEv;
   // For the page: each lane's place in its pattern and its key, and the
@@ -597,12 +601,14 @@ struct Core {
     if (hasArp) {
       // The arpeggiator's patterns travel like custom state (patch "custom"
       // under "sk.arp"), so the page and the plugin edit them the same way.
-      auto slot = std::make_unique<CustomSlot<ArpBank>>("sk.arp", CustomIO<ArpBank>{arpSaveBank, arpLoadBank, arpDefaultBank()}, &epoch);
+      auto slot = std::make_unique<CustomSlot<ArpBank>>("sk.arp", CustomIO<ArpBank>{arpSaveAll, [this](const Json& j, ArpBank& b) { arpLoadAll(j, b, *store); }, arpDefaultBank()}, &epoch);
       arp.setBank(slot.get());
+      const auto* arpSlot = slot.get();
       customs.push_back(std::move(slot));
       // The sequencer's patterns: rows are intervals from each key.
-      auto seqSlot = std::make_unique<CustomSlot<ArpBank>>("sk.seq", CustomIO<ArpBank>{seqSaveBank, [this](const Json& j, ArpBank& b) { seqLoadBank(j, b, *store); }, arpDefaultSeqBank()}, &epoch);
+      auto seqSlot = std::make_unique<CustomSlot<ArpBank>>("sk.seq", CustomIO<ArpBank>{arpSaveAll, [this](const Json& j, ArpBank& b) { arpLoadAll(j, b, *store); }, arpDefaultSeqBank()}, &epoch);
       sequencer.setBank(seqSlot.get());
+      curves.setBanks(arpSlot, seqSlot.get());
       customs.push_back(std::move(seqSlot));
     }
     if (info.features.scale) {
@@ -760,6 +766,7 @@ struct Core {
     }
     arp.prepare(sr, maxBlock);
     sequencer.prepare(sr, maxBlock);
+    curves.prepare(sr);
     arpEv.assign(outEv.size(), {});
     ksEv.assign(outEv.size(), {});
     arpVals.assign(static_cast<std::size_t>(store->size()), 0.f);
@@ -918,6 +925,7 @@ struct Core {
       for (auto& q : queue) q.used = false;
       arp.reset();
       sequencer.reset();
+      curves.reset();
       clearKeyMap();
       clearEcho();
     }
@@ -956,7 +964,7 @@ struct Core {
       // Controllers mapped to parameters (ParamDef::cc) move them at the
       // CC's own sample (below), so the result doesn't depend on the host's
       // block size; the synth still sees the CC.
-      if (e.type == MidiEvent::Type::CC && !(e.cc == 1 && hasArp && sequencer.takesWheels()))
+      if (e.type == MidiEvent::Type::CC && !(e.cc == 1 && hasArp && curves.takesWheels()))
         for (auto& r : ccRoutes)
           if (r.cc == e.cc && ccMoveCount < static_cast<int>(ccMoves.size()))
             ccMoves[static_cast<std::size_t>(ccMoveCount++)] = {e.sample, r.param, store->spec(r.param).fromNorm(r.nlo + (r.nhi - r.nlo) * e.value)};
@@ -988,7 +996,7 @@ struct Core {
       }
       outEv[static_cast<std::size_t>(j + 1)] = e;
     }
-    if (hasArp) { runArp(n, jumped); sequencer.takeCommands(); }
+    if (hasArp) { runArp(n, jumped); curves.takeCommands(); }
     for (int i = 0; i < outCount; ++i) givePitch(outEv[static_cast<std::size_t>(i)]);   // the kit's and the synth's own notes
 
     std::fill(mixL.begin(), mixL.begin() + n, 0.f);
@@ -1010,7 +1018,7 @@ struct Core {
         const MidiEvent& e = outEv[static_cast<std::size_t>(oi++)];
         // (A bend already under way goes on to the sound until it's back at rest.)
         const bool bent = e.type == MidiEvent::Type::PitchBend && bendTarget != 0;
-        if (!hasArp || bent || !sequencer.takeWheel(e, pos)) handle(e);
+        if (!hasArp || bent || !curves.takeWheel(e, pos)) handle(e);
       }
       gctx.eventsBegin_ = outEv.data() + first;   // ctx.events() in processGlobal
       gctx.eventsEnd_ = outEv.data() + oi;
@@ -1036,11 +1044,11 @@ struct Core {
     clock = blockEnd;
     if (hasArp) {
       std::array<float, Seq::kLanes> at{}, key{}, note{}, moved{};
-      sequencer.autoPositions(at.data(), key.data(), Seq::kLanes);
+      curves.positions(at.data(), key.data(), Seq::kLanes);
       note.fill(-1.f);
       std::size_t down = 0;
       for (const Slot& s : slots) {
-        if (!s.arp || s.arpLane < 0 || s.state != VoicePool::State::Held || down >= note.size()) continue;
+        if (!s.arp || s.state != VoicePool::State::Held || down >= note.size()) continue;
         note[down] = static_cast<float>(s.note);
         moved[down++] = pPitch >= 0 ? s.mv.vals[static_cast<std::size_t>(pPitch)] : 0.f;
       }
@@ -1089,6 +1097,7 @@ struct Core {
     outCount = 0;
     sequencer.process(arp.params(), arpEv.data(), count, outEv.data(), outCount, static_cast<int>(outEv.size()), dropped,
                 arpVals.data(), blockStart, spb, n, transport, jumped);
+    curves.begin(arpVals.data(), spb, n, scale, scaleRoot, scaleDepth);
     if (dropped) statDropped.fetch_add(dropped);
     for (int i = 0; i < ksCount; ++i) {
       if (outCount >= static_cast<int>(outEv.size())) { statDropped.fetch_add(1); break; }
@@ -1203,17 +1212,21 @@ struct Core {
     for (auto& s : slots) heldNow |= s.state == VoicePool::State::Held;
     if (anyHeld && !heldNow) mod.allKeysUp();
     anyHeld = heldNow;
-    if (hasArp) sequencer.takeAdvance(pos, len);
+    if (hasArp) curves.takeAdvance(pos, len);
     if (mod.enabled()) {
       if (hasArp) {
         if (arpType() == ArpTypeSeq) mod.setArp(sequencer.phraseAt(pos), sequencer.stepPosAt(pos));
         else mod.setArp(arp.phrase()[pos], arp.stepPosAt(pos));
-        sequencer.autoGlobal(pos, len, *store, mod.globalAuto());
+        curves.global(pos, len, *store, mod.globalAuto());
       }
-      mod.beginBlock(values.data(), transport, 0, len, modwheel, bend, aftertouch, ccs);
+      // What all voices share hears the wheels as the newest key's curves have them.
+      globalModwheel = mod.globalAuto().wheel(AutoWheel::Mod, modwheel);
+      mod.beginBlock(values.data(), transport, 0, len, globalModwheel, mod.globalAuto().wheel(AutoWheel::Bend, bend), aftertouch, ccs,
+                     hasArp && curves.movesWheel(AutoWheel::Mod), hasArp && curves.movesWheel(AutoWheel::Bend));
       gvals = mod.globalValues();
       gprev = mod.prevGlobalValues();
     } else {
+      globalModwheel = modwheel;
       gvals = values.data();
       gprev = prev.data();
     }
@@ -1626,15 +1639,21 @@ struct Core {
 
     const float* vv = values.data();
     const float* vp = prev.data();
+    s.modwheel = modwheel;
+    s.bend = bend;
     if (mod.enabled()) {
       std::array<float, 8> envStart{};
       for (std::size_t e = 0; e < s.envs.size() && e < envStart.size(); ++e) envStart[e] = s.envBuf[e][0];
       VoiceIn in{envStart.data(), static_cast<int>(std::min<std::size_t>(s.envs.size(), envStart.size())), s.vel, s.note,
                  std::max(aftertouch, s.polyAT), s.arp ? s.arpBuf[0] : 0.f, s.relVel, &s.autoValues};
       if (hasArp) {
-        sequencer.autoAdvance(s.automation, pos, len, s.state == St::Held);
-        sequencer.autoVoice(s.automation, !s.arp, s.note, s.autoValues);
+        curves.advance(s.automation, pos, len, s.state == St::Held);
+        curves.voice(s.automation, !s.arp, s.note, s.autoValues);
+        s.modwheel = s.autoValues.wheel(AutoWheel::Mod, modwheel);
+        s.bend = s.autoValues.wheel(AutoWheel::Bend, bend);
       }
+      in.modwheel = s.modwheel;
+      in.bend = s.bend;
       mod.voiceBlock(s.mv, in, values.data(), transport, len);
       vv = s.mv.vals.data();
       vp = s.mv.prevVals.data();
@@ -1770,9 +1789,16 @@ struct Core {
   // Which of the sequencer's lanes a voice's automation follows: the one that
   // played it or, for a key, the one it started.
   void startAutomation(Slot& s, int sample) {
+    s.modwheel = modwheel;
+    s.bend = bend;
     if (!hasArp) return;
-    const int lane = s.arp ? s.arpLane : arpType() == ArpTypeSeq ? sequencer.laneOf(s.note, s.channel) : -1;
-    s.automation = sequencer.autoStart(lane, sample);
+    if (s.arp) s.automation = s.arpLane >= 0 ? curves.start(ArpTypeSeq, s.arpLane, sample) : curves.start(ArpTypeArp, 0, sample);
+    else s.automation = arpType() == ArpTypeSeq ? curves.start(ArpTypeSeq, sequencer.laneOf(s.note, s.channel), sample) : AutoPlay::Voice{};
+    // Voice::start may ask where the wheels are.
+    AutoValues v;
+    if (mod.enabled()) curves.voice(s.automation, !s.arp, s.note, v);
+    s.modwheel = v.wheel(AutoWheel::Mod, modwheel);
+    s.bend = v.wheel(AutoWheel::Bend, bend);
   }
 
   void setGlide(Slot& s, double from) {
@@ -2052,7 +2078,7 @@ float VoiceContext::pitchHz() const {
 }
 double VoiceContext::pitch() const {
   double p = slot_->glidePitch;
-  p += static_cast<double>(core_->bend) * (core_->pBend >= 0 ? values_[core_->pBend] : 2.0);
+  p += static_cast<double>(slot_->bend) * (core_->pBend >= 0 ? values_[core_->pBend] : 2.0);
   if (slot_->uniCount > 1 && core_->pUniDetune >= 0) {
     float t = 2.f * slot_->uniIndex / static_cast<float>(slot_->uniCount - 1) - 1.f;
     p += t * values_[core_->pUniDetune] / 100.0;
@@ -2082,10 +2108,10 @@ const float* VoiceContext::envSamples(int n) const {
 int VoiceContext::unisonIndex() const { return slot_->uniIndex; }
 int VoiceContext::unisonCount() const { return slot_->uniCount; }
 dsp::Rng& VoiceContext::rng() const { return slot_->rng; }
-float VoiceContext::modwheel() const { return core_->modwheel; }
+float VoiceContext::modwheel() const { return slot_->modwheel; }
 float VoiceContext::aftertouch() const { return std::max(core_->aftertouch, slot_->polyAT); }
-float VoiceContext::bend() const { return core_->bend; }
-float VoiceContext::cc(int n) const { return core_->ccs[std::clamp(n, 0, 127)]; }
+float VoiceContext::bend() const { return slot_->bend; }
+float VoiceContext::cc(int n) const { return n == 1 ? slot_->modwheel : core_->ccs[std::clamp(n, 0, 127)]; }
 Beats VoiceContext::noteAge() const { return core_->transport.beat - slot_->startBeat; }
 const Transport& VoiceContext::transport() const { return core_->transport; }
 float VoiceContext::lfo(int n) const { return core_->mod.voiceSource(slot_->mv, core_->mod.sourceIndex(detail::Src::Lfo, n - 1)); }
@@ -2094,8 +2120,8 @@ float VoiceContext::source(ModSource s) const { return core_->mod.voiceSource(sl
 void VoiceContext::setSource(ModSource s, float v) { core_->mod.setVoiceSource(slot_->mv, s.index, v); }
 double VoiceContext::sampleRate() const { return core_->sr; }
 
-float GlobalContext::modwheel() const { return core_->modwheel; }
-float GlobalContext::cc(int n) const { return core_->ccs[std::clamp(n, 0, 127)]; }
+float GlobalContext::modwheel() const { return core_->globalModwheel; }
+float GlobalContext::cc(int n) const { return n == 1 ? core_->globalModwheel : core_->ccs[std::clamp(n, 0, 127)]; }
 int GlobalContext::activeVoices() const {
   int a = 0;
   for (auto& s : core_->slots) a += s.state == VoicePool::State::Held || s.state == VoicePool::State::Released;
@@ -2358,14 +2384,15 @@ Json Engine::savePatch() const {
     Json c = Json::object();
     for (auto& s : core_->customs) c[s->id()] = s->save();
     // An automation paused by hand on the page is on again in a saved sound.
-    if (core_->hasArp && c["sk.seq"].contains("auto")) {
+    for (const char* id : {"sk.arp", "sk.seq"}) {
+      if (!core_->hasArp || !c[id].contains("auto")) continue;
       Json layers = Json::array();
-      for (const Json& l : c["sk.seq"]["auto"].items()) {
+      for (const Json& l : c[id]["auto"].items()) {
         Json o = Json::object();
         for (auto& m : l.members()) if (m.first != "paused") o[m.first] = m.second;
         layers.push(o);
       }
-      c["sk.seq"]["auto"] = layers;
+      c[id]["auto"] = layers;
     }
     p["custom"] = c;
   }
@@ -2504,11 +2531,11 @@ void Engine::readSeqNotes(float* keys, float* notes, float* bends) const {
   }
 }
 
-void Engine::armAutomation(const AutomationArm& arm) { detail::TakeCommand c; c.arm = arm; core_->sequencer.take.in.push(c); }
-void Engine::touchAutomation(float v) { detail::TakeCommand c; c.type = detail::TakeCommand::Type::Touch; c.value = v; core_->sequencer.take.in.push(c); }
-void Engine::releaseAutomation() { detail::TakeCommand c; c.type = detail::TakeCommand::Type::LetGo; core_->sequencer.take.in.push(c); }
-void Engine::automationWritten() { detail::TakeCommand c; c.type = detail::TakeCommand::Type::Written; core_->sequencer.take.in.push(c); }
-bool Engine::takeAutomationMove(AutomationMove& out) { return core_->sequencer.take.out.pop(out); }
+void Engine::armAutomation(const AutomationArm& arm) { detail::TakeCommand c; c.arm = arm; core_->curves.take.in.push(c); }
+void Engine::touchAutomation(float v) { detail::TakeCommand c; c.type = detail::TakeCommand::Type::Touch; c.value = v; core_->curves.take.in.push(c); }
+void Engine::releaseAutomation() { detail::TakeCommand c; c.type = detail::TakeCommand::Type::LetGo; core_->curves.take.in.push(c); }
+void Engine::automationWritten() { detail::TakeCommand c; c.type = detail::TakeCommand::Type::Written; core_->curves.take.in.push(c); }
+bool Engine::takeAutomationMove(AutomationMove& out) { return core_->curves.take.out.pop(out); }
 
 std::vector<std::string> Engine::customIds() const {
   std::vector<std::string> ids;

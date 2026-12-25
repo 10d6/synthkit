@@ -454,10 +454,11 @@ Sequencer panel, the same switch), silences the key you hold and leaves its
 sequence playing. It can be switched while you hold it, and is saved with the
 sound; *Key level* sets how loud it is when on.
 
-**Automation** (the sequencer's; what it is: API.md §4b) sits under its piano
-roll, step for step. **Add automation** picks what a curve moves: one control,
-or *Mod source* for several through the Modulation panel (**Add route…** adds
-one). There can be four. Each has a strip showing its curve; click it, or ▸, to
+**Automation** (what it is: API.md §4b) sits under the piano roll, step for
+step. The sequencer and the arpeggiator each have their own. **Add automation**
+picks what a curve moves: one control, the *Mod wheel* or *Bend wheel*, or *Mod
+source* for several through the Modulation panel (**Add route…** adds one).
+There can be four. Each has a strip showing its curve; click it, or ▸, to
 unfold and edit it. What a curve moves is shared by all eight patterns; each
 pattern has its own curves.
 
@@ -471,6 +472,13 @@ pattern has its own curves.
 - **Steps** gives each step one level.
 - **Set / Add:** the curve is the control's value, or moves it up and down from
   the knob. Switching between them keeps the sound as it is.
+- **A wheel's curve** stands in for the wheel, for the notes it moves: whatever
+  the wheel does in this sound, the curve does. With *Set* your own wheel does
+  nothing to those notes; with *Add* both count. The wheels on the page don't
+  move.
+- **For the arpeggiator** the steps count from the start of the phrase, and the
+  curves play in every Mode, not only *Pattern*; they belong to the pattern
+  picked all the same.
 - **Snap** (pitch): semitones, steps of the scale, or off.
 - **Glide:** every jump slides, easing in and out, over part of a step. The
   drawn curve doesn't change. A slide starts on the step, so a note starting
@@ -494,7 +502,9 @@ pattern has its own curves.
     Move it again for another take.
   - Snapped pitches land on whole pitches and on the Grid; everything else is
     kept as played (Grid *Off* keeps a pitch's timing too).
-  - The wheels cover the curve's whole height. Bend at rest is no change, or
+  - The wheels cover the curve's whole height; for a pitch, **Wheel range** sets
+    how far they go, from ±1 semitone (or scale step) to ±1 octave (the page
+    remembers). Bend at rest is no change, or
     where the knob is when the curve sets a control; Mod starts from no change,
     or from the bottom. While a curve is armed and a key plays, they don't do
     their usual job.
@@ -517,7 +527,7 @@ pattern has its own curves.
 
 **The piano** down the left of the sequencer's piano roll and of a pitch curve
 shows which keys the rows are, counted from the key you last held (marked at its
-left), with octaves in blue as on the keyboard: the scale's root, or C. Rows
+left; for the arpeggiator, the lowest key held), with octaves in blue as on the keyboard: the scale's root, or C. Rows
 are shaded as their keys are, whether or not the curve snaps. In the piano roll
 the sequence's notes light the key they sound at: the nearest one, when a curve
 bends them. On a pitch curve, whose middle row leaves notes where they are, the

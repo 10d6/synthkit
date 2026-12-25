@@ -8,6 +8,7 @@
 // still playing is decided at the exact sample, whatever the block size.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -48,7 +49,7 @@ struct ArpPattern {
 
 struct ArpBank {
   std::array<ArpPattern, kArpPatterns> patterns{};
-  // The sequencer's automation: what each of the four moves, and each
+  // The automation: what each of the four moves, and each
   // pattern's curves. Kept out of ArpPattern, which the audio thread copies.
   AutoLayers autos{};
   std::array<AutoCurves, kArpPatterns> curves{};
@@ -77,9 +78,9 @@ ArpBank arpDefaultBank();
 ArpBank arpDefaultSeqBank();   // the sequencer's: rows are intervals
 void arpSaveBank(const ArpBank& b, Json& j);
 void arpLoadBank(const Json& j, ArpBank& b);
-// The sequencer's bank: the same, with its automation.
-void seqSaveBank(const ArpBank& b, Json& j);
-void seqLoadBank(const Json& j, ArpBank& b, const ParamStore& store);
+// With the automation: what the slots save and load.
+void arpSaveAll(const ArpBank& b, Json& j);
+void arpLoadAll(const Json& j, ArpBank& b, const ParamStore& store);
 enum ArpEnvMode { ArpEnvOff, ArpEnvMultiply, ArpEnvReplace, ArpEnvCrossfade };
 enum ArpType { ArpTypeOff, ArpTypeArp, ArpTypeSeq };   // arp.on
 enum ArpSync { ArpSyncGrid, ArpSyncKey };
@@ -123,6 +124,9 @@ class Arp {
   const float* phrase() const { return phraseBuf_.data(); }
   // Position in the pattern's cycle (0…1, stepped) at a sample of this block.
   float stepPosAt(int sample) const;
+  // For the automation (autoplay.h): where the phrase is at a sample of the
+  // block just processed. False: nothing has run yet.
+  bool lane(int sample, AutoLane& out) const;
   bool running() const { return running_; }
   bool crossfade() const { return choice(P.envMode) == ArpEnvCrossfade; }
 
@@ -189,6 +193,11 @@ class Arp {
   std::array<std::pair<int, float>, kMaxStepMarks> stepMarks_{};
   int nStepMarks_ = 0;
   uint64_t phraseCount_ = 0;
+  // For the automation: the sample of this block the phrase began at (0:
+  // before it), and the pattern it's in, with until when it was another.
+  int startAt_ = 0;
+  int pattern_ = 0, patternWas_ = 0, patternAt_ = 0;
+  int patternNow() const { return std::clamp(choice(P.pattern) - 1, 0, kArpPatterns - 1); }
   std::array<Off, kMaxOffs> offs_{};
   // Evolve: the pattern as it's playing now, varied cycle by cycle.
   ArpPattern evolved_{};

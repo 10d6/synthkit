@@ -139,11 +139,13 @@ void autoResolve(AutoLayers& layers, AutoCurves* patterns, int nPatterns, const 
     l.param = l.target.empty() ? -1 : store.find(l.target);
     if (l.param >= 0 && (!store.spec(l.param).modulatable || !autoTargetAllowed(l.target))) l.param = -1;
     l.pitch = l.target == "sk.pitch";
+    l.wheel = l.param >= 0 ? AutoWheel::None : l.target == "sk.modwheel" ? AutoWheel::Mod : l.target == "sk.bend" ? AutoWheel::Bend : AutoWheel::None;
+    const bool upOnly = l.target.empty() || (l.wheel == AutoWheel::Mod && l.set);
     for (int k = 0; k < nPatterns; ++k)
       for (AutoPoint& p : patterns[k][static_cast<std::size_t>(i)].pts) {
         if (l.pitch) p.v = std::clamp(p.y, -48.f, 48.f);
         else if (l.param >= 0 && l.set) p.v = static_cast<float>(std::clamp(store.spec(l.param).toNorm(p.y), 0.0, 1.0));
-        else p.v = std::clamp(p.y, l.target.empty() ? 0.f : -1.f, 1.f);
+        else p.v = std::clamp(p.y, upOnly ? 0.f : -1.f, 1.f);
       }
   }
 }
