@@ -837,9 +837,9 @@ patterns are the same format under `"sk.seq"`, with rows as intervals (row 0
 the key; negative rows below it); both names are the kit's when
 `features.arp` is on. Patterns a patch
 leaves out are empty; a patch without `"sk.arp"` gets the default bank, whose
-pattern 1 is a broken chord. Automation curves are saved here too, as `auto`, on the bank and on each
-pattern (**Automation**, below): code that replaces a pattern keeps its curves by
-copying its `auto`. A synth can read or change it like its own
+pattern 1 is a broken chord. Automation curves are saved here too, as `auto`,
+on the bank and on each pattern (**Automation**, below): code that replaces a
+pattern keeps its curves by copying its `auto`. A synth can read or change it like its own
 custom state: `ctx.custom("sk.arp")` in a custom widget or page,
 `Engine::customState("sk.arp")` from code.
 
@@ -967,7 +967,8 @@ curves belong to the pattern, so `arp.pattern` changes them with the notes.
   curve, any number of destinations, each with its own amount.
 
 For pitch, automate `sk.pitch` (it needs `modSlots`). Its curve is in semitones
-in either mode or, with `"snap": "scale"`, in steps of the scale being played (§4c), worked out
+in either mode or, with `"snap": "scale"`, in steps of the scale being played
+(§4c), worked out
 for each note: +2 is a third above it that's in the scale.
 
 Voices see it in `ctx.get()`. `processGlobal`, the master level and everything
@@ -1011,7 +1012,8 @@ curve for an automation leaves its control to the knob (and its mod source at
 
 **Recording a curve.** The page can arm one (PAGE.md §10). While it's armed and
 a key's sequence (or the arpeggio) plays, moving its control on the page, or the
-bend wheel or CC 1, moves the curve instead: every voice hears the hand's value, and neither
+bend wheel or CC 1, moves the curve instead: every voice hears the hand's
+value, and neither
 the parameter nor the sound gets the move (a synth's `processEvents` still sees
 the wheels; a parameter bound to CC 1 with `.cc(1)` stays put). The engine
 notes each move at the step it was heard, so timing doesn't depend on the page
