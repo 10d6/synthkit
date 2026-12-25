@@ -89,6 +89,19 @@ void arpLoadBank(const Json& j, ArpBank& b) {
   b = out;
 }
 
+void seqSaveBank(const ArpBank& b, Json& j) {
+  arpSaveBank(b, j);
+  autoSaveLayers(b.autos, j);
+  for (int i = 0; i < kArpPatterns; ++i) autoSaveCurves(b.curves[static_cast<std::size_t>(i)], j["patterns"][static_cast<std::size_t>(i)]);
+}
+
+void seqLoadBank(const Json& j, ArpBank& b, const ParamStore& store) {
+  arpLoadBank(j, b);
+  autoLoadLayers(j, b.autos);
+  for (int i = 0; i < kArpPatterns; ++i) autoLoadCurves(j["patterns"][static_cast<std::size_t>(i)], b.curves[static_cast<std::size_t>(i)]);
+  autoResolve(b.autos, b.curves.data(), kArpPatterns, store);
+}
+
 double arpRateBeats(int i) { return kRates[std::clamp(i, 0, kRateCount - 1)].beats; }
 
 const std::vector<std::string>& arpRateNames() {
@@ -117,6 +130,7 @@ void Arp::addParams(ParamBuilder& b) {
   P.rows = b.count(); b.addKit("arp.rows").name("Seq Rows").choices({"Semitones", "Scale steps"}).group(g);
   P.keyLevel = b.count(); b.addKit("arp.keyLevel").name("Seq Key Level").range(-60, 6).def(0).unit("dB").modulatable().group(g);
   P.seqLevel = b.count(); b.addKit("arp.seqLevel").name("Seq Level").range(-60, 6).def(0).unit("dB").modulatable().group(g);
+  P.keyOn = b.count(); b.addKit("arp.keyOn").name("Seq Key Sound").toggle().def(1).group(g);
   P.seqSync = b.count(); b.addKit("arp.seqSync").name("Seq Sync").choices({"Grid", "Key"}).def(ArpSyncKey).group(g);
   P.quantize = b.count(); b.addKit("arp.quantize").name("Seq Quantize").toggle().def(0).group(g);
   P.quantizeTo = b.count(); b.addKit("arp.quantizeTo").name("Seq Quantize To").choices(arpRateNames()).def(3).group(g);   // 1/4
@@ -207,6 +221,7 @@ void Arp::clearAll(bool hard) {
   nChord_ = 0;
   down_.fill(0);
   sustained_.fill(false);
+  pedal_ = false;   // all notes off lifts it, as it does for the voices
   running_ = false;
   gateOn_ = false;
   phraseEnv_.gate(false);
@@ -257,6 +272,7 @@ void Arp::process(const MidiEvent* in, int nIn, MidiEvent* out, int& outCount, i
     // isn't missed when this is turned back on (no later one would ever come).
     for (int i = 0; i < nIn; ++i) {
       if (in[i].isCC(64)) pedal_ = in[i].value >= 0.5f;
+      else if (in[i].isCC(123) || in[i].isCC(120)) pedal_ = false;
       if (outCount >= outCap) { ++dropped; continue; }
       out[outCount++] = in[i];
     }

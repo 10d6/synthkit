@@ -20,6 +20,7 @@ const KIT_PANELS = {
     show: {
       "arp.mode": (m) => Math.round(m.get("arp.on")) === 1, "arp.octaves": (m) => Math.round(m.get("arp.on")) === 1, "arp.sync": (m) => Math.round(m.get("arp.on")) === 1,
       "arp.rows": (m) => Math.round(m.get("arp.on")) === 2, "arp.seqSync": (m) => Math.round(m.get("arp.on")) === 2,
+      "arp.keyOn": (m) => Math.round(m.get("arp.on")) === 2,
       "arp.keyLevel": (m) => Math.round(m.get("arp.on")) === 2, "arp.seqLevel": (m) => Math.round(m.get("arp.on")) === 2,
       "arp.quantize": (m) => Math.round(m.get("arp.on")) === 2 && Math.round(m.get("arp.seqSync")) === 1,
       "arp.quantizeTo": (m) => Math.round(m.get("arp.on")) === 2 && Math.round(m.get("arp.seqSync")) === 1 && m.get("arp.quantize") >= 0.5,
@@ -37,6 +38,7 @@ const KIT_PANELS = {
     ["arp.quantizeTo", "To"],
     ["arp.velMode", "Velocity"], ["arp.velFixed", "Fixed vel."],
     ["arp.evolve", "Evolve", "Each time the pattern comes round, a note or two changes (a step up or down, a little earlier or later, left out, louder or softer), so it evolves while staying recognisable. Each phrase (each key, in Sequencer) starts from the pattern as drawn."],
+    ["arp.keyOn", "Key sound", "Whether you hear the key you hold. Off, it only starts its sequence."],
     ["arp.keyLevel", "Key level", "The keys you play, while the sequencer is on. The synth's master level applies to both."],
     ["arp.seqLevel", "Seq level", "The notes the sequencer adds."]] },
   arpEnv: { title: "Note envelope", feature: "arp.on", env: ["arp.attack", "arp.decay", "arp.sustain", "arp.release"],

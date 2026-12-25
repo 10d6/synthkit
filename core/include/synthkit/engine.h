@@ -156,6 +156,15 @@ class Engine {
   // (NaN when not modulated), and (phase or -1, value) per shape. Values are
   // for the most recently started voice, or global when none is sounding.
   void readModMeters(float* sources, float* params, float* shapes) const;
+  // How far each of the sequencer's lanes has played, in steps since it began
+  // (fractional; -1: not playing), the most recently started first. For the
+  // page's playheads. seqLaneCount() values; none without features.arp.
+  int seqLaneCount() const;
+  void readSeqPositions(float* steps) const;
+  // The key each of those lanes plays from; and the sequence's notes now down,
+  // in no order, with how many semitones Pitch offset moves each. -1: none.
+  // seqLaneCount() values each.
+  void readSeqNotes(float* keys, float* notes, float* bends) const;
 
   // Messages (API.md §9b). Ids in declaration order; index -1 if unknown.
   const std::vector<std::string>& messageIds() const;

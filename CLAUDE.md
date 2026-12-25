@@ -63,6 +63,7 @@ core/src/
   multi.cpp                a Multi: parts, zones, router, mix
   modulation.cpp           sources, matrix, LFOs, shapes
   arp.cpp, seq.cpp         arpeggiator (pattern banks); step sequencer (a lane per key)
+  automation.cpp           the sequencer's automation: its curves and how they're saved
   arpgen.cpp               pattern generator, Evolve
   eventlog.h               the diagnostics log (§10a)
   metronome.h              the metronome's sounds and timing
@@ -76,6 +77,8 @@ web/shell/               the page: template.html, style.css, worklet.js,
   controls.js, panels.js, modulation.js, reset.js, history.js (undo), dialog.js
   scales.js                the Scale control, picker, editor, Scala files, the keyboard's marks
   arp.js                   the piano roll and pattern generator
+  sidekeys.js              the piano down the side of the piano roll and pitch curves
+  automation.js            the sequencer's automation curves, under the piano roll
   presets.js, sound.js     the preset menu; the sound menu (single/multi, Make Multi)
   rack.js                  the rack: a voice's row and strip, voice tabs, Add voice, popovers, meters
   multi.js, bus.js, eq.js, links.js   Layers and splits; the Room; the EQ; Link and the Linked bar
@@ -277,5 +280,6 @@ with `<name>_plugin_check` and pluginval (auval on macOS), uploading a zip per
 OS (`synthkit-basic-<os>`) for the owner to install. A `v*` tag makes a
 GitHub release from those zips. The Windows job gets the WebView2 SDK from
 NuGet. The plugin steps live in `tools/ci/` so synth repos run the same ones.
+A PR labelled `windows-only` skips the macOS and Linux jobs: run their checks here instead.
 A "Template synth" job scaffolds a synth from `template/` and runs its native,
 browser and Linux plugin checks.

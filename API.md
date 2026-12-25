@@ -798,6 +798,7 @@ arpeggiator or sequencer at all.
 | `arp.rows` | Sequencer: 0 **Semitones**, 1 **Scale steps** (of the scale being played, §4c): what a row counts from each key | Semitones |
 | `arp.seqSync` | Sequencer: 0 **Grid**, 1 **Key** (below) | Key |
 | `arp.quantize`, `arp.quantizeTo` | Sequencer, with Key sync: lock each key's sequence to the nearest increment of `arp.quantizeTo` (the `arp.rate` values, 0 1/1 … 11 1/32) | off, 1/4 |
+| `arp.keyOn` | Sequencer: whether the keys you play sound. Off, a key only runs its sequence; switched while held, it fades in or out | on |
 | `arp.keyLevel`, `arp.seqLevel` | Sequencer: −60 (silent) … +6 dB: the keys you play, and the notes the sequencer adds. The master level applies to both | 0 dB, 0 dB |
 
 `arp.mode`, `arp.octaves` and `arp.sync` are the arpeggiator's; the
@@ -921,7 +922,7 @@ lanes at once (a 17th reuses the oldest released lane, else the oldest).
   they share one voice and glide); the lanes' notes always get voices of
   their own, so they play over the key instead of taking its voice. (The
   arpeggiator's notes do use the single voice: they're the melody.)
-- **Levels:** `arp.keyLevel` scales the keys and `arp.seqLevel` the lanes'
+- **Levels:** `arp.keyOn` silences the keys, `arp.keyLevel` scales the keys and `arp.seqLevel` the lanes'
   notes, only while the sequencer is on.
 - The pattern bank is the sequencer's own (`"sk.seq"`, below), separate from
   the arpeggiator's; `arp.pattern` picks from whichever is in use. Its
@@ -933,6 +934,68 @@ lanes at once (a 17th reuses the oldest released lane, else the oldest).
 The sequencer's notes are flagged `MidiEvent::arp` with `arpLane` set to their
 lane (0–15); a voice sees them as `ctx.arpNote()`. The mod sources
 `arp.phrase` and `arp.step` follow the most recently started lane.
+
+**Automation.** Up to four curves, drawn under the sequencer's piano roll,
+that move something as the pattern plays. Every key's lane reads them from its
+own place in the pattern, so two keys pressed at different times are at
+different places along the same curve. Nothing is written to a parameter: like
+the matrix, a curve applies while a voice plays, so knobs, host automation and
+links (§5b) keep their values, and presets save them unchanged.
+
+What each one moves is part of the sound, shared by its eight patterns; the
+curves belong to the pattern, so `arp.pattern` changes them with the notes.
+
+- **One control:** any `modulatable()` parameter, kit or own, except the
+  `arp.` ones that are read as a step plays (`arp.gate`, `arp.swing`,
+  `arp.evolve`, `arp.pattern`, `arp.xfade`, the phrase envelope). **Set**: the
+  curve is the value, in the parameter's units, in place of the knob's.
+  **Add**: it moves the control up or down from the knob, −1…1 of its travel.
+  The matrix's routes then add to either.
+- **A mod source,** `arp.auto1`…`arp.auto4` (0…1), for the matrix (§6): one
+  curve, any number of destinations, each with its own amount.
+
+For pitch, automate `sk.pitch` (it needs `modSlots`). Its curve is in semitones in either mode or,
+with `"snap": "scale"`, in steps of the scale being played (§4c), worked out
+for each note: +2 is a third above it that's in the scale.
+
+Voices see it in `ctx.get()`. `processGlobal`, the master level and everything
+else that's shared follow the newest key's lane (gliding over a few
+milliseconds when another takes over), and go back to the knob when the last
+lane ends; so do a Global LFO's Rate and Phase. The `arp.` settings read per
+step can still be reached through a mod source, and then see the curve as it
+was just before the step. The arpeggiator has no automation.
+
+It's saved in `"sk.seq"`: `auto` beside `patterns` for what each one moves,
+and in each pattern for its curves, by `id`:
+
+```json
+"sk.seq": {
+  "auto": [ { "id": 1, "target": "sk.pitch", "mode": "set", "snap": "semitones", "follow": "held", "glide": 0.25 },
+            { "id": 3, "follow": "tail", "length": 12 } ],
+  "patterns": [ { "steps": 16, "notes": [ … ],
+    "auto": { "1": [[0, 0, 1], [4, -3, 0, -0.45], [5, 0, 1]], "3": [[0, 0], [9, 1, 2, 0.45], [12, 0]] } } ] }
+```
+
+| Field | Values | Default |
+|---|---|---|
+| `id` | 1–4 | |
+| `target` | a parameter ID; left out, it's only a mod source. One this synth doesn't have is kept but does nothing | |
+| `mode` | `"set"`, `"add"` | `"set"` |
+| `snap` | for `sk.pitch`: `"semitones"`, `"scale"` (values are scale steps), `"off"`. Semitones and off differ only in the editor | `"semitones"` |
+| `follow` | what a note does once it's let go but still ringing: `"tail"` keeps following, `"held"` keeps the value it had; `"start"` takes the value at its start throughout | `"tail"` |
+| `glide` | 0–4 steps: each jump after a held level takes this long, easing in and out | 0 |
+| `length` | 1–64 steps: a loop of its own, against the pattern's | the pattern's |
+| `keys` | the key itself moves too, not only the sequence's notes | false |
+| `on` | | true |
+
+A curve is up to 256 points `[step, value, line, bend]`, in order; `line` is
+how it goes on to the next point: 0 a line (`bend` −1…1: below 0 eases out,
+above 0 eases in, 0 is straight), 1 a step (holds until the next point), 2 an
+S-curve (`bend` 0…1, how sharply it eases in and out). `line` and `bend` can be
+left out (0). The last point holds to the end of the loop. A pattern with no
+curve for an automation leaves its control to the knob (and its mod source at
+0). `"paused": true` appears on one whose knob was turned by hand on the page
+(PAGE.md §10); patches are saved without it.
 
 **Two envelopes.** Both are applied by the kit, like the amp envelope (§4):
 
@@ -1575,6 +1638,7 @@ Turned on by `features`: `modSlots` (matrix routes), `standardLfos` and
 | `note.offbeat` | how far the note started from the nearest beat, bipolar: ±1 is half a beat early or late | ✓ |
 | `arp.env` | the arpeggiator's or sequencer's note envelope (or crossfade); 0 for notes it didn't play (§4b) | ✓ |
 | `arp.phrase` | the phrase envelope (the sequencer's most recently started lane) (§4b) | |
+| `arp.auto1`…`arp.auto4` | the sequencer's automation curves (§4b); globally, the newest key's | ✓ |
 | `arp.step` | where the arpeggio or sequence is in its cycle, 0→1, stepped (§4b) | |
 | custom | the synth's own, below | if declared per voice |
 

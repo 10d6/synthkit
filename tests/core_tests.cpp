@@ -102,10 +102,12 @@ struct TestSynth : Synth {
   // writes its own send (here, an empty one).
   BusInfo seenBus;
   bool ownSend = false;
+  float seenMod = 0;
   bool seenBypass = false;   // the A/B bypass (API.md §8)
   void processGlobal(GlobalContext& ctx, Buffer&) override {
     seenBus = ctx.bus();
     seenBypass = ctx.fxBypassed();
+    seenMod = ctx.get(modp);
     if (ownSend) ctx.send();
     for (auto& e : ctx.events())
       if (heard.size() < heard.capacity()) heard.push_back({clock, e});
@@ -2222,6 +2224,32 @@ TEST(seq_key_and_sequence_levels) {
   CHECK_NEAR(keyQuieter - keyAlone, -6.0, 0.2);
 }
 
+TEST(seq_key_sound_can_be_switched_off) {
+  auto render = [](double keyOn, double keyDb, double type = 2) {
+    Harness h(256, kArp);
+    seqOn(h, {{"arp.keyOn", keyOn}, {"arp.keyLevel", keyDb}});
+    h.eng->params().set(h.param("arp.on"), type);
+    h.run(24000);
+    return h.run(24000, {{h.pos, on(60)}});
+  };
+  CHECK(render(0, 0) == render(1, -60));       // off: just the sequence, whatever the level
+  CHECK(render(0, 0, 0) == render(1, 0, 0));   // the sequencer off: keys always sound
+  // Switched while the key is held: it goes and comes back, without a jump.
+  Harness h(256, kArp);
+  seqOn(h);
+  seqPattern(h, R"({"steps":1,"notes":[]})");
+  h.run(12000, {{0, on(60)}});
+  auto before = h.run(4800);
+  h.eng->params().set(h.param("arp.keyOn"), 0);
+  auto down = h.run(4800);
+  h.eng->params().set(h.param("arp.keyOn"), 1);
+  auto up = h.run(4800);
+  CHECK(rmsDb(down, 1200, 4800) < -100);
+  CHECK_NEAR(rmsDb(up, 1200, 4800), rmsDb(before, 0, 4800), 0.5);
+  auto step = [](const std::vector<float>& v) { float m = 0; for (std::size_t i = 1; i < v.size(); ++i) m = std::max(m, std::fabs(v[i] - v[i - 1])); return m; };
+  CHECK(step(down) <= step(before) * 1.05f && step(up) <= step(before) * 1.05f);
+}
+
 TEST(seq_each_key_releases_on_its_own) {
   Harness h(256, kArp);
   seqOn(h, {{"arp.phraseRelease", 1.0}});
@@ -2458,6 +2486,258 @@ TEST(arp_gate_swing_and_pattern_are_mod_destinations) {
     CHECK(!n.empty());
     for (int x : n) CHECK(x == 63);
   }
+}
+
+// ---- the sequencer's automation (API.md §4b)
+
+// Sets the automations and pattern 1's notes and curves.
+static void automate(Harness& h, const char* layers, const char* pattern) {
+  Json bank = h.eng->customState("sk.seq");
+  bank["auto"] = Json::parse(layers);
+  bank["patterns"][std::size_t{0}] = Json::parse(pattern);
+  CHECK(h.eng->setCustomState("sk.seq", bank));
+}
+// What the voices playing `key` had from beat a to b: pitch above the key, and "mod".
+static std::vector<std::pair<double, double>> heardOn(int key, double a, double b, bool pitch) {
+  std::vector<std::pair<double, double>> v;
+  for (auto& m : gLog.mods)
+    if (m.key == key && m.beat >= a - 1e-9 && m.beat < b - 1e-9) v.push_back({m.beat, pitch ? m.pitch - key : m.value});
+  return v;
+}
+static bool allNear(const std::vector<std::pair<double, double>>& v, double want, double eps = 1e-3) {
+  for (auto& x : v) if (std::fabs(x.second - want) > eps) return false;
+  return !v.empty();
+}
+
+TEST(seq_automation_each_key_follows_its_own_lane) {
+  Harness h(256, kArp);
+  seqOn(h, {{"arp.gate", 100}});
+  // Four steps, a note on each; the pitch holds 0, +2, -3, +5.
+  automate(h, R"([{"id":1,"target":"sk.pitch","follow":"held"}])",
+           R"({"steps":4,"notes":[[0,12,1,100],[1,12,1,100],[2,12,1,100],[3,12,1,100]],"auto":{"1":[[0,0,1],[1,2,1],[2,-3,1],[3,5,1]]}})");
+  h.run(24000, {{0, on(60)}, {3000, on(64)}});   // E an eighth of a beat later
+  const double st[] = {0, 2, -3, 5};
+  for (int i = 0; i < 3; ++i) {
+    CHECK(allNear(heardOn(72, i * 0.25, (i + 1) * 0.25, true), st[i]) || i > 0);
+    // From the note's very first block (its predecessor's tail holds its own pitch).
+    bool found = false;
+    for (auto& x : heardOn(72, i * 0.25, i * 0.25 + 0.002, true)) found |= std::fabs(x.second - st[i]) < 1e-3;
+    CHECK(found);
+    found = false;
+    for (auto& x : heardOn(76, 0.125 + i * 0.25, 0.127 + i * 0.25, true)) found |= std::fabs(x.second - st[i]) < 1e-3;
+    CHECK(found);
+  }
+  CHECK(allNear(heardOn(60, 0, 1, true), 0));     // the keys themselves aren't moved
+}
+
+TEST(seq_automation_eases_and_glides) {
+  auto at = [](const char* layer, const char* curve, double beat) {
+    Harness h(256, kArp);
+    seqOn(h, {{"arp.gate", 100}});
+    automate(h, layer, (std::string(R"({"steps":8,"notes":[[0,12,8,100]],"auto":{"1":)") + curve + "}}").c_str());
+    h.run(48000, {{0, on(60)}});
+    double v = 1e9;
+    for (auto& x : heardOn(72, 0, 3, true)) if (x.first <= beat + 1e-9) v = x.second;
+    return v;
+  };
+  const char* L = R"([{"id":1,"target":"sk.pitch"}])";
+  // 0 to +4 over steps 0…4 (a beat), then held. A control block is 0.0013 beats.
+  CHECK_NEAR(at(L, "[[0,0],[4,4,1]]", 0.5), 2, 0.02);            // a straight line
+  CHECK_NEAR(at(L, "[[0,0,2,0.5],[4,4,1]]", 0.5), 2, 0.04);      // an S-curve: half way at the middle
+  CHECK(at(L, "[[0,0,2,0.5],[4,4,1]]", 0.25) < 0.6);             //   slow to leave
+  CHECK(at(L, "[[0,0,2,0.5],[4,4,1]]", 0.75) > 3.4);             //   and to arrive
+  CHECK(at(L, "[[0,0,0,0.5],[4,4,1]]", 0.5) < 1);                // eases in
+  CHECK(at(L, "[[0,0,0,-0.5],[4,4,1]]", 0.5) > 3);               // eases out
+  CHECK_NEAR(at(L, "[[0,0,2,0.5],[4,4,1]]", 1.1), 4, 1e-3);      // and lands exactly
+  // Glide: a jump from 0 to 4 at step 4 takes a step (a quarter beat).
+  const char* G = R"([{"id":1,"target":"sk.pitch","glide":1}])";
+  CHECK_NEAR(at(G, "[[0,0,1],[4,4,1]]", 0.99), 0, 1e-3);
+  CHECK_NEAR(at(G, "[[0,0,1],[4,4,1]]", 1.125), 2, 0.08);
+  CHECK_NEAR(at(G, "[[0,0,1],[4,4,1]]", 1.26), 4, 1e-3);
+  CHECK_NEAR(at(L, "[[0,0,1],[4,4,1]]", 1.002), 4, 1e-3);        // without it, at once
+}
+
+TEST(seq_automation_in_scale_steps) {
+  Harness h(256, kArp);
+  seqOn(h, {{"arp.gate", 100}});
+  useScale(*h.eng, "Major", 0);
+  // +2 scale steps: from E a minor third (G), from C a major third (E).
+  automate(h, R"([{"id":1,"target":"sk.pitch","snap":"scale"}])", R"({"steps":8,"notes":[[0,0,8,100],[0,4,8,100]],"auto":{"1":[[0,2,1]]}})");
+  h.run(12000, {{0, on(60)}});
+  bool c = false, e = false;
+  for (auto& x : heardOn(60, 0.1, 0.4, true)) c |= std::fabs(x.second - 4) < 1e-3;   // (the key itself plays C too)
+  for (auto& x : heardOn(64, 0.1, 0.4, true)) e |= std::fabs(x.second - 3) < 1e-3;
+  CHECK(c && e);
+}
+
+TEST(seq_automation_sets_adds_and_drives_the_matrix) {
+  auto value = [](const char* layers, const char* curves, const char* routes, double knob, int key, double beat) {
+    Harness h(256, kArp);
+    seqOn(h, {{"arp.gate", 100}});
+    h.eng->params().set(h.param("mod"), knob);
+    h.run(9600);
+    route(h, routes);
+    automate(h, layers, (std::string(R"({"steps":4,"notes":[[0,12,4,100]],"auto":)") + curves + "}").c_str());
+    gLog.mods.clear();
+    h.run(60000, {{h.pos, on(60)}});
+    double v = 1e9;
+    const auto all = heardOn(key, 0, 9, false);
+    const double t0 = all.empty() ? 0 : all.front().first;
+    for (auto& x : all) if (x.first <= t0 + beat + 1e-9) v = x.second;
+    return v;
+  };
+  const char* set = R"([{"id":2,"target":"mod"}])";
+  const char* add = R"([{"id":2,"target":"mod","mode":"add"}])";
+  CHECK_NEAR(value(set, R"({"2":[[0,0.7,1]]})", "[]", 0.2, 72, 0.5), 0.7, 1e-3);     // the knob waits underneath
+  CHECK_NEAR(value(add, R"({"2":[[0,0.5,1]]})", "[]", 0.2, 72, 0.5), 0.7, 1e-3);
+  CHECK_NEAR(value(set, R"({"2":[[0,0.5,1]]})", R"([{"src":"const","dst":"mod","amt":0.25}])", 0.2, 72, 0.5), 0.75, 1e-3);   // routes add to it
+  CHECK_NEAR(value(set, R"({"2":[[0,0.7,1]]})", "[]", 0.2, 60, 0.5), 0.2, 1e-3);     // the held key keeps its knob…
+  CHECK_NEAR(value(R"([{"id":2,"target":"mod","keys":true}])", R"({"2":[[0,0.7,1]]})", "[]", 0.2, 60, 0.5), 0.7, 1e-3);   // …unless asked
+  CHECK_NEAR(value(set, "{}", "[]", 0.2, 72, 0.5), 0.2, 1e-3);                       // nothing drawn in this pattern
+  CHECK_NEAR(value(R"([{"id":2,"target":"mod","on":false}])", R"({"2":[[0,0.7,1]]})", "[]", 0.2, 72, 0.5), 0.2, 1e-3);
+  // As a mod source, on a loop of 3 steps against the pattern's 4: at beat 0.8 (step 3.2) it's back at 0.2.
+  const char* src = R"([{"id":3,"length":3}])";
+  const char* r = R"([{"src":"arp.auto3","dst":"mod","amt":0.5}])";
+  CHECK_NEAR(value(src, R"({"3":[[0,0],[3,1]]})", r, 0.2, 72, 0.375), 0.2 + 0.5 * 0.5, 0.01);
+  CHECK_NEAR(value(src, R"({"3":[[0,0],[3,1]]})", r, 0.2, 72, 0.8), 0.2 + 0.5 * (0.2 / 3), 0.01);
+}
+
+TEST(seq_automation_tails) {
+  // A note a step long with a long release; the curve jumps at step 1.
+  auto tail = [](const char* follow, double beat) {
+    Harness h(256, kArp);
+    seqOn(h, {{"arp.gate", 90}, {"arp.envMode", 0}, {"env1.release", 1}});
+    automate(h, (std::string(R"([{"id":1,"target":"sk.pitch","follow":")") + follow + "\"}]").c_str(),
+             R"({"steps":8,"notes":[[0,12,1,100]],"auto":{"1":[[0,0,1],[0.5,1,1],[1,7,1]]}})");
+    h.run(12000, {{0, on(60)}});
+    double v = 1e9;
+    for (auto& x : heardOn(72, 0, 1, true)) if (x.first <= beat + 1e-9) v = x.second;
+    return v;
+  };
+  for (const char* f : {"tail", "held"}) CHECK_NEAR(tail(f, 0.2), 1, 1e-3);
+  CHECK_NEAR(tail("start", 0.2), 0, 1e-3);
+  CHECK_NEAR(tail("tail", 0.4), 7, 1e-3);
+  CHECK_NEAR(tail("held", 0.4), 1, 1e-3);     // let go before the jump: its tail keeps its pitch
+}
+
+TEST(seq_automation_of_what_voices_share) {
+  // processGlobal sees the newest key's curve, and the knob again once it ends.
+  Harness h(256, kArp);
+  seqOn(h, {{"arp.phraseRelease", 0.002}});
+  h.eng->params().set(h.param("mod"), 0.2);
+  automate(h, R"([{"id":1,"target":"mod"}])", R"({"steps":8,"notes":[],"auto":{"1":[[0,0.9,1],[2,0.4,1]]}})");
+  auto meter = [&] {
+    std::vector<float> src(h.eng->modSources().size()), par(static_cast<std::size_t>(h.eng->params().size())), sh(8);
+    h.eng->readModMeters(src.data(), par.data(), sh.data());
+    return h.synth->seenMod;
+  };
+  h.run(4800);
+  CHECK_NEAR(meter(), 0.2, 1e-3);
+  h.run(9600, {{h.pos, on(60)}});             // step 1.6
+  CHECK_NEAR(meter(), 0.9, 1e-2);
+  std::array<float, 16> at{};
+  CHECK(h.eng->seqLaneCount() == 16);
+  h.eng->readSeqPositions(at.data());
+  CHECK_NEAR(at[0], 1.6, 0.01);
+  CHECK(at[1] < 0);
+  h.run(9600);
+  CHECK_NEAR(meter(), 0.4, 1e-2);
+  h.run(9600, {{h.pos, off(60)}});
+  CHECK_NEAR(meter(), 0.2, 1e-3);
+  h.eng->readSeqPositions(at.data());
+  CHECK(at[0] < 0);
+}
+
+TEST(seq_reports_its_keys_and_notes) {
+  Harness h(256, kArp);
+  seqOn(h, {{"arp.gate", 100}});
+  automate(h, R"([{"id":1,"target":"sk.pitch"}])", R"({"steps":4,"notes":[[0,12,2,100],[0,7,1,100]],"auto":{"1":[[0,2,1]]}})");
+  std::array<float, 16> keys{}, notes{}, bends{};
+  auto down = [&] {
+    h.eng->readSeqNotes(keys.data(), notes.data(), bends.data());
+    std::vector<int> v;
+    for (std::size_t i = 0; i < notes.size(); ++i) if (notes[i] >= 0) { v.push_back(static_cast<int>(notes[i])); CHECK_NEAR(bends[i], 2, 1e-3); }
+    std::sort(v.begin(), v.end());
+    return v;
+  };
+  h.run(2560);
+  CHECK(down().empty() && keys[0] < 0);
+  h.run(3072, {{h.pos, on(60)}});
+  CHECK(down() == (std::vector<int>{67, 72}));      // not the held key
+  CHECK(keys[0] == 60.f && keys[1] < 0);
+  h.run(6144, {{h.pos, on(62)}});
+  h.eng->readSeqNotes(keys.data(), notes.data(), bends.data());
+  CHECK(keys[0] == 62.f && keys[1] == 60.f);        // newest first
+  h.run(24000, {{h.pos, off(60)}, {h.pos + 1, off(62)}});
+  CHECK(down().empty() && keys[0] < 0);
+}
+
+TEST(all_notes_off_lifts_the_pedal_for_sequences) {
+  // As it does for the voices: the page (or a DAW) thinks the pedal is up, so
+  // the next key must stop its arpeggio (1) or sequence (2) when it's let go.
+  auto cc = [](int n, float v) { MidiEvent e; e.type = MidiEvent::Type::CC; e.cc = n; e.value = v; return e; };
+  for (const int type : {1, 2}) for (const bool wasOff : {false, true}) {
+    Harness h(256, kArp);
+    seqOn(h);
+    automate(h, "[]", R"({"steps":2,"notes":[[0,12,2,100]]})");
+    h.eng->params().set(h.param("arp.on"), wasOff ? 0 : type);
+    h.run(2560, {{0, cc(64, 1)}});
+    h.run(2560, {{h.pos, cc(123, 0)}});
+    h.eng->params().set(h.param("arp.on"), type);
+    h.run(2560);
+    h.run(256, {{h.pos, on(60)}});
+    CHECK(h.eng->takeStats().activeVoices > 0);
+    h.run(48000, {{h.pos, off(60)}});
+    int sounding = 0;
+    for (int i = 0; i < 100; ++i) { h.run(256); sounding += h.eng->takeStats().activeVoices; }
+    CHECK(sounding == 0);
+  }
+}
+
+TEST(seq_automation_is_saved) {
+  Harness h(256, kArp);
+  const char* layers = R"([{"id":1,"target":"sk.pitch","mode":"add","snap":"scale","follow":"held","glide":0.25,"length":12,"keys":true},
+                           {"id":2,"target":"no.such","mode":"set","follow":"tail","paused":true},{"id":4,"follow":"start","on":false}])";
+  automate(h, layers, R"({"steps":4,"notes":[[0,12,1,100]],"auto":{"1":[[0,0,1],[1,2,2,0.5],[3,-2,0,-0.25],[4,0]],"2":[[0,440]]}})");
+  Json live = h.eng->customState("sk.seq");
+  CHECK(live["auto"][1]["paused"].boolean(false));
+  Json patch = h.eng->savePatch();
+  const Json& bank = patch["custom"]["sk.seq"];
+  CHECK(bank["auto"].size() == 3);
+  CHECK(!bank["auto"][1].contains("paused"));             // a pause by hand isn't part of the sound
+  CHECK(bank["auto"][1]["target"].string() == "no.such"); // kept, though it moves nothing here
+  CHECK_NEAR(bank["auto"][0]["glide"].number(), 0.25, 0);
+  CHECK(bank["patterns"][0]["auto"]["1"].dump(0) == Json::parse("[[0,0,1],[1,2,2,0.5],[3,-2,0,-0.25],[4,0]]").dump(0));
+  Harness k(256, kArp);
+  CHECK(k.eng->loadPatch(patch).ok);
+  CHECK(k.eng->savePatch()["custom"]["sk.seq"] == bank);
+  k.run(4800, {{0, on(60)}});                              // and it plays
+  // A patch without automation reads as it always did.
+  Harness p(256, kArp);
+  CHECK(!p.eng->customState("sk.seq").contains("auto"));
+  CHECK(!p.eng->customState("sk.seq")["patterns"][0].contains("auto"));
+  // Bad data is tamed: no crash, nothing but finite values.
+  automate(p, R"([{"id":9},{"id":1,"target":"arp.gate"},{"id":2,"target":"mod","glide":-4,"length":9999}])",
+           R"({"steps":4,"notes":[[0,12,1,100]],"auto":{"1":[[0,1e30],["x"],[-5,0]],"2":[[900,5,7,9],[2,-3]]}})");
+  p.eng->params().set(p.param("arp.on"), 2);
+  for (float x : p.run(24000, {{0, on(60)}})) CHECK(std::isfinite(x));
+}
+
+TEST(seq_automation_ignores_the_block_size) {
+  auto render = [](int block) {
+    Harness h(block, kArp);
+    seqOn(h, {{"arp.swing", 40}, {"arp.quantize", 1}, {"arp.phraseRelease", 0.3}, {"env1.release", 0.4}});
+    Json bank = h.eng->customState("sk.seq");
+    bank["auto"] = Json::parse(R"([{"id":1,"target":"sk.pitch","follow":"held","glide":0.5},{"id":2,"target":"mod"},{"id":3,"length":5}])");
+    bank["patterns"][std::size_t{0}] = Json::parse(R"({"steps":8,"notes":[[0,12,2,100],[3,7,1,100],[4,10,3,100]],"auto":{"1":[[0,0,1],[2,3,1],[4,0,2,0.6],[7,-5]],"2":[[0,0],[8,1]],"3":[[0,0],[5,1]]}})");
+    CHECK(h.eng->setCustomState("sk.seq", bank));
+    route(h, R"([{"src":"arp.auto3","dst":"sk.level","amt":-0.6}])");
+    return h.run(120000, {{10, on(57)}, {3000, on(64)}, {30000, off(57)}, {50000, off(64)}, {52000, on(60)}, {70000, off(60)}}, block);
+  };
+  auto a = render(32), b = render(256), c = render(960);   // (control blocks fall on the same samples)
+  double worst = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) worst = std::max({worst, static_cast<double>(std::fabs(a[i] - b[i])), static_cast<double>(std::fabs(a[i] - c[i]))});
+  CHECK(worst < 1e-3);
 }
 
 TEST(seq_levels_follow_per_voice_modulation) {

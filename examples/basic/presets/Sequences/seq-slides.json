@@ -1,0 +1,111 @@
+{
+  "synthkit": 1,
+  "synth": "sk-basic",
+  "patchVersion": 1,
+  "name": "Seq Slides",
+  "author": "synthkit",
+  "tags": [
+    "sequencer",
+    "automation",
+    "glide"
+  ],
+  "params": {
+    "arp.on": 2,
+    "arp.rate": 6,
+    "arp.gate": 85,
+    "arp.envMode": 1,
+    "arp.attack": 0.004,
+    "arp.decay": 0.6,
+    "arp.sustain": 0.6,
+    "arp.release": 0.15,
+    "arp.keyLevel": -14,
+    "arp.seqLevel": 0,
+    "arp.phraseRelease": 0.8,
+    "filter.cutoff": 900,
+    "filter.reso": 0.25,
+    "filter.env": 0.1,
+    "env2.attack": 0.001,
+    "env2.decay": 0.2,
+    "env2.sustain": 0,
+    "delay.mix": 0.12,
+    "master": -2
+  },
+  "mod": [
+    {
+      "src": "arp.auto3",
+      "dst": "filter.reso",
+      "amt": 0.4
+    },
+    {
+      "src": "arp.auto3",
+      "dst": "delay.mix",
+      "amt": 0.3
+    }
+  ],
+  "custom": {
+    "sk.seq": {
+      "auto": [
+        {
+          "id": 1,
+          "target": "sk.pitch",
+          "mode": "set",
+          "snap": "semitones",
+          "follow": "held"
+        },
+        {
+          "id": 2,
+          "target": "filter.cutoff",
+          "mode": "set",
+          "follow": "tail"
+        },
+        {
+          "id": 3,
+          "follow": "tail",
+          "length": 12
+        }
+      ],
+      "patterns": [
+        {
+          "steps": 16,
+          "notes": [
+            [0, 12, 2, 112],
+            [3, 7, 1, 80],
+            [4, 10, 2, 100],
+            [6, 7, 1, 76],
+            [8, 12, 3, 112],
+            [11, 3, 1, 80],
+            [12, 5, 2, 96],
+            [14, 10, 2, 104]
+          ],
+          "auto": {
+            "1": [
+              [0, 0, 1],
+              [4, -3, 0, -0.45],
+              [5, 0, 1],
+              [8.5, 0, 2, 0.45],
+              [9.25, 5, 1],
+              [10, 5, 2, 0.45],
+              [10.75, 3, 1],
+              [11, 0, 1],
+              [14.25, 0, 0, 0.45],
+              [16, -7]
+            ],
+            "2": [
+              [0, 350],
+              [6.5, 2600, 1],
+              [8, 450],
+              [14, 3800],
+              [16, 1500]
+            ],
+            "3": [
+              [0, 0],
+              [5, 0.05],
+              [9, 1],
+              [12, 0]
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

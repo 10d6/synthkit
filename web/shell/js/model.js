@@ -367,13 +367,16 @@ class Model {
 
   // Custom state -----------------------------------------------------------
   custom(id) { return this.w.json(this.w.withStrings([id], (p) => this.x.sk_get_custom(p))); }
-  setCustom(id, value) {
+  // quiet: something the page does by itself, which isn't undone and doesn't
+  // mark the sound changed.
+  setCustom(id, value, { quiet = false } = {}) {
     const json = JSON.stringify(value);
-    const before = this.history ? this.custom(id) : null;
+    const hist = quiet ? null : this.history;
+    const before = hist ? this.custom(id) : null;
     const ok = this.w.withStrings([id, json], (a, b) => this.x.sk_set_custom(a, b));
     if (!ok) return false;
-    if (this.history) { const after = this.custom(id); if (JSON.stringify(after) !== JSON.stringify(before)) this.history.record("custom", before, after, { id }); }
-    this.dirty = true;
+    if (hist) { const after = this.custom(id); if (JSON.stringify(after) !== JSON.stringify(before)) this.history.record("custom", before, after, { id }); }
+    if (!quiet) this.dirty = true;
     if (this.sink) this.sink.custom(id, JSON.stringify(this.custom(id)));
     this.emitCustom(id);
     return true;

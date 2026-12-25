@@ -27,7 +27,29 @@ class Seq {
   void reset();
   void requestAllOff() { allOff_ = true; }
   // The scale its rows count in (arp.rows), valid until process() returns.
-  void setScale(const Scale* s, int root) { scale_ = s; root_ = root; }
+  void setScale(const Scale* s, int root, double depth = 1) { scale_ = s; root_ = root; depth_ = depth; }
+
+  // Automation (API.md §4b). A voice remembers which lane it belongs to and
+  // where along the curves it is. While that lane plays, it reads the lane's
+  // position; once the lane has ended or gone to another key, the voice's tail
+  // carries on by itself.
+  struct AutoVoice {
+    int lane = -1;            // -1: no automation
+    uint64_t serial = 0;
+    double pos = 0;           // now, in steps since the lane began
+    double start = 0, held = 0;   // at its note-on; and the last while it was held
+    int pattern = 0, heldPattern = 0;
+  };
+  // All for sample `sample` of the block just processed.
+  AutoVoice autoStart(int lane, int sample) const;
+  int laneOf(int key, int channel) const;   // the lane this key started, or -1
+  void autoAdvance(AutoVoice& v, int sample, int len, bool held) const;
+  void autoVoice(const AutoVoice& v, bool isKey, int note, AutoValues& out) const;
+  // For what all voices share (effects, a Global LFO's rate): the newest lane.
+  void autoGlobal(int sample, int len, const ParamStore& store, AutoValues& out);
+  // Each lane's position in steps, newest first; -1 for the rest, and
+  // its key. For the page.
+  void autoPositions(float* out, float* keys, int n) const;
 
   void process(const ArpParams& P, const MidiEvent* in, int nIn, MidiEvent* out, int& outCount, int outCap, int& dropped,
                const float* vals, Beats blockStart, double spb, int frames, const Transport& t, bool jumped);
@@ -53,9 +75,17 @@ class Seq {
     ArpPattern evolved{};
     int evolvedFrom = -1;
     uint32_t evolvedGen = 0;
+    // The pattern its last step came from, and until which sample of this
+    // block it was another one.
+    int pattern = 0, patternWas = 0, patternAt = 0;
+    int startAt = 0;            // the sample of this block it started at (0: before it)
   };
   struct Off { Beats beat = 0; int note = 0; int channel = 0; int lane = 0; };
 
+  double lanePos(const Lane& l, int sample) const;
+  int lanePattern(const Lane& l, int sample) const { return sample < l.patternAt ? l.patternWas : l.pattern; }
+  int patternNow() const { return std::clamp(choice(P_->pattern) - 1, 0, kArpPatterns - 1); }
+  float autoValue(const ArpBank& b, int layer, int pattern, double pos, int note) const;
   int choice(int i) const { return i >= 0 ? static_cast<int>(std::lround(vals_[i])) : 0; }
   float get(int i) const { return i >= 0 ? vals_[i] : 0.f; }
   double stepLen() const { return arpRateBeats(choice(P_->rate)); }
@@ -74,6 +104,7 @@ class Seq {
   const ArpParams* P_ = nullptr;
   const Scale* scale_ = &pianoScale();
   int root_ = 0;
+  double depth_ = 1;
   const CustomSlot<ArpBank>* bank_ = nullptr;
   double sr_ = 48000;
   int maxBlock_ = 1;
@@ -104,6 +135,12 @@ class Seq {
   static constexpr int kMaxStepMarks = 256;
   std::array<std::pair<int, float>, kMaxStepMarks> stepMarks_{};
   int nStepMarks_ = 0;
+  // Global automation glides over a few milliseconds when another key takes
+  // over, and back to the knob when the last one ends.
+  AutoVoice gauto_;
+  int gnote_ = 60;
+  bool glive_ = false;
+  std::array<float, kAutoLayers> gv_{}, gw_{};
 };
 
 }  // namespace sk::detail

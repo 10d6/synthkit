@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "automation.h"
 #include "synthkit/custom.h"
 #include "synthkit/dsp/envelopes.h"
 #include "synthkit/dsp/rng.h"
@@ -47,6 +48,10 @@ struct ArpPattern {
 
 struct ArpBank {
   std::array<ArpPattern, kArpPatterns> patterns{};
+  // The sequencer's automation: what each of the four moves, and each
+  // pattern's curves. Kept out of ArpPattern, which the audio thread copies.
+  AutoLayers autos{};
+  std::array<AutoCurves, kArpPatterns> curves{};
 };
 
 // The pattern generator (arpgen.cpp): a seeded, musical random pattern.
@@ -72,6 +77,9 @@ ArpBank arpDefaultBank();
 ArpBank arpDefaultSeqBank();   // the sequencer's: rows are intervals
 void arpSaveBank(const ArpBank& b, Json& j);
 void arpLoadBank(const Json& j, ArpBank& b);
+// The sequencer's bank: the same, with its automation.
+void seqSaveBank(const ArpBank& b, Json& j);
+void seqLoadBank(const Json& j, ArpBank& b, const ParamStore& store);
 enum ArpEnvMode { ArpEnvOff, ArpEnvMultiply, ArpEnvReplace, ArpEnvCrossfade };
 enum ArpType { ArpTypeOff, ArpTypeArp, ArpTypeSeq };   // arp.on
 enum ArpSync { ArpSyncGrid, ArpSyncKey };
@@ -79,7 +87,7 @@ enum ArpSync { ArpSyncGrid, ArpSyncKey };
 struct ArpParams {
   int on = -1, mode = -1, octaves = -1, rate = -1, gate = -1, swing = -1, latch = -1, sync = -1;
   int velMode = -1, velFixed = -1, pattern = -1, evolve = -1;
-  int rows = -1, keyLevel = -1, seqLevel = -1, seqSync = -1;   // sequencer
+  int rows = -1, keyLevel = -1, seqLevel = -1, keyOn = -1, seqSync = -1;   // sequencer
   int quantize = -1, quantizeTo = -1;
   int envMode = -1, a = -1, d = -1, s = -1, r = -1, xfade = -1;               // note envelope
   int pa = -1, pd = -1, ps = -1, pr = -1;                // phrase envelope

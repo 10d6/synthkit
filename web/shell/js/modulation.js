@@ -844,6 +844,7 @@ const skPicker = {
     if (sel) sel.scrollIntoView({ block: "nearest" });
     (matchMedia("(pointer: coarse)").matches && sel ? sel : search).focus({ preventScroll: true });
     setTimeout(() => {
+      if (this.pop !== pop) return;   // closed already: a listener added now would close the next one
       this.away = (e) => { if (!pop.contains(e.target)) this.close(); };
       document.addEventListener("pointerdown", this.away, true);
     });

@@ -49,10 +49,16 @@ class ArpPatternPanel {
     this.toolsBtn = h("button", { type: "button", class: "btn btn-small btn-quiet", onclick: (e) => this.toolsMenu(e) }, "Edit…");
     this.genBtn = h("button", { type: "button", class: "btn btn-small", "aria-expanded": "false", onclick: () => this.toggleGen() }, "Generate…");
     this.useBtn = h("button", { type: "button", class: "btn btn-small arp-use", onclick: () => this.m.set("arp.mode", SK_ARP.patternMode) }, "Play this pattern");
+    // The sequencer: whether the held key itself is heard.
+    this.keyBtn = h("button", { type: "button", class: "btn btn-small arp-key-sound", role: "switch", title: "Whether you hear the key you hold, or only its sequence",
+      onclick: () => this.m.set("arp.keyOn", this.m.get("arp.keyOn") >= 0.5 ? 0 : 1, "ui") });
+    const keySound = () => { const on = this.m.get("arp.keyOn") >= 0.5; this.keyBtn.textContent = `Held key: ${on ? "on" : "off"}`; this.keyBtn.setAttribute("aria-checked", String(on)); };
+    this.m.on("arp.keyOn", keySound); keySound();
     this.bar = h("div", { class: "shape-bar arp-bar" }, h("span", { class: "arp-label", text: "Pattern" }), this.slotSeg,
-      this.stepsBox, laneSeg, this.toolsBtn, this.genBtn, this.useBtn);
+      this.stepsBox, laneSeg, this.keyBtn, this.toolsBtn, this.genBtn, this.useBtn);
     this.buildGen();
 
+    this.refKey = 60;   // the sequencer: the key its piano is counted from
     this.svg = svg("svg", { class: "arp-svg", "aria-hidden": "true" });
     this.area = h("div", { class: "shape-area arp-area", tabindex: 0, role: "application",
       "aria-label": "Arp pattern editor. Rows are chord tones: 1 is the lowest held note. Click to add a note, drag to move it, drag its right end to lengthen it, double-click to remove it. Arrow keys move the selected note, Shift with left and right changes its length, Delete removes it." }, this.svg);
@@ -60,7 +66,7 @@ class ArpPatternPanel {
     root.append(this.bar, this.gen, this.area, this.hint);
 
     this.load();
-    for (const id of ["sk.arp", "sk.seq"]) this.m.onCustom(id, () => { if (!this.committing && id === this.bankId()) { this.load(); this.draw(); } });
+    for (const id of ["sk.arp", "sk.seq"]) this.m.onCustom(id, () => { if (!this.committing && id === this.bankId()) { this.load(); this.syncBar(); this.draw(); } });
     const retype = () => { this.sel = -1; this.genLive = false; this.undo = null; this.load(); this.syncBar(); this.syncGen(); this.draw(); };
     this.m.on("arp.on", retype);
     const rescale = () => { if (this.isSeq()) { this.syncBar(); this.draw(); } };
@@ -68,6 +74,9 @@ class ArpPatternPanel {
     if (this.m.param("sk.scaleSlot")) skPatchScales(this.m).watch(rescale); else this.m.onLayout(rescale);
     this.m.on("arp.pattern", () => { this.sel = -1; this.genLive = false; this.undo = null; this.load(); this.syncBar(); this.syncGen(); this.draw(); });
     this.m.on("arp.mode", () => this.syncBar());
+    // The sequencer's automation, its steps under the notes' (automation.js): last,
+    // so it sees this panel's data already up to date.
+    if (this.m.custom("sk.seq") !== undefined) { this.auto = new SeqAutomation(app, this); root.append(this.auto.root); }
     // Playhead: while a phrase is running (its envelope above silence), even
     // between notes, from the arp.step and arp.phrase sources.
     const si = this.m.sourceIndex;
@@ -75,6 +84,7 @@ class ArpPatternPanel {
       const iStep = si.get("arp.step");
       this.app.modMeters.onSource("arp.phrase", (phrase) => {
         const mm = this.app.modMeters;
+        this.follow(mm.latest);
         const playing = phrase > 1e-4 && (this.isSeq() || (this.type() === 1 && Math.round(this.m.get("arp.mode")) === SK_ARP.patternMode));
         const step = playing ? Math.round(mm.latest[iStep] * this.pattern.steps) % this.pattern.steps : -1;
         if (step !== this.head) { this.head = step; this.drawHead(); }
@@ -102,7 +112,7 @@ class ArpPatternPanel {
     this.notes = (p.notes || []).map((n) => ({ s: n[0] | 0, r: Math.round(n[1] || 0), l: Math.max(1, n[2] | 0 || 1), v: n[3] === undefined ? 100 : n[3] | 0, c: n[4] === undefined ? 100 : n[4] | 0 }));
     if (this.sel >= this.notes.length) this.sel = -1;
   }
-  commit(byHand) {
+  commit(byHand, more = {}) {
     if (byHand && this.genLive) { this.genLive = false; this.syncGen(); }
     const notes = this.notes
       .filter((n) => n.s >= 0 && n.s < this.pattern.steps)
@@ -113,7 +123,8 @@ class ArpPatternPanel {
     const fresh = this.m.custom(this.bankId()) || {};
     const pats = Array.isArray(fresh.patterns) ? fresh.patterns : [];
     while (pats.length < SK_ARP.patterns) pats.push({ steps: 16, notes: [] });
-    pats[this.index()] = { steps: this.pattern.steps, notes };
+    // The rest of the pattern (the sequencer's automation) stays as it is.
+    pats[this.index()] = { ...pats[this.index()], steps: this.pattern.steps, notes, ...more };
     this.committing = true;
     this.m.setCustom(this.bankId(), { ...fresh, patterns: pats });
     this.committing = false;
@@ -126,10 +137,11 @@ class ArpPatternPanel {
     n = Math.min(SK_ARP.maxSteps, Math.max(1, Math.round(n)));
     if (n === this.pattern.steps) return;
     this.pattern.steps = n;
-    if (this.genLive) { this.generate(false); this.syncBar(); return; }   // a generated pattern is redrawn at the new length
+    if (this.genLive) { this.generate(false); this.syncBar(); if (this.auto) this.auto.build(); return; }   // a generated pattern is redrawn at the new length
     for (const note of this.notes) note.l = Math.min(note.l, Math.max(1, n - note.s));
     this.commit(true);
     this.syncBar();
+    if (this.auto) this.auto.build();
   }
 
   syncBar() {
@@ -138,10 +150,12 @@ class ArpPatternPanel {
     this.laneBtns.forEach((b, i) => b.setAttribute("aria-checked", String(["vel", "chance"][i] === this.lane)));
     this.stepsOut.textContent = String(this.pattern.steps);
     // The arpeggiator plays patterns only in Pattern mode; the sequencer always does.
+    this.keyBtn.hidden = !this.isSeq();
     this.useBtn.hidden = this.type() !== 1 || Math.round(this.m.get("arp.mode")) === SK_ARP.patternMode;
     this.hint.textContent = this.isSeq()
-      ? (this.scaled() ? "Rows are steps along the Scale, up or down from each key you play (Key is the key itself), so the pattern keeps its shape when you change scale. Every key gets its own copy of the pattern."
-                       : "Rows are semitones up or down from each key you play (Key is the key itself; ±12 the octaves). Every key gets its own copy of the pattern.")
+      ? (this.scaled() ? "Rows are steps along the Scale, up or down from each key you play, so the pattern keeps its shape when you change scale. Every key gets its own copy of the pattern."
+                       : "Rows are semitones up or down from each key you play. Every key gets its own copy of the pattern.")
+        + " The piano shows them for the key you last held, marked at its left."
         + " Click to add a note; drag to move; drag its end to lengthen; double-click to remove."
       : "Rows are chord tones: 1 is the lowest note you hold, 2 the next… Rows past the notes you hold play an octave up. Click to add a note; drag to move; drag its end to lengthen; double-click to remove.";
     // Rename only the title's text: a folding panel's title holds its toggle
@@ -164,14 +178,15 @@ class ArpPatternPanel {
     const [lo, hi] = this.rowRange();
     const rows = hi - lo + 1;
     const rowH = this.W < 480 ? 13 : 15;
-    const labelW = 30, laneGap = 8, laneH = 44;
+    const labelW = this.isSeq() ? 52 : 30, laneGap = 8, laneH = 44, padR = this.isSeq() ? 14 : 4;   // (the curves' scroll bar is as wide)
     const gridTop = 2, gridH = rows * rowH;
-    const stepW = (this.W - labelW - 4) / this.pattern.steps;
-    return { lo, hi, rows, rowH, labelW, gridTop, gridH, stepW, laneTop: gridTop + gridH + laneGap, laneH, H: gridTop + gridH + laneGap + laneH + 4 };
+    const stepW = (this.W - labelW - padR) / this.pattern.steps;
+    return { padR, lo, hi, rows, rowH, labelW, gridTop, gridH, stepW, laneTop: gridTop + gridH + laneGap, laneH, H: gridTop + gridH + laneGap + laneH + 4 };
   }
   resize() {
     this.W = Math.max(280, Math.round(this.area.clientWidth));
     this.draw();
+    if (this.auto) this.auto.drawAll();
   }
   cellAt(x, y, L = this.layout()) {
     const s = Math.floor((x - L.labelW) / L.stepW);
@@ -202,16 +217,26 @@ class ArpPatternPanel {
     this.svg.setAttribute("width", this.W);
     this.svg.setAttribute("height", L.H);
     this.svg.replaceChildren();
-    const g = svg("g");
-    // Rows: shaded alternately, row 1 (the lowest held note) marked.
+    const g = svg("g"), rows = [];
+    // Rows: for the sequencer the keys they are; for the arpeggiator numbered,
+    // shaded alternately, row 1 (the lowest held note) marked.
     for (let r = L.lo; r <= L.hi; r++) {
       const y = L.gridTop + (L.hi - r) * L.rowH;
+      if (this.isSeq()) {
+        rows.push({ id: r, note: skRowKey(this.m, this.refKey, r, this.scaled()), y, h: L.rowH });
+        g.append(svg("rect", { class: skRowClass(this.m, rows[rows.length - 1].note), x: L.labelW, y, width: this.W - L.labelW - L.padR, height: L.rowH }));
+        continue;
+      }
       if (r % 2 === 0) g.append(svg("rect", { class: "arp-row-alt", x: L.labelW, y, width: this.W - L.labelW, height: L.rowH }));
       const octave = this.isSeq() && r !== 0 && r % (this.scaled() ? this.scaleSize() : 12) === 0;
       const t = svg("text", { class: "arp-row-label" + (r === 0 ? " is-root" : "") + (octave ? " is-octave" : ""), x: L.labelW - 6, y: y + L.rowH * 0.72, "text-anchor": "end" });
       t.textContent = this.rowLabel(r);
       g.append(t);
     }
+    rows.reverse();   // from the top down
+    this.keyRows = rows;
+    this.keyEls = new Map();
+    if (rows.length) { const k = skSideKeys(this.m, rows, 5, L.labelW - 8, 0); this.keyEls = k.els; g.append(k.g); }
     // A line under row 1 (the key, for the sequencer): below it, the held
     // notes an octave down (or intervals below the key).
     const yRoot = L.gridTop + (L.hi + 1) * L.rowH;   // bottom of row index 0
@@ -250,8 +275,10 @@ class ArpPatternPanel {
       this.svg.append(svg("rect", { class: "arp-lane-bar" + (i === this.sel ? " is-sel" : ""), x: bx, y: L.laneTop + L.laneH * (1 - val), width: bw, height: Math.max(1, L.laneH * val) }));
     }
     this.headEl = svg("rect", { class: "arp-head", x: 0, y: L.gridTop, width: L.stepW, height: L.gridH, visibility: "hidden" });
-    this.svg.append(this.headEl);
+    this.tipEl = svg("g");
+    this.svg.append(this.headEl, this.tipEl);
     this.drawHead();
+    this.light();
   }
   // Notes per octave in the sequencer's scale (for marking the octave rows).
   scaleSize() {
@@ -262,6 +289,38 @@ class ArpPatternPanel {
     if (!this.isSeq()) return r >= 0 ? String(r + 1) : `−${-r}`;
     if (r === 0) return "Key";
     return r > 0 ? `+${r}` : `−${-r}`;
+  }
+  // What the engine says is playing: the piano is counted from the key last
+  // pressed, and the notes the sequence has down light on it, at the nearest
+  // key to where Pitch offset has moved them.
+  follow(data) {
+    const n = this.m.mod.lanes || 0, at = this.m.mod.sources.length + this.m.params.length + (this.m.mod.shapes || 0) * 2;
+    if (!n || !data || !this.isSeq()) return;
+    const key = data[at + n];
+    if (key >= 0 && key !== this.refKey) { this.refKey = key; this.draw(); if (this.auto) this.auto.drawAll(); }
+    const s = skScaleNow(this.m), perSemi = s ? s.scale.keys / (s.scale.period / 100) : 1;
+    const down = [];
+    for (let i = 0; i < n && data[at + 2 * n + i] >= 0; i++) down.push(data[at + 2 * n + i] + data[at + 3 * n + i] * perSemi);
+    if (!down.length && !(this.down || []).length) return;
+    this.down = down;
+    this.light();
+  }
+  light() {
+    const on = new Set();
+    for (const k of this.down || []) {
+      let best = null, d = 1.01;
+      for (const r of this.keyRows || []) { const e = Math.abs(r.note - k); if (e < d) { d = e; best = r.id; } }
+      if (best !== null) on.add(best);
+    }
+    skLightKeys(this.keyEls, on);
+  }
+  // What a click here would be: the interval, the note it plays, the step.
+  tip(p, c) {
+    if (!this.tipEl) return;
+    this.tipEl.replaceChildren();
+    if (!this.isSeq() || !p || p.x < this.layout().labelW || !c.inGrid) return;
+    const n = c.r === 0 ? "Key" : this.rowLabel(c.r) + (this.scaled() ? (Math.abs(c.r) === 1 ? " step" : " steps") : " st");
+    skTipAt(this.tipEl, `Step ${c.s + 1}: ${skNoteName(skRowKey(this.m, this.refKey, c.r, this.scaled()))} (${n})`, p.x, p.y, this.layout().labelW, this.W, this.H);
   }
   drawHead() {
     if (!this.headEl) return;
@@ -315,7 +374,8 @@ class ArpPatternPanel {
     this.area.addEventListener("pointermove", (e) => {
       if (!drag) {
         const L = this.layout(), p = this.point(e), hit = p.x >= L.labelW ? this.noteAt(p.x, p.y, L) : null;
-        this.svg.style.cursor = hit ? (hit.edge ? "ew-resize" : "grab") : "crosshair";
+        this.svg.style.cursor = hit ? (hit.edge ? "ew-resize" : "grab") : p.x < L.labelW ? "default" : "crosshair";
+        this.tip(p, this.cellAt(p.x, p.y, L));
         return;
       }
       const L = this.layout(), p = this.point(e);
@@ -331,6 +391,7 @@ class ArpPatternPanel {
         const r = Math.max(SK_ARP.rowLo, Math.min(SK_ARP.rowHi, drag.r0 + c.r - drag.c0.r));
         if (s !== n.s || r !== n.r) { n.s = s; n.r = r; drag.moved = true; this.draw(); }
       }
+      this.tip(p, { ...c, s: n.s, r: n.r, inGrid: true });
     });
     const end = () => {
       if (!drag) return;
@@ -340,6 +401,7 @@ class ArpPatternPanel {
     };
     this.area.addEventListener("pointerup", end);
     this.area.addEventListener("pointercancel", end);
+    this.area.addEventListener("pointerleave", () => { if (!drag) this.tip(null); });
     this.area.addEventListener("contextmenu", (e) => {
       const p = this.point(e), hit = this.noteAt(p.x, p.y);
       if (!hit) return;
@@ -479,11 +541,13 @@ class ArpPatternPanel {
   toolsMenu(e) {
     const r = e.currentTarget.getBoundingClientRect();
     const steps = this.pattern.steps;
-    const edit = (fn) => () => { fn(); this.sel = -1; this.dedupe(); this.commit(true); };
+    // fn may return more to change in the pattern: its automation curves.
+    const edit = (fn) => () => { const more = fn(); this.sel = -1; this.dedupe(); this.commit(true, more || {}); if (this.auto) this.auto.build(); };
+    const curves = () => { const p = this.bank.patterns[this.index()]; return this.isSeq() && p.auto ? JSON.parse(JSON.stringify(p.auto)) : undefined; };
     this.app.menu(r.left, r.bottom + 4, [
       { label: "Clear", run: edit(() => { this.notes = []; }) },
-      { label: "Copy pattern", run: () => { skArpClipboard = { steps, notes: this.notes.map((n) => ({ ...n })) }; this.app.toast("Pattern copied"); } },
-      { label: "Paste pattern", disabled: !skArpClipboard, run: edit(() => { this.pattern.steps = skArpClipboard.steps; this.notes = skArpClipboard.notes.map((n) => ({ ...n })); this.syncBar(); }) },
+      { label: "Copy pattern", run: () => { skArpClipboard = { steps, notes: this.notes.map((n) => ({ ...n })), auto: curves() }; this.app.toast("Pattern copied"); } },
+      { label: "Paste pattern", disabled: !skArpClipboard, run: edit(() => { this.pattern.steps = skArpClipboard.steps; this.notes = skArpClipboard.notes.map((n) => ({ ...n })); this.syncBar(); return this.isSeq() && skArpClipboard.auto ? { auto: skArpClipboard.auto } : null; }) },
       null,
       { label: "Shift left a step", run: edit(() => { for (const n of this.notes) n.s = (n.s + steps - 1) % steps; this.clampLengths(); }) },
       { label: "Shift right a step", run: edit(() => { for (const n of this.notes) n.s = (n.s + 1) % steps; this.clampLengths(); }) },
@@ -499,6 +563,7 @@ class ArpPatternPanel {
         this.notes = this.notes.concat(this.notes.map((n) => ({ ...n, s: n.s + steps })));
         this.pattern.steps = steps * 2;
         this.syncBar();
+        return this.auto ? { auto: this.auto.doubled(curves(), steps) } : null;
       }) },
     ]);
   }

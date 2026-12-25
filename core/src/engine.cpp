@@ -334,6 +334,9 @@ struct Slot {
   ModVoice mv;
   bool arp = false;                           // played by the arpeggiator or sequencer
   int arpLane = -1;                           // the sequencer's lane (-1: the arpeggiator)
+  float keyOn = -1;                           // the sequencer's Key sound switch, faded (-1: not started)
+  Seq::AutoVoice automation;                  // where it is along the sequencer's automation
+  AutoValues autoValues;                      // and what that makes of its parameters
   bool played = false;                        // started by a key from outside (MidiEvent::input), not arp or synth
   dsp::Adsr arpEnv;                           // its note envelope
   std::array<float, kControlBlock> arpBuf{};
@@ -542,6 +545,9 @@ struct Core {
   Seq sequencer;
   bool hasArp = false;
   std::vector<MidiEvent> arpEv;
+  // For the page: each lane's place in its pattern and its key, and the
+  // sequence's notes now down, with how far Pitch offset moves each.
+  std::array<std::atomic<float>, Seq::kLanes> seqPos{}, seqKey{}, seqNote{}, seqBend{};
   std::vector<float> arpVals;                 // parameter values the arp/sequencer see this block
   int pPitch = -1, pLevel = -1;
   const float* gvals = nullptr;   // globally modulated values this block
@@ -595,7 +601,7 @@ struct Core {
       arp.setBank(slot.get());
       customs.push_back(std::move(slot));
       // The sequencer's patterns: rows are intervals from each key.
-      auto seqSlot = std::make_unique<CustomSlot<ArpBank>>("sk.seq", CustomIO<ArpBank>{arpSaveBank, arpLoadBank, arpDefaultSeqBank()}, &epoch);
+      auto seqSlot = std::make_unique<CustomSlot<ArpBank>>("sk.seq", CustomIO<ArpBank>{seqSaveBank, [this](const Json& j, ArpBank& b) { seqLoadBank(j, b, *store); }, arpDefaultSeqBank()}, &epoch);
       sequencer.setBank(seqSlot.get());
       customs.push_back(std::move(seqSlot));
     }
@@ -1023,6 +1029,23 @@ struct Core {
     for (int c = 2; c < nOut; ++c) std::memset(outs[c] + offset, 0, sizeof(float) * static_cast<std::size_t>(n));
 
     clock = blockEnd;
+    if (hasArp) {
+      std::array<float, Seq::kLanes> at{}, key{}, note{}, moved{};
+      sequencer.autoPositions(at.data(), key.data(), Seq::kLanes);
+      note.fill(-1.f);
+      std::size_t down = 0;
+      for (const Slot& s : slots) {
+        if (!s.arp || s.arpLane < 0 || s.state != VoicePool::State::Held || down >= note.size()) continue;
+        note[down] = static_cast<float>(s.note);
+        moved[down++] = pPitch >= 0 ? s.mv.vals[static_cast<std::size_t>(pPitch)] : 0.f;
+      }
+      for (std::size_t i = 0; i < at.size(); ++i) {
+        seqPos[i].store(at[i], std::memory_order_relaxed);
+        seqKey[i].store(key[i], std::memory_order_relaxed);
+        seqNote[i].store(note[i], std::memory_order_relaxed);
+        seqBend[i].store(moved[i], std::memory_order_relaxed);
+      }
+    }
     if (mod.enabled()) {
       // Meters follow the most recently started voice that's still sounding.
       const Slot* disp = nullptr;
@@ -1055,7 +1078,7 @@ struct Core {
     }
     outCount = w;
     arp.setOctave(scale->octaveKeys());
-    sequencer.setScale(scale, scaleRoot);
+    sequencer.setScale(scale, scaleRoot, scaleDepth);
     arp.process(outEv.data(), outCount, arpEv.data(), count, static_cast<int>(arpEv.size()), dropped,
                 arpVals.data(), blockStart, spb, n, transport, jumped);
     outCount = 0;
@@ -1179,6 +1202,7 @@ struct Core {
       if (hasArp) {
         if (arpType() == ArpTypeSeq) mod.setArp(sequencer.phraseAt(pos), sequencer.stepPosAt(pos));
         else mod.setArp(arp.phrase()[pos], arp.stepPosAt(pos));
+        sequencer.autoGlobal(pos, len, *store, mod.globalAuto());
       }
       mod.beginBlock(values.data(), transport, 0, len, modwheel, bend, aftertouch, ccs);
       gvals = mod.globalValues();
@@ -1600,7 +1624,11 @@ struct Core {
       std::array<float, 8> envStart{};
       for (std::size_t e = 0; e < s.envs.size() && e < envStart.size(); ++e) envStart[e] = s.envBuf[e][0];
       VoiceIn in{envStart.data(), static_cast<int>(std::min<std::size_t>(s.envs.size(), envStart.size())), s.vel, s.note,
-                 std::max(aftertouch, s.polyAT), s.arp ? s.arpBuf[0] : 0.f, s.relVel};
+                 std::max(aftertouch, s.polyAT), s.arp ? s.arpBuf[0] : 0.f, s.relVel, &s.autoValues};
+      if (hasArp) {
+        sequencer.autoAdvance(s.automation, pos, len, s.state == St::Held);
+        sequencer.autoVoice(s.automation, !s.arp, s.note, s.autoValues);
+      }
       mod.voiceBlock(s.mv, in, values.data(), transport, len);
       vv = s.mv.vals.data();
       vp = s.mv.prevVals.data();
@@ -1637,6 +1665,15 @@ struct Core {
       auto g = [](float db) { return db <= -59.9f ? 0.f : std::pow(10.f, db / 20.f); };
       seqGain = Ramp{g(vp[p]), g(vv[p]), len};
     }
+    // Key sound off: the held key is silent but still runs its sequence.
+    // Switched while it's held, it fades over about 10 ms.
+    Ramp keyOn{1.f, 1.f, len};
+    if (hasArp && !s.arp) {
+      const float to = arpType() == ArpTypeSeq && store->get(arp.params().keyOn) < 0.5 ? 0.f : 1.f;
+      const float from = s.keyOn < 0 ? to : s.keyOn, most = len / static_cast<float>(0.010 * sr);
+      s.keyOn = from + std::clamp(to - from, -most, most);
+      keyOn = Ramp{from, s.keyOn, len};
+    }
     float peak = 0;
     Ramp noteGain{s.noteGainPrev, s.noteGain, len};
     s.noteGainPrev = s.noteGain;
@@ -1645,7 +1682,7 @@ struct Core {
       float env = amp && !replace ? s.envBuf[0][si] : 1.f;
       if (useArpEnv) env *= s.arpBuf[si];
       if (phrase) env *= phrase[i];
-      float g = gain * level.at(i) * seqGain.at(i) * noteGain.at(i) * env;
+      float g = gain * level.at(i) * seqGain.at(i) * keyOn.at(i) * noteGain.at(i) * env;
       if (s.state == St::Fading) { s.fade = std::max(0.f, s.fade - s.fadeStep); g *= s.fade; }
       float l = scratchL[static_cast<std::size_t>(i)] * g * gl;
       float r = scratchR[static_cast<std::size_t>(i)] * g * gr;
@@ -1711,6 +1748,8 @@ struct Core {
     for (auto& env : s.envs) env.gate(true);
     s.arp = e.arp;
     s.arpLane = e.arpLane;
+    s.keyOn = -1;
+    startAutomation(s, e.sample);
     s.played = e.input && !e.arp && e.arpLane < 0;
     if (e.arp) { s.arpEnv.gate(true); startCrossfade(s); }
     else s.arpEnv.reset();
@@ -1720,6 +1759,14 @@ struct Core {
     si.arp = e.arp;
     si.pitch = s.basePitch;
     s.voice->start(NoteOn{e.note, e.vel, e.channel}, si);
+  }
+
+  // Which of the sequencer's lanes a voice's automation follows: the one that
+  // played it or, for a key, the one it started.
+  void startAutomation(Slot& s, int sample) {
+    if (!hasArp) return;
+    const int lane = s.arp ? s.arpLane : arpType() == ArpTypeSeq ? sequencer.laneOf(s.note, s.channel) : -1;
+    s.automation = sequencer.autoStart(lane, sample);
   }
 
   void setGlide(Slot& s, double from) {
@@ -1898,10 +1945,10 @@ struct Core {
       }
       return;
     }
-    monoTransition(e.note, e.vel, e.channel, tuned, serial, mode == Legato && othersHeld, e.arp, e.arpLane, e.gain);
+    monoTransition(e.note, e.vel, e.channel, tuned, serial, mode == Legato && othersHeld, e.arp, e.arpLane, e.gain, e.sample);
   }
 
-  void monoTransition(int note, float vel, int channel, double tuned, uint64_t serial, bool legato, bool fromArp, int lane, float noteGain) {
+  void monoTransition(int note, float vel, int channel, double tuned, uint64_t serial, bool legato, bool fromArp, int lane, float noteGain, int sample) {
     for (auto& s : slots) {
       if (!s.mono || s.state == VoicePool::State::Free || s.state == VoicePool::State::Fading) continue;
       double from = s.glidePitch;
@@ -1920,6 +1967,7 @@ struct Core {
       if (!s.arp && fromArp) s.arpEnv.reset();
       s.arp = fromArp;
       s.arpLane = lane;
+      startAutomation(s, sample);
       if (!legato) {
         s.vel = vel;
         s.startBeat = transport.beat;
@@ -1979,7 +2027,7 @@ struct Core {
       givePitch(b);
       b.vel = vel;
       uint64_t serial = ++serialCounter;
-      monoTransition(back, vel, e.channel, tune(b, serial), serial, mode == Legato, e.arp, e.arpLane, gain);
+      monoTransition(back, vel, e.channel, tune(b, serial), serial, mode == Legato, e.arp, e.arpLane, gain, e.sample);
       return;
     }
     for (auto& s : slots) if (s.mono && s.state == VoicePool::State::Held) { s.relVel = rv; releaseSlot(s, e.arp); }
@@ -2303,6 +2351,16 @@ Json Engine::savePatch() const {
   if (!core_->customs.empty()) {
     Json c = Json::object();
     for (auto& s : core_->customs) c[s->id()] = s->save();
+    // An automation paused by hand on the page is on again in a saved sound.
+    if (core_->hasArp && c["sk.seq"].contains("auto")) {
+      Json layers = Json::array();
+      for (const Json& l : c["sk.seq"]["auto"].items()) {
+        Json o = Json::object();
+        for (auto& m : l.members()) if (m.first != "paused") o[m.first] = m.second;
+        layers.push(o);
+      }
+      c["sk.seq"]["auto"] = layers;
+    }
     p["custom"] = c;
   }
   if (core_->mod.modSlots() > 0) p["mod"] = core_->mod.saveMatrix();
@@ -2427,6 +2485,18 @@ std::vector<std::string> Engine::setShapes(const Json& s) {
   return w;
 }
 void Engine::readModMeters(float* sources, float* params, float* shapes) const { core_->mod.readMeters(sources, params, shapes); }
+int Engine::seqLaneCount() const { return core_->hasArp ? detail::Seq::kLanes : 0; }
+void Engine::readSeqPositions(float* steps) const {
+  for (int i = 0; i < seqLaneCount(); ++i) steps[i] = core_->seqPos[static_cast<std::size_t>(i)].load(std::memory_order_relaxed);
+}
+void Engine::readSeqNotes(float* keys, float* notes, float* bends) const {
+  for (int i = 0; i < seqLaneCount(); ++i) {
+    const auto k = static_cast<std::size_t>(i);
+    keys[i] = core_->seqKey[k].load(std::memory_order_relaxed);
+    notes[i] = core_->seqNote[k].load(std::memory_order_relaxed);
+    bends[i] = core_->seqBend[k].load(std::memory_order_relaxed);
+  }
+}
 
 std::vector<std::string> Engine::customIds() const {
   std::vector<std::string> ids;
