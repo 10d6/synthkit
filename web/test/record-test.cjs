@@ -90,7 +90,11 @@ async function main() {
   const idle = () => page.waitForFunction(() => window.synthkit.app.recorder.state === "idle", null, { timeout: 15000 });
   const press = () => page.click(".rec-btn");
   const count = () => ev(() => window.synthkit.app.recorder.takes.length);
-  const stopAndEnd = async () => { await press(); await wait(60); if ((await state()) === "finishing") await press(); await idle(); };
+  // Until the audio thread has begun the take. The button shows it recording a little before
+  // that, longer on a page just loaded, and a short take played in between would be empty.
+  const rolling = () => page.waitForFunction(() => { const r = window.synthkit.app.recorder; return r.state === "recording" && r.take && r.take.start; });
+  // (Looked at and pressed in one go: a take that ended in between would start another.)
+  const stopAndEnd = async () => { await press(); await wait(60); await ev(() => { if (window.synthkit.app.recorder.state === "finishing") document.querySelector(".rec-btn").click(); }); await idle(); };
   // Until the last echoes are gone (a sound still ringing starts a take at once).
   const silence = () => ev(() => new Promise((res) => {
     const taps = window.synthkit.app.meterTaps || (window.synthkit.app.meterTaps = new Set());
@@ -332,7 +336,7 @@ async function main() {
     await ev(async () => { const s = window.synthkit.app.sound; await s.load(s.entries().find((e) => e.type === "multi" || e.kind === "multi" || /thirds/i.test(e.name))); });
     const single = await ev(() => window.synthkit.app.sound.isSingle);
     check(!single, "a multi is loaded");
-    await press(); await page.waitForFunction(() => window.synthkit.app.recorder.state === "recording");
+    await press(); await rolling();
     await midi(0x90, 60, 100); await wait(200); await midi(0x80, 60, 64);
     await stopAndEnd();
     f = await files();

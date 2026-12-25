@@ -3,9 +3,10 @@
 #   tools/ci/deps.sh native   Ninja (Linux)
 #   tools/ci/deps.sh web      clang 18 + wasm32 sysroot (Linux)
 #   tools/ci/deps.sh plugin   JUCE's Linux deps / Ninja on macOS / WebView2 SDK on Windows
+#   tools/ci/deps.sh ccache   ccache, for the builds after it (Linux, macOS): keep .ccache between runs
 # On Windows, `plugin` writes WEBVIEW2_DIR to $GITHUB_ENV for tools/ci/plugin.sh.
 set -euo pipefail
-kind="${1:?native, web or plugin}"
+kind="${1:?native, web, plugin or ccache}"
 os="${RUNNER_OS:-$(uname -s)}"
 
 case "$kind:$os" in
@@ -25,6 +26,13 @@ case "$kind:$os" in
     dir="${RUNNER_TEMP:-/tmp}/nuget"
     nuget install Microsoft.Web.WebView2 -OutputDirectory "$dir" -NonInteractive
     [ -n "${GITHUB_ENV:-}" ] && echo "WEBVIEW2_DIR=$dir" >> "$GITHUB_ENV" ;;
+  ccache:Linux|ccache:macOS)
+    if [ "$os" = Linux ]; then sudo apt-get install -y -q ccache; else brew install ccache; fi
+    # As environment variables, they also reach the CMake runs JUCE starts itself.
+    if [ -n "${GITHUB_ENV:-}" ]; then
+      for lang in C CXX OBJC OBJCXX; do echo "CMAKE_${lang}_COMPILER_LAUNCHER=ccache"; done >> "$GITHUB_ENV"
+      { echo "CCACHE_DIR=$PWD/.ccache"; echo "CCACHE_MAXSIZE=500M"; } >> "$GITHUB_ENV"
+    fi ;;
   *)
     echo "deps.sh: nothing to install for $kind on $os" ;;
 esac

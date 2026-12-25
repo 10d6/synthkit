@@ -274,8 +274,8 @@ The repo is public, with GitHub Pages serving the `gh-pages` branch: CI
 publishes `main` at https://10d6.github.io/synthkit/ and each PR at
 `/pr/<number>/` (with examples/reed at `…/reed.html`), and comments the link
 on the PR. On every PR: Linux build + tests (release and sanitizers, both
-examples' `--check` and `tools/ci/random-playing.sh`; the sanitizers run as three
-jobs side by side), the browser build, the kit's page,
+examples' `--check` and `tools/ci/random-playing.sh`; the sanitizers run as two
+jobs side by side), the browser build (the "Page" job, whose files every later job uses), the kit's page,
 plugin-mode, multi and recording tests, the reed's own-page test, browser-vs-native
 comparisons for both examples and several multis, the
 opt-in SIMD browser build (matches native and the plain build bit for bit), and
@@ -287,7 +287,10 @@ GitHub release from those zips. The Windows job gets the WebView2 SDK from
 NuGet. The plugin steps live in `tools/ci/` so synth repos run the same ones.
 On Linux, pluginval can crash in its own event loop as it unloads a plugin;
 `plugin.sh` recognises that crash by its backtrace and validates again, and any
-other crash fails. A release waits for every test job, not just the plugins. When GitHub has no macOS machine free, a job is given up
+other crash fails. A release waits for every test job, not just the plugins.
+The plugin builds start as soon as the page is built, beside its browser tests. On macOS and Linux
+they reuse JUCE's compiled files from the last build on `main` (ccache, `tools/ci/deps.sh ccache`);
+Windows and releases always build from scratch. When GitHub has no macOS machine free, a job is given up
 before it starts; `retry-unstarted.yml` starts those again (a run where a job
 really failed is left alone).
 A PR labelled `windows-only` skips the macOS and Linux jobs: run their checks here instead.

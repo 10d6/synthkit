@@ -8,4 +8,5 @@ node_modules/
 .vscode/
 .idea/
 web-test/
+.ccache/
 package-lock.json
