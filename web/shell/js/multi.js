@@ -225,7 +225,7 @@ class LayersPanel {
     if (skZoneNotes(z) === "all") return `${v} plays every key in this zone.`;
     if (z.notes === "rest") return `${v} plays the held keys that no Highest or Lowest zone is playing.`;
     return `${v} plays only the ${z.notes} key you hold${range}. ` + (z.held === "stay"
-      ? "A note stays with it until you let that key go; only a new key can take over."
+      ? `Let it go and ${v} waits for a new ${z.notes} key.`
       : `Let it go and ${v} moves to the next ${z.notes} key still held.`);
   }
 

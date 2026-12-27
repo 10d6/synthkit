@@ -3657,19 +3657,56 @@ TEST(multi_by_note_same_part) {
 
 TEST(multi_by_note_stay) {
   MultiRig r(3);
+  quickRelease(r);
   r.layout(3, bassPadLead(true));
   r.play(2000, {{0, on(48)}, {0, on(60)}, {0, on(64)}, {0, on(67)}});
   PLAYS(r, "48|60 64|67");
   r.play(4800, {{0, on(71)}});
-  PLAYS(r, "48|60 64|67 71");                                          // 67 ends where it started
+  PLAYS(r, "48|60 64 67|71");                                          // one note at a time: 67 joins the pad
+  CHECK(r.active(2) == 1);
   r.play(4800, {{0, off(71)}});
-  PLAYS(r, "48|60 64|67");
-  r.play(4800, {{0, off(67)}});
-  PLAYS(r, "48|60 64|");                                               // a held key doesn't take over…
+  PLAYS(r, "48|60 64 67|");                                            // a held key doesn't take over…
+  CHECK(r.active(2) == 0);
   r.play(4800, {{0, on(62)}});
-  PLAYS(r, "48|60 62 64|");                                            // …nor does a new one that isn't the highest
-  r.play(4800, {{0, on(65)}});
-  PLAYS(r, "48|60 62 64|65");
+  PLAYS(r, "48|60 62 64 67|");                                         // …nor does a new one that isn't the highest
+  r.play(4800, {{0, on(69)}});
+  PLAYS(r, "48|60 62 64 67|69");
+  r.play(4800, {{0, on(43)}});
+  PLAYS(r, "43|48 60 62 64 67|69");                                    // the bass too
+  CHECK(r.active(0) == 1);
+}
+
+TEST(multi_by_note_one_note_under_the_pedal) {
+  for (bool stay : {false, true}) {
+    MultiRig r(3);
+    quickRelease(r);
+    r.layout(3, bassPadLead(stay));
+    r.play(4800, {{0, CC{64, 1}}, {100, on(72)}, {2000, off(72)}});
+    CHECK(r.active(2) == 1);                                           // held by the pedal
+    r.play(4800, {{0, on(76)}, {2000, off(76)}});
+    CHECK(r.active(2) == 1);                                           // the next note ends it
+    r.play(4800, {{0, on(65)}, {2000, off(65)}});                      // lower, but the only key down
+    CHECK(r.active(2) == 1);
+    r.play(4800, {{0, on(65)}, {2000, off(65)}});                      // the same key again
+    CHECK(r.active(2) == 1);
+    r.play(4800, {{0, CC{64, 0}}});
+    CHECK(r.active(2) == 0);                                           // up: it ends
+    // Let go just before the pedal goes down, with others held: still one note.
+    r.play(4800, {{0, on(60)}, {0, on(67)}, {2000, off(67)}, {2400, CC{64, 1}}, {2800, off(60)}});
+    r.play(4800, {{0, on(70)}});
+    CHECK(r.active(2) == 1);
+    r.play(9600, {{0, off(70)}, {10, CC{64, 0}}});
+    CHECK(r.active(0) + r.active(1) + r.active(2) == 0);
+  }
+  // A legato lead strikes detached notes under the pedal, as it would on its own.
+  MultiRig r(3, R"(,"multi":true,"voiceModes":["poly","mono","legato"])");
+  quickRelease(r);
+  r.layout(3, bassPadLead());
+  r.m->part(2).params().set(r.m->part(2).params().find("voiceMode"), 2);
+  r.play(4800, {{0, CC{64, 1}}, {0, on(72)}, {2000, off(72)}, {3000, on(74)}});
+  CHECK(r.active(2) == 1);
+  r.play(9600, {{0, off(74)}, {10, CC{64, 0}}});
+  CHECK(r.active(2) == 0);
 }
 
 TEST(multi_by_note_a_chord_let_go_raggedly) {
@@ -3786,6 +3823,7 @@ TEST(multi_by_note_random_playing_always_ends) {
       r.play(t + 9600, ev);
       // Settled, pedal up: a zone that follows is on the outermost key.
       r.play(9600, {{0, CC{64, 0}}});
+      CHECK(r.active(2) <= 1 && r.active(0) <= 1);
       const std::string who = whoPlays(r, 3);
       if (!l.zones[2].stay) {
         int top = -1;

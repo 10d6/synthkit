@@ -336,7 +336,8 @@ struct Multi::Impl {
     bool keyswitch = false;
     ZoneNotes kind = ZoneNotes::All;
     int8_t zone = -1;       // the Highest, Lowest or Rest zone it came from; -1: none, or one that has changed since
-    bool ghost = false;     // its key is up, and its zone may be about to move to another
+    bool ghost = false;     // its key is up; its zone holds it until it moves, or the pedal lifts
+    bool kept = false;      // a ghost the sustain pedal holds
     bool drop = false;      // decide(): its zone has moved away
   };
   struct Key {
@@ -522,7 +523,7 @@ struct Multi::Impl {
         break;
       }
       default:
-        if (e.isCC(64)) pedalMoved(e.channel & 15, e.value >= 0.5f, sample);
+        if (e.isCC(64)) pedalMoved(e.channel & 15, e.value >= 0.85f, sample);   // fully down, half pedal or not (engine.cpp, pedalDepth)
         else if (e.isCC(120) || e.isCC(123)) channelOff(e.channel & 15, sample);
         for (int p = 0; p < rt->parts; ++p)
           if (rt->listens[static_cast<std::size_t>(p)] & (1u << (e.channel & 15))) push(p, e, sample);
@@ -531,7 +532,7 @@ struct Multi::Impl {
 
   void noteOn(const MidiEvent& e, int sample) {
     Key& k = key(e);
-    dropGhosts(k, sample);   // pressed again while its last note was waiting to move
+    dropGhosts(k, sample, true);   // pressed again while a zone still had its last note
     // The same key again while its routes are held: a real key can't go down
     // twice. Within kDoubledSec it's the same press arriving twice (a keyboard
     // the browser sees as two MIDI inputs): ignored. Later, its note-off never
@@ -664,14 +665,22 @@ struct Multi::Impl {
     if (k.fresh) flushChord(sample);   // let go before its chord was decided: a short note still plays
     const bool wasDown = k.down;
     k.down = false;
-    // The note a zone was following: with another key held for the zone to move
-    // to, it goes on for up to kMoveSec, so a chord let go a finger at a time
-    // ends on its own notes instead of running through what's left of it.
-    // Not under the pedal, which keeps the note itself.
-    if (wasDown && rt->byNote && !pedal[e.channel & 15])
+    keysChanged = true;
+    // The note a Highest or Lowest zone was playing. Under the pedal the zone
+    // keeps it, so its next note can end it: one note at a time, pedal or not.
+    // Else, with another key held for a following zone to move to, it goes on
+    // for up to kMoveSec, so a chord let go a finger at a time ends on its own
+    // notes instead of running through what's left of it.
+    if (wasDown && rt->byNote)
       for (int i = 0; i < k.count; ++i) {
         Route& r = k.r[static_cast<std::size_t>(i)];
-        if (r.zone < 0 || !follows(r.zone) || bestKey(r.zone) < 0) continue;
+        if (r.zone < 0 || !outer(r.kind)) continue;
+        if (pedal[e.channel & 15]) {
+          r.ghost = r.kept = true;
+          k.offVel = e.vel;
+          continue;
+        }
+        if (!follows(r.zone) || bestKey(r.zone) < 0) continue;
         r.ghost = true;
         k.offVel = e.vel;
         moveDue[static_cast<std::size_t>(r.zone)] = samples + static_cast<uint64_t>(std::max(sample, 0)) + static_cast<uint64_t>(kMoveSec * sr);
@@ -751,9 +760,12 @@ struct Multi::Impl {
       if (plays(k, z)) continue;
       if (!k.fresh && (z != moveZone || rz.z.stay || pedal[k.on.channel & 15])) continue;
       if (k.count >= kMaxRoutes) continue;
+      // Only the pedal had the last note: it ends first, as its key is up and
+      // a legato part should strike the new one.
+      for (uint16_t i : live)
+        endRoutes(keys[i], keys[i].on, keys[i].offVel, sample, true, [&](const Route& r) { return r.zone == z && r.kept; });
       addRoute(k, rz.z.part, zoneNote(rz.z, k.on, zoneGain(rz, k.on)), sample, rz.z.notes, z);
       k.took = true;
-      if (rz.z.stay) continue;
       for (uint16_t i : live) {
         Key& o = keys[i];
         if (&o == &k) continue;
@@ -795,13 +807,21 @@ struct Multi::Impl {
   }
 
   // A let-go note a zone was waiting to move from ends as its key-up would have.
-  void dropGhosts(Key& k, int sample) {
-    endRoutes(k, k.on, k.offVel, sample, false, [](const Route& r) { return r.ghost; });
+  void dropGhosts(Key& k, int sample, bool moved = false) {
+    endRoutes(k, k.on, k.offVel, sample, moved, [](const Route& r) { return r.ghost; });
   }
+  // (With the pedal down, it holds the note from here.)
   void endGhosts(int zone, int sample) {
     moveDue[static_cast<std::size_t>(zone)] = kNever;
-    for (uint16_t i : live)
-      endRoutes(keys[i], keys[i].on, keys[i].offVel, sample, false, [&](const Route& r) { return r.ghost && r.zone == zone; });
+    for (uint16_t i : live) {
+      Key& k = keys[i];
+      if (!pedal[i / 128]) {
+        endRoutes(k, k.on, k.offVel, sample, false, [&](const Route& r) { return r.ghost && r.zone == zone; });
+        continue;
+      }
+      for (int n = 0; n < k.count; ++n)
+        if (Route& r = k.r[static_cast<std::size_t>(n)]; r.ghost && r.zone == zone) r.kept = true;
+    }
   }
 
   // Everything due before `limit` (samples since prepare), in time order: a
@@ -825,20 +845,24 @@ struct Multi::Impl {
     }
   }
 
-  // The sustain pedal, as the zones that follow see it: while it's down they
-  // only go to new keys (it holds the note of a key let go). As it comes up,
-  // one whose key has gone moves to what's still held.
+  // The sustain pedal, as Highest and Lowest zones see it: while it's down
+  // they only go to new keys, and keep the note of a key let go. As it comes
+  // up, a following zone moves to what's still held; else that note ends.
   void pedalMoved(int channel, bool downNow, int sample) {
     bool& p = pedal[static_cast<std::size_t>(channel)];
     const bool lifted = p && !downNow;
     p = downNow;
     if (!lifted || !rt->byNote) return;
     for (int z = 0; z < rt->zoneCount; ++z) {
-      if (!follows(z) || moveDue[static_cast<std::size_t>(z)] != kNever) continue;
-      const int best = bestKey(z);
-      if (best >= 0 && !plays(keys[static_cast<std::size_t>(best)], z))
-        moveDue[static_cast<std::size_t>(z)] = samples + static_cast<uint64_t>(std::max(sample, 0)) + static_cast<uint64_t>(kMoveSec * sr);
+      if (!outer(rt->zones[static_cast<std::size_t>(z)].z.notes) || moveDue[static_cast<std::size_t>(z)] != kNever) continue;
+      const int best = follows(z) ? bestKey(z) : -1;
+      if (best < 0 || plays(keys[static_cast<std::size_t>(best)], z)) { endGhosts(z, sample); continue; }
+      for (uint16_t i : live)
+        for (int n = 0; n < keys[i].count; ++n)
+          if (Route& r = keys[i].r[static_cast<std::size_t>(n)]; r.zone == z) r.kept = false;   // from here it moves as from any key let go
+      moveDue[static_cast<std::size_t>(z)] = samples + static_cast<uint64_t>(std::max(sample, 0)) + static_cast<uint64_t>(kMoveSec * sr);
     }
+    pruneLive();
   }
 
   // All notes off, or all sound off, on a channel: its keys count as up, so one

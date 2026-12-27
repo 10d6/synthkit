@@ -1358,7 +1358,7 @@ every zone and plays every zone it falls in, so overlapping zones are layers.
 | `transpose` | 0 | semitones, applied to the note the part plays (±48) |
 | `gainDb` | 0 | level of the zone (−120…+12) |
 | `notes` | `All` | which of the keys held in it the zone plays: `All`, `Highest`, `Lowest` or `Rest` (*By note*, below) |
-| `stay` | false | `Highest` and `Lowest`: a note stays where it started, rather than the zone following the keys |
+| `stay` | false | `Highest` and `Lowest`: with its key let go, the zone waits for a new key, rather than moving to one still held |
 
 A part's **default zone**, where *Add voice* puts it, is its preset's
 `"zone"` (§5), else `synth.json`'s `defaultZone` (§2), else the whole
@@ -1386,19 +1386,24 @@ zone double its outer notes instead, like an organ's bass and melody couplers. A
 key on its own is both the highest and the lowest: the ranges decide (a bass up
 to B3 and a lead from C4 never play the same key).
 
-- **Following** (`stay` false): the zone moves to a key held already when that
-  becomes the highest (lowest). The part gets the new note's note-on, with the
+- **One note at a time.** A `Highest` or `Lowest` zone is monophonic, whatever
+  its part's voice mode: a new highest (lowest) key takes it, and the note it had
+  ends there, even if its key or the pedal still holds it. If that key is still
+  down, it joins the `Rest` zones. (The old note's release still rings, as
+  the patch has it. For one that's cut or glides, set the part's voice mode to
+  mono or legato.)
+- **Following** (`stay` false): when the zone's key is let go it moves to the
+  highest (lowest) one still held. The part gets the new note's note-on, with the
   velocity its key was played at, before the old one's note-off, so a mono or
   legato part goes between them as if they were played legato. When the zone's
   key is let go while others are held, its note goes on for up to 30 ms before
   the zone moves, so a chord let go a finger at a time ends on its own notes.
-- **Staying** (`stay` true): notes end where they started, when their keys are
-  let go, and only a new key can take the zone. For plucks and pianos, where
-  striking a held key again sounds like a wrong note. The part can hold several
-  notes at once.
-- **The pedal.** While the sustain pedal is down a following zone goes to new
-  keys only: the pedal holds the note of a key let go. When it comes up, the
-  zone moves to what's still held. The note-off of a note that moved has
+- **Staying** (`stay` true): when its key is let go the zone is silent until a
+  new key is the highest (lowest). For plucks and pianos, where striking a held
+  key again sounds like a wrong note.
+- **The pedal.** While the sustain pedal is down a zone goes to new keys only,
+  and holds the note of a key let go until its next one. When the pedal comes
+  up, a following zone moves to what's still held. The note-off of a note that moved has
   `MidiEvent::moved` set: its key is still down, but the note is over here, so
   the kit's voices, arpeggiator and sequencer don't let the pedal hold it. A
   synth that sounds in `processGlobal` with a pedal of its own does the same.

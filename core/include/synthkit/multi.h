@@ -27,7 +27,7 @@ constexpr int kMaxLinks = 64;   // synth.json's "links" (API.md §5b, Linked con
 constexpr float kBusWet = 0.25f;
 
 // Which of the keys held in a zone's ranges it plays (API.md §5b, By note):
-// every one; only the highest or the lowest; or the rest, those no Highest or
+// every one; only the highest or the lowest, one note at a time; or the rest, those no Highest or
 // Lowest zone is playing.
 enum class ZoneNotes : uint8_t { All = 0, Highest, Lowest, Rest };
 
@@ -50,9 +50,8 @@ struct Zone {
   int transpose = 0;                  // semitones, applied to the note the part plays
   float gainDb = 0;                   // on top of the fades (-120…+12)
   ZoneNotes notes = ZoneNotes::All;
-  // Highest and Lowest: false, the zone follows the keys: it moves to a held
-  // key when that becomes the highest (lowest). true, a note stays where it
-  // started until its key is let go, and only a new key can take the zone.
+  // Highest and Lowest, when the key they play is let go: false, the zone moves
+  // to the highest (lowest) key still held. true, it waits for a new key.
   bool stay = false;
 };
 

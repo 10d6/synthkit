@@ -249,7 +249,8 @@ curve, MIDI channel, transpose, gain). Arrow keys nudge the focused zone
   and its label, with what it plays, lies over every zone: click it to select a
   zone under another. **Held notes** (Highest and Lowest) is what happens when
   its key is let go: *Follow* moves to the next one still held; *Stay* waits
-  for a new key. **Chord wait** (shown while a zone goes by note; one for the
+  for a new key. Either way such a zone plays one note at a time, with the pedal
+  down too. **Chord wait** (shown while a zone goes by note; one for the
   whole sound) holds those zones back up to 50 ms so a chord is shared out once.
 - The keyswitch range shows on the map as a hatched band, and on the keyboard
   as tinted keys named by `keyswitches.names`.
