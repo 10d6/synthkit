@@ -1,0 +1,41 @@
+{
+  "format": "sk.multi",
+  "version": 1,
+  "synth": "sk-basic",
+  "name": "Bass, pad and lead",
+  "parts": [
+    {
+      "preset": "Bass/mono-bass"
+    },
+    {
+      "preset": "Pads/warm-pad",
+      "level": -4
+    },
+    {
+      "preset": "Plucks/pluck",
+      "level": -1
+    }
+  ],
+  "zones": [
+    {
+      "part": 0,
+      "key": [
+        0,
+        59
+      ],
+      "notes": "lowest"
+    },
+    {
+      "part": 1,
+      "notes": "rest"
+    },
+    {
+      "part": 2,
+      "key": [
+        60,
+        127
+      ],
+      "notes": "highest"
+    }
+  ]
+}

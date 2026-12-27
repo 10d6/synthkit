@@ -383,6 +383,12 @@ button, input, select { font: inherit; color: inherit; }
 /* Lit keys: the harder the note was played (--kv, 0…1), the stronger the colour. */
 .key-white.is-down { background: color-mix(in srgb, var(--accent) calc(12% + var(--kv, 0.8) * 30%), var(--key)); }
 .key-black.is-down { background: color-mix(in srgb, var(--accent) calc(45% + var(--kv, 0.8) * 55%), var(--key-black)); }
+/* In a sound of several voices: the voices playing the key (keyboard.js, showVoices). */
+.key.has-voices.is-down { background: var(--voices, color-mix(in srgb, var(--ink-soft) 45%, var(--key))); }
+.key-voices { position: absolute; bottom: 21px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; }
+.key-black .key-voices { bottom: 5px; }
+.key-voices i { width: 15px; height: 15px; border-radius: 50%; background: rgba(255, 255, 255, 0.72); color: #14181a; font: 700 10px/15px var(--font); text-align: center; }
+.key.has-voices.is-down .key-name { color: #14181a; }
 .kb-vel.is-live { color: var(--ink); }
 
 /* ---- pedals and knobs (controllers.js) ------------------------------- */
@@ -978,6 +984,14 @@ button, input, select { font: inherit; color: inherit; }
 .zrect { position: absolute; box-sizing: border-box; min-width: 3px; min-height: 3px; border: 2px solid var(--part); border-radius: 3px; background: color-mix(in srgb, var(--part) 26%, transparent); overflow: hidden; }
 .zrect.is-selected { background: color-mix(in srgb, var(--part) 42%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--part) 50%, transparent); z-index: 2; }
 .zrect-tag { position: absolute; left: 3px; right: 3px; top: 1px; font-size: 0.6875rem; font-weight: 700; color: var(--ink); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Zones that play only some of the keys held in them are striped, and their
+   labels lie over every zone, since such zones usually share their keys. */
+.zrect.is-highest, .zrect.is-lowest, .zrect.is-rest { --za: 13%; background: repeating-linear-gradient(var(--zd), color-mix(in srgb, var(--part) var(--za), transparent) 0 6px, color-mix(in srgb, var(--part) calc(var(--za) * 0.35), transparent) 6px 12px); }
+.zrect.is-highest { --zd: -45deg; }
+.zrect.is-lowest { --zd: 45deg; }
+.zrect.is-rest { --zd: 90deg; }
+.zrect.is-highest.is-selected, .zrect.is-lowest.is-selected, .zrect.is-rest.is-selected { --za: 42%; }
+.ztag { position: absolute; z-index: 3; padding: 1px 6px; border: 1px solid var(--part); border-radius: 4px; background: var(--field); font-size: 0.6875rem; font-weight: 700; line-height: 16px; color: var(--ink); white-space: nowrap; cursor: grab; }
 .zfade { position: absolute; pointer-events: none; }
 .zf-l { left: 0; top: 0; bottom: 0; width: var(--f); background: linear-gradient(to right, var(--field), transparent); }
 .zf-r { right: 0; top: 0; bottom: 0; width: var(--f); background: linear-gradient(to left, var(--field), transparent); }
@@ -988,6 +1002,10 @@ button, input, select { font: inherit; color: inherit; }
 .zchip.is-selected { border-color: var(--part); box-shadow: 0 0 0 1px var(--part); }
 .zswatch { width: 10px; height: 10px; border-radius: 50%; background: var(--part); }
 .zempty { font-size: 0.8125rem; color: var(--ink-soft); }
+.zwho { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 22px; margin-top: 12px; }
+.zwho[hidden] { display: none; }
+.zwho .seg { margin: 0; }
+.zwho-text { flex: 1 1 240px; min-height: 2.8em; margin: 0; align-self: center; font-size: 0.8125rem; line-height: 1.4; }
 .zform { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5em, 1fr)); gap: 8px 14px; margin-top: 12px; }
 .zform[hidden] { display: none; }
 .zf { display: flex; flex-direction: column; gap: 2px; font-size: 0.75rem; color: var(--ink-soft); }

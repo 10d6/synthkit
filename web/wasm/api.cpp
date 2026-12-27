@@ -34,6 +34,7 @@ std::vector<float> gClickL, gClickR;   // the metronome apart from the sound (sk
 bool gClickApart = false;
 float gStats[8] = {};
 float gPartPeaks[sk::kMaxParts] = {};
+uint8_t gKeyParts[128] = {};
 // Mod meters, sized once in sk_init so reading them on the audio thread doesn't allocate.
 std::vector<float> gMeters;
 std::size_t gMeterSources = 0, gMeterParams = 0;
@@ -313,6 +314,13 @@ SK_EXPORT(sk_stats) float* sk_stats() {
 SK_EXPORT(sk_part_peaks) float* sk_part_peaks() {
   if (gMulti) gMulti->takePartPeaks(gPartPeaks, sk::kMaxParts);
   return gPartPeaks;
+}
+
+// Which parts play each key that's down (Multi::keyParts), 128 bytes; zeros
+// without a multi.
+SK_EXPORT(sk_key_parts) uint8_t* sk_key_parts() {
+  if (gMulti) gMulti->keyParts(gKeyParts);
+  return gKeyParts;
 }
 
 SK_EXPORT(sk_get_mod) const char* sk_get_mod() { return ret(gEngine->modMatrix().dump(0)); }

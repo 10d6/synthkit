@@ -237,7 +237,20 @@ curve, MIDI channel, transpose, gain). Arrow keys nudge the focused zone
 
 - *Set up…* arranges the voices as layers (each over its default zone), a
   split, velocity layers or one MIDI channel each, in one undoable step; a
-  split never cuts inside the keyswitches.
+  split never cuts inside the keyswitches. Under a line, the *By note* ones:
+  with three voices or more, *bass, pad and lead* (voice 1 the lowest note,
+  the last voice the highest, those between the rest) and *doubled bass and
+  lead* (those between play every note); with two, *bass and chords*, *chords
+  and lead* and *doubled lead*. The bass plays up to B3 and the lead from C4,
+  so a note on its own goes to one of them.
+- **Notes** is which of the keys held in the zone it plays: *All*, the
+  *Highest*, the *Lowest*, or the *Rest* (those no Highest or Lowest zone is
+  playing); a line beside it says so in words. Such a zone is striped on the map
+  and its label, with what it plays, lies over every zone: click it to select a
+  zone under another. **Held notes** (Highest and Lowest) is what happens when
+  its key is let go: *Follow* moves to the next one still held; *Stay* waits
+  for a new key. **Chord wait** (shown while a zone goes by note; one for the
+  whole sound) holds those zones back up to 50 ms so a chord is shared out once.
 - The keyswitch range shows on the map as a hatched band, and on the keyboard
   as tinted keys named by `keyswitches.names`.
 - A zone is always selected: at first the zone of the voice last edited (its
@@ -354,6 +367,10 @@ not part of any sound (§13). For now: *Warn before leaving unsaved changes*
 (on by default).
 
 ## 8. The keyboard, wheels, pedals and knobs
+
+In a sound of several voices, a key that's down has the colours and numbers of
+the voices playing it, side by side when there are several, and is grey when no
+voice does.
 
 The on-screen keyboard has pitch bend and mod wheel (drag them, or scroll over
 the mod wheel as over a knob; Shift for fine steps) and a **Controls** row for

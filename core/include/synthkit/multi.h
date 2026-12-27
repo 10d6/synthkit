@@ -26,6 +26,11 @@ constexpr int kMaxLinks = 64;   // synth.json's "links" (API.md §5b, Linked con
 // sound for sustained notes at full send), with headroom up to +6 dB.
 constexpr float kBusWet = 0.25f;
 
+// Which of the keys held in a zone's ranges it plays (API.md §5b, By note):
+// every one; only the highest or the lowest; or the rest, those no Highest or
+// Lowest zone is playing.
+enum class ZoneNotes : uint8_t { All = 0, Highest, Lowest, Rest };
+
 // One rule: notes inside these ranges play `part`. Like an SFZ region or an
 // Ableton rack zone: ranges are inclusive, and a note can match several zones
 // (layers) or none.
@@ -44,6 +49,11 @@ struct Zone {
   int channel = -1;                   // only this input MIDI channel (0…15); -1 = any
   int transpose = 0;                  // semitones, applied to the note the part plays
   float gainDb = 0;                   // on top of the fades (-120…+12)
+  ZoneNotes notes = ZoneNotes::All;
+  // Highest and Lowest: false, the zone follows the keys: it moves to a held
+  // key when that becomes the highest (lowest). true, a note stays where it
+  // started until its key is let go, and only a new key can take the zone.
+  bool stay = false;
 };
 
 // A part's level, pan, transpose and scale are its patch's (master, sk.pan,
@@ -137,6 +147,10 @@ struct MultiLayout {
   MasterEqSettings eq;
   MasterSettings master;
   LinkSettings links;
+  // How long Highest, Lowest and Rest zones wait after a key for the rest of
+  // its chord before deciding who plays what (0 … 50 ms). 0: at once, and
+  // notes move as the chord arrives.
+  float chordWaitMs = 0;
 };
 
 // What a part playing in the bus is told about it (GlobalContext::bus()).
@@ -223,6 +237,12 @@ class Multi {
   // for a page's per-part meters. Fills `count` values (parts past the ones
   // in use read 0); any thread but the audio thread.
   void takePartPeaks(float* peaks, int count);
+
+  // Which parts are playing each key that's down (bit p: part p), by the key
+  // played, all channels together: for a page's keyboard. Fills 128 values; 0
+  // for a key that's up, plays nothing or is a keyswitch. As of the last
+  // block; any thread.
+  void keyParts(uint8_t* out) const;
 
   // Diagnostics (API.md §10a), any thread but the audio thread:
   // {"router": {represses, doubled, events}, "parts": [{"part": i,

@@ -25,6 +25,7 @@ struct MidiEvent {
   int8_t arpLane = -1;  // the sequencer's lane (one per key) for its notes; -1 otherwise
   bool input = false;   // came in from outside (host, page, MIDI keyboard): set by the kit, kept by ctx.out(e)
   bool keyswitch = false;  // a key in synth.json's "keyswitches" range (API.md §4): untransposed, unzoned, not arpeggiated
+  bool moved = false;   // a note-off for a note that moved to another part of a multi, its key still down (API.md §5b): the pedals don't hold it
 
   // The note's exact pitch, as a fractional MIDI note: `note` tuned by the
   // patch's or multi's scale (API.md §4c). The kit fills it in for events in

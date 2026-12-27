@@ -24,6 +24,7 @@ class Keyboard {
     this.pointers = new Map();     // pointerId -> note
     this.typed = new Map();        // key code -> note
     this.keys = new Map();         // note -> element
+    this.voicesOf = new Map();     // key down -> bits of the voices playing it (showVoices)
     this.lit = new Map();          // note -> count of presses from the page (mouse, typing, a page's noteOn)
     this.midiLit = new Set();      // "channel:note" held on a MIDI controller (a set: repeated note-ons don't stack)
     this.vel = new Map();          // note -> velocity it was last played with (for the key's colour)
@@ -176,9 +177,9 @@ class Keyboard {
         if (n % 12 === 0) k.append(h("span", { class: "key-name", text: skNoteName(n) }));
         wi++;
       }
-      if (this.isLit(n)) { k.classList.add("is-down"); k.style.setProperty("--kv", ((this.vel.get(n) || 100) / 127).toFixed(2)); }
       this.keysEl.append(k);
       this.keys.set(n, k);
+      if (this.isLit(n)) this.refresh(n);
     }
     this.range.textContent = `${skNoteName(low)} – ${skNoteName(high)}`;
     this.showScale();
@@ -348,6 +349,34 @@ class Keyboard {
     const lit = this.isLit(n);
     k.classList.toggle("is-down", lit);
     if (lit) k.style.setProperty("--kv", ((this.vel.get(n) || 100) / 127).toFixed(2));
+    this.paintVoices(n, k, lit);
+  }
+
+  // In a sound of several voices, a lit key has the colours and numbers of the
+  // voices playing it (grey: none). flat: the meter's [key, voice bits, …].
+  showVoices(flat) {
+    const now = new Map();
+    for (let i = 0; i + 1 < (flat || []).length; i += 2) now.set(flat[i], flat[i + 1]);
+    const was = this.voicesOf;
+    this.voicesOf = now;
+    for (const n of new Set([...was.keys(), ...now.keys()]))
+      if (was.get(n) !== now.get(n)) this.refresh(n);
+  }
+  paintVoices(n, k, lit) {
+    const several = lit && !k.classList.contains("is-keyswitch") && this.app.sound && !this.app.sound.isSingle && this.app.model.layout().parts.length > 1;
+    const bits = several ? this.voicesOf.get(n) || 0 : 0;
+    const voices = [0, 1, 2, 3, 4, 5, 6, 7].filter((p) => (bits >> p) & 1);
+    const key = several ? voices.join() : "";
+    k.classList.toggle("has-voices", !!several);
+    if (k.dataset.voices === key) return;
+    k.dataset.voices = key;
+    const old = k.querySelector(".key-voices");
+    if (old) old.remove();
+    k.style.removeProperty("--voices");
+    if (!voices.length) return;
+    const w = 100 / voices.length;
+    k.style.setProperty("--voices", `linear-gradient(90deg, ${voices.map((p, i) => `${skPartColor(p)} ${i * w}% ${(i + 1) * w}%`).join(", ")})`);
+    k.append(h("span", { class: "key-voices", "aria-hidden": "true" }, ...voices.map((p) => h("i", { text: String(p + 1) }))));
   }
   // All notes off: let go of everything held on the page and clear the lights.
   clearLights() {
@@ -355,7 +384,7 @@ class Keyboard {
     this.pointers.clear();
     this.lit.clear();
     this.midiLit.clear();
-    for (const k of this.keys.values()) k.classList.remove("is-down");
+    for (const n of this.keys.keys()) this.refresh(n);
     this.controllers.reset();
   }
 }

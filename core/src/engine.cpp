@@ -2043,7 +2043,7 @@ struct Core {
         return;
       }
       for (auto& s : slots)
-        if (s.state == VoicePool::State::Held && s.serial == oldest) { s.relVel = rv; releaseSlot(s, e.arp); }
+        if (s.state == VoicePool::State::Held && s.serial == oldest) { s.relVel = rv; releaseSlot(s, e.arp || e.moved); }
       return;
     }
     removeHeld(e.note);
@@ -2062,7 +2062,7 @@ struct Core {
       monoTransition(back, vel, e.channel, tune(b, serial), serial, mode == Legato, e.arp, e.arpLane, gain, e.sample);
       return;
     }
-    for (auto& s : slots) if (s.mono && s.state == VoicePool::State::Held) { s.relVel = rv; releaseSlot(s, e.arp); }
+    for (auto& s : slots) if (s.mono && s.state == VoicePool::State::Held) { s.relVel = rv; releaseSlot(s, e.arp || e.moved); }
   }
 };
 

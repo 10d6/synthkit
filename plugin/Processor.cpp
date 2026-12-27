@@ -809,7 +809,10 @@ MeterSnapshot Processor::meters() {
   m.voices = stats.activeVoices;
   m.limiterDb = stats.limiterReductionDb;
   m.clip = stats.peakBeforeLimiterDb > 0;
-  if (multi_) multi_->takePartPeaks(m.parts.data(), sk::kMaxParts);
+  if (multi_) {
+    multi_->takePartPeaks(m.parts.data(), sk::kMaxParts);
+    multi_->keyParts(m.keys.data());
+  }
   m.peak = peak_.exchange(0);
   m.beat = beat_.load();
   m.bpm = bpm_.load();

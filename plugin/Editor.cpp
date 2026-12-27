@@ -443,12 +443,16 @@ class WebEditor : public juce::AudioProcessorEditor, private juce::Timer {
 
     juce::Array<juce::var> parts;
     for (float p : mtr.parts) parts.add(std::round(p * 10000.f) / 10000.f);
+    juce::Array<juce::var> keys;   // [key, bits, …], as the browser's
+    for (int n = 0; n < 128; ++n)
+      if (const int bits = mtr.keys[static_cast<std::size_t>(n)]) { keys.add(n); keys.add(bits); }
     send(obj({{"t", "meter"},
               {"voices", mtr.voices},
               {"limiterDb", mtr.limiterDb},
               {"peak", mtr.peak},
               {"clip", mtr.clip},
               {"parts", parts},
+              {"keys", keys},
               {"beat", mtr.beat},
               {"playing", mtr.playing},
               {"bpm", mtr.bpm},
