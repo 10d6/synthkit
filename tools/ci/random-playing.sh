@@ -10,6 +10,7 @@ stress $basic 60 delay.mix=0
 stress $basic 60 --mode overlap delay.mix=0
 stress $basic 40 --multi examples/basic/multis/bass-and-pad.json delay.mix=0
 stress $basic 40 --mode overlap --multi examples/basic/multis/pluck-and-pad-by-velocity.json delay.mix=0
+stress $basic 40 --mode overlap --multi examples/basic/multis/bass-pad-and-lead.json delay.mix=0
 # Echo: its notes end too (the tail is long enough for the last repeats).
 stress $basic 40 --mode overlap delay.mix=0 sk.echo=6 sk.echoRepeats=4 sk.echoDry=1 sk.echoClimb=1 sk.interval=2 --tail 6
 stress $basic 40 --multi examples/basic/tests/multis/pluck-echo-a-fifth-up.json --tail 6

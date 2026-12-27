@@ -123,6 +123,7 @@ struct MeterSnapshot {
   float limiterDb = 0, peak = 0;
   bool clip = false;                       // the mix went over 0 dBFS before the limiter
   std::array<float, sk::kMaxParts> parts{};   // each part's peak (a multi's voices)
+  std::array<uint8_t, 128> keys{};           // the voices playing each key that's down (Multi::keyParts)
   double beat = 0, bpm = 120;
   bool playing = false;
   int num = 4, den = 4;

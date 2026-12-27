@@ -109,7 +109,7 @@ async function main() {
   check(!rs.multi && rs.mode === "single" && rs.tabs === 0 && await ev(() => !document.querySelector(".add-voice") || document.querySelector(".add-voice").offsetParent === null) &&
     await ev(() => !!document.querySelector(".rack .sound-body .panels")),
     "a single voice: its tab and the synth's panels, no voice tabs or Add voice", rs);
-  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 6, "factory multis are embedded in the page");
+  check(await ev(() => window.synthkit.app.sound.factoryMultis.length) === 7, "factory multis are embedded in the page");
   check(await ev(() => !!document.querySelector("header.top .sound-menu .sound") && !!document.querySelector("header.top .sound-menu .undo") &&
     !document.querySelector(".rack .sound") && !document.querySelector(".rack .undo")),
     "the sound menu and undo are in the page's header, beside the synth's name");
@@ -596,6 +596,32 @@ async function main() {
   check(lay.zones.length === 2 && lay.zones[0].velFade && lay.zones[0].velFade[1] > 0 && lay.zones[1].velFade[0] > 0, "Set up → velocity layers crossfades two parts", lay.zones);
   await ev(() => window.synthkit.model.history.undo());
   check((await ev(() => window.synthkit.model.layout())).zones[0].velFade === undefined, "a set-up is one undo step");
+
+  // Zones that go by note (API.md §5b): Set up…, the zone's own controls, the labels and undo.
+  {
+    const layNow = () => ev(() => window.synthkit.model.layout());
+    const was = JSON.stringify(await layNow()), depth = await ev(() => window.synthkit.model.history.undoStack.length);
+    check(await ev(() => document.querySelector('.zwho [aria-label="Held notes"]').closest(".zf").hidden && document.querySelector('[aria-label="Chord wait"]').closest(".zf").hidden),
+      "a zone that plays every key shows no Held notes or Chord wait");
+    await page.click(".zones-bar .btn-quiet:has-text('Set up')");
+    await page.click(".menu-item:has-text('chords and lead')");
+    lay = await layNow();
+    check(lay.zones.length === 2 && lay.zones[0].notes === "rest" && lay.zones[1].notes === "highest" && lay.zones[1].key[0] === 60, "Set up → By note: chords and lead", lay.zones);
+    await page.click('.ztag[data-zone="0"]');
+    check(await ev(() => document.querySelector('.zrect[data-zone="0"]').classList.contains("is-selected")), "a zone's label selects it, under another zone or not");
+    await page.click('.zwho [role="radio"][data-value="lowest"]');
+    await page.click('.zwho [role="radio"][data-value="stay"]');
+    await page.selectOption('[aria-label="Chord wait"]', "20");
+    lay = await layNow();
+    check(lay.zones[0].notes === "lowest" && lay.zones[0].held === "stay" && lay.chordWait === 20, "Notes, Held notes and Chord wait set the layout", lay);
+    check((await ev(() => document.querySelector(".zwho-text").textContent)).includes("only the lowest key"), "the zone says what it plays");
+    await page.screenshot({ path: path.join(outDir, "multi-by-note.png"), fullPage: true });
+    await page.click('.zwho [role="radio"][data-value="all"]');
+    lay = await layNow();
+    check(lay.zones[0].notes === undefined && lay.zones[0].held === undefined, "back to All leaves nothing behind", lay.zones[0]);
+    await ev((d) => { const u = window.synthkit.model.history; while (u.undoStack.length > d) u.undo(); }, depth);
+    check(JSON.stringify(await layNow()) === was, "undo takes it all back", await layNow());
+  }
   // Unpinning: it floats again, until a click elsewhere.
   await page.click(".pop-layers .pop-pin");
   pp = await pops();
@@ -1127,6 +1153,24 @@ async function main() {
     check(Math.abs(s1.rate[0] - pluckRate) < 1e-4 && s1.rate[0] !== s1.rate[1], "with Link off, a new voice keeps its preset's values", { rate: s1.rate, pluckRate });
     await ev(() => { const m = window.synthkit.model; m.history.undo(); m.history.undo(); });
     check((await st()).links.on, "undo turns Link back on");
+  }
+
+  // The keyboard shows which voice plays each key (live, through the worklet's meters).
+  {
+    await ev(() => { const s = window.synthkit.app.sound; s.load(s.factoryMultis.find((m) => m.name === "Bass, pad and lead")); });
+    await page.evaluate(() => { for (const n of [43, 55, 60, 64, 67]) window.synthkit.app.noteOn(n, 100); });
+    const voices = () => ev(() => Object.fromEntries([...document.querySelectorAll(".key.is-down")].map((k) => [k.dataset.note, [...k.querySelectorAll(".key-voices i")].map((i) => i.textContent).join("+")])));
+    await page.waitForTimeout(500);
+    let v = await voices();
+    check(v[43] === "1" && v[55] === "2" && v[60] === "2" && v[64] === "2" && v[67] === "3", "the keyboard shows the bass on the lowest key, the lead on the highest, the pad between", v);
+    await page.screenshot({ path: path.join(outDir, "multi-by-note-keys.png"), fullPage: true });
+    await page.evaluate(() => window.synthkit.app.noteOff(67));
+    await page.waitForTimeout(400);
+    v = await voices();
+    check(v[64] === "3" && v[67] === undefined, "let the top key go and the lead moves to the next", v);
+    await page.evaluate(() => { for (const n of [43, 55, 60, 64]) window.synthkit.app.noteOff(n); });
+    await page.waitForTimeout(200);
+    check(Object.keys(await voices()).length === 0 && await ev(() => !document.querySelector(".key-voices")), "and the keys are plain again when they're up");
   }
 
   // A multi scenario (the render tool's format) through the worklet, written

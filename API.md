@@ -664,7 +664,7 @@ void processEvents(EventContext& ctx) override {
 | `ctx.bus()` | a multi's shared effects bus, as this part sees it (§5b) |
 | `ctx.diag(finding, note, value, channel)` | logs a finding of the synth's own into its diagnostics report (§10a) |
 
-Events are `MidiEvent`s (`type`, `note`, `vel`, `gain` (§5b), `cc`, `value`, `channel`,
+Events are `MidiEvent`s (`type`, `note`, `vel`, `gain` and `moved` (§5b), `cc`, `value`, `channel`,
 `sample`, `beat`, `tag`, `arp` and `arpLane` (§4b), `input`, `keyswitch` (§4), plus `isNoteOn()`, `isNoteOff()`, `isCC(n)`). Build
 them with `NoteOn{note, vel, ch}`, `NoteOff{note, ch}`, `CC{number, value, ch}`.
 `input` is true for an event that came in from outside (the host, the page, a
@@ -1357,6 +1357,8 @@ every zone and plays every zone it falls in, so overlapping zones are layers.
 | `channel` | −1 | only this input MIDI channel (0…15); −1 is any |
 | `transpose` | 0 | semitones, applied to the note the part plays (±48) |
 | `gainDb` | 0 | level of the zone (−120…+12) |
+| `notes` | `All` | which of the keys held in it the zone plays: `All`, `Highest`, `Lowest` or `Rest` (*By note*, below) |
+| `stay` | false | `Highest` and `Lowest`: with its key let go, the zone waits for a new key, rather than moving to one still held |
 
 A part's **default zone**, where *Add voice* puts it, is its preset's
 `"zone"` (§5), else `synth.json`'s `defaultZone` (§2), else the whole
@@ -1373,6 +1375,51 @@ product of its key fade, velocity fade and `gainDb`, and it multiplies the
 note's `MidiEvent::gain` (below); a zone under −80 dB doesn't play at all.
 Velocity layers are the same thing on the velocity axis: `[1, 90]` with
 `velFadeOut` 30 under `[60, 127]` with `velFadeIn` 30.
+
+**By note.** A zone usually plays every key in its ranges. One with
+`notes` (`sk::ZoneNotes`) goes by the other keys held as well: `Highest` and
+`Lowest` play only the highest or lowest key down **within the zone's own
+ranges**, and `Rest` plays the keys down in its ranges that no `Highest` or
+`Lowest` zone is playing. So *lowest* on a bass, *rest* on a pad and *highest*
+on a lead share a chord out between them; the outer two over a plain (`All`)
+zone double its outer notes instead, like an organ's bass and melody couplers. A
+key on its own is both the highest and the lowest: the ranges decide (a bass up
+to B3 and a lead from C4 never play the same key).
+
+- **One note at a time.** A `Highest` or `Lowest` zone is monophonic, whatever
+  its part's voice mode: a new highest (lowest) key takes it, and the note it had
+  ends there, even if its key or the pedal still holds it. If that key is still
+  down, it joins the `Rest` zones. (The old note's release still rings, as
+  the patch has it. For one that's cut or glides, set the part's voice mode to
+  mono or legato.)
+- **Following** (`stay` false): when the zone's key is let go it moves to the
+  highest (lowest) one still held. The part gets the new note's note-on, with the
+  velocity its key was played at, before the old one's note-off, so a mono or
+  legato part goes between them as if they were played legato. When the zone's
+  key is let go while others are held, its note goes on for up to 30 ms before
+  the zone moves, so a chord let go a finger at a time ends on its own notes.
+- **Staying** (`stay` true): when its key is let go the zone is silent until a
+  new key is the highest (lowest). For plucks and pianos, where striking a held
+  key again sounds like a wrong note.
+- **The pedal.** While the sustain pedal is down a zone goes to new keys only,
+  and holds the note of a key let go until its next one. When the pedal comes
+  up, a following zone moves to what's still held. The note-off of a note that moved has
+  `MidiEvent::moved` set: its key is still down, but the note is over here, so
+  the kit's voices, arpeggiator and sequencer don't let the pedal hold it. A
+  synth that sounds in `processGlobal` with a pedal of its own does the same.
+- **Chords.** Keys at the same sample are decided together. A chord played by
+  hand arrives over some milliseconds, and by default (`MultiLayout::chordWaitMs`
+  0) each key sounds at once and notes move as the rest arrive. With a wait
+  (up to 50 ms) the zones that go by note decide once, that long after
+  its first key: later, but with no notes on the way. `All` zones never wait. A
+  key let go before then is decided at once, so a short note still plays.
+- Two zones of one part can both want a key (*highest* and *lowest* on one
+  voice): it plays once. All notes off (CC 120, 123) frees the zones of its
+  channel's keys.
+
+`multi->keyParts(out)` gives the parts playing each key that's down (128
+values, bit *p* for part *p*), for a keyboard to show; the page's meter
+message has them as `keys` (`[key, bits, …]`).
 
 **Notes follow their note-on.** Each note-on is remembered with the parts and
 notes it started, and its note-off goes to the same ones, whatever the zones,
@@ -1590,8 +1637,10 @@ take the defaults above.
   end of it.
 - **`zones`**: the table above as `part`, `key` and `vel` (`[lo, hi]`),
   `keyFade` and `velFade` (`[in, out]`), `curve` (`"linear"`, else equal
-  power), `channel`, `transpose` and `gain` (dB). A multi with no `zones`
+  power), `channel`, `transpose` and `gain` (dB); `notes` (`"highest"`,
+  `"lowest"` or `"rest"`; left out for all) and `"held": "stay"` for `stay`. A multi with no `zones`
   plays every part from every key.
+- **`chordWait`** (ms, left out at 0), beside `zones`: `chordWaitMs`.
 - **`bus`** (left out at its defaults): `space` is a space's name
   (`kReverbSpaces[i].name`; an unknown one warns and plays the Hall).
 - **`eq`** (left out while it's off at its defaults): slopes in dB/oct (12, 24
@@ -2342,7 +2391,7 @@ export function mount(sk, root) {
   | `send(id, ...values)`, `sendTo(part, id, ...values)`, `onMessage(id, fn, opts?)` | messages (§9b; in a multi, `sendTo` and `{ parts: "all" }` reach other parts) |
   | `arpGenerate(settings)` | a generated arpeggiator or sequencer pattern (§4b) |
   | `onMeter(sourceId, fn)` | a mod source's value, ~30 times a second, whether or not anything is playing (a synth's own source makes a good gauge) |
-  | `onMeters(fn)` | every meter frame (`voices`, `peak`, `clip`, `parts` (each voice's peak, §5b), `beat`, `playing`, `bpm`, `scope` (the last 1024 samples of the output), `sampleRate`, …) |
+  | `onMeters(fn)` | every meter frame (`voices`, `peak`, `clip`, `parts` (each voice's peak, §5b), `keys` (the voices playing each key, §5b), `beat`, `playing`, `bpm`, `scope` (the last 1024 samples of the output), `sampleRate`, …) |
   | `noteOn(n, vel)`, `noteOff(n, vel?)` (key-up velocity, default 64), `midi(bytes)`, `allNotesOff()`, `panic()` | playing (`allNotesOff()` and `panic()` also let go of keys held on the on-screen keyboard) |
   | `onMidi(fn)` | listen to Web MIDI input: `fn(bytes)` sees every message, and the synth still gets it |
   | `takeMidi(fn)` | take Web MIDI messages: when `fn(bytes)` returns `true`, the synth doesn't get that one (a page's own MIDI Learn, say). Anything else goes on |

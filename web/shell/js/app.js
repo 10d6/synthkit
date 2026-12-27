@@ -530,6 +530,7 @@ class App {
   meter(mtr) {
     if (this.host) this.followHost(mtr);
     if (this.rack) this.rack.meter(mtr);
+    if (this.keyboard) this.keyboard.showVoices(mtr.keys);
     if (this.spectrum) this.spectrum.meter(mtr);
     for (const fn of this.meterTaps || []) { try { fn(mtr); } catch (err) { console.error(err); } }
     this.modMeters.update(mtr.mod, mtr.voices > 0);

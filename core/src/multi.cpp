@@ -34,6 +34,8 @@ struct Rt {
   struct Z { Zone z; float gain = 1; };
   int parts = 1;
   int zoneCount = 0;
+  bool byNote = false;              // a zone plays only some of its keys (ZoneNotes)
+  uint64_t chordWait = 0;           // samples
   std::array<Z, kMaxZones> zones{};
   std::array<float, kMaxParts> gainL{}, gainR{};
   std::array<uint32_t, kMaxParts> listens{};   // input channels (bit n) whose CCs, bend and pressure reach the part
@@ -110,8 +112,10 @@ MasterEqSettings eqFromJson(const Json& j, std::vector<std::string>& bad) {
 
 float sendGain(float db) { return db <= -120.f ? 0.f : dsp::dbToGain(db); }
 
-Rt makeRt(const MultiLayout& l) {
+Rt makeRt(const MultiLayout& l, double sr) {
   Rt rt;
+  rt.chordWait = static_cast<uint64_t>(std::lround(l.chordWaitMs * 0.001 * sr));
+  for (const Zone& z : l.zones) rt.byNote |= z.notes != ZoneNotes::All;
   rt.parts = l.parts;
   rt.zoneCount = static_cast<int>(l.zones.size());
   for (int i = 0; i < rt.zoneCount; ++i) {
@@ -326,8 +330,27 @@ float zoneFade(int pos, int lo, int hi, int in, int out, bool linear) {
 // ============================================================== Impl
 
 struct Multi::Impl {
-  struct Route { uint8_t part = 0, note = 0; uint32_t serial = 0; bool keyswitch = false; };
-  struct Key { uint8_t count = 0; uint64_t lastPress = 0; std::array<Route, kMaxRoutes> r{}; };
+  struct Route {
+    uint8_t part = 0, note = 0;
+    uint32_t serial = 0;
+    bool keyswitch = false;
+    ZoneNotes kind = ZoneNotes::All;
+    int8_t zone = -1;       // the Highest, Lowest or Rest zone it came from; -1: none, or one that has changed since
+    bool ghost = false;     // its key is up; its zone holds it until it moves, or the pedal lifts
+    bool kept = false;      // a ghost the sustain pedal holds
+    bool drop = false;      // decide(): its zone has moved away
+  };
+  struct Key {
+    uint8_t count = 0;
+    bool down = false, live = false;
+    bool fresh = false;               // new, and the zones that go by note haven't decided yet
+    bool lost = false, took = false;  // decide()
+    float offVel = 0;
+    uint32_t serial = 0;
+    uint64_t lastPress = 0;
+    MidiEvent on;                     // its note-on, for a zone that moves to it later
+    std::array<Route, kMaxRoutes> r{};
+  };
 
   std::vector<std::unique_ptr<Engine>> engines;
   SynthInfo info;
@@ -353,6 +376,17 @@ struct Multi::Impl {
   std::vector<uint8_t> held = std::vector<uint8_t>(kMaxParts * 16 * 128);
   uint8_t& heldOf(int part, int channel, int note) { return held[static_cast<std::size_t>((part * 16 + (channel & 15)) * 128 + (note & 127))]; }
   uint32_t serial = 0;
+  // Zones that go by note: the keys down or still routed (indexes into keys),
+  // when the chord arriving is decided and when each zone may move to a key
+  // held already (samples since prepare), and the sustain pedal per channel.
+  static constexpr uint64_t kNever = UINT64_MAX;
+  std::vector<uint16_t> live;
+  uint64_t chordDue = kNever;
+  std::array<uint64_t, kMaxZones> moveDue = [] { std::array<uint64_t, kMaxZones> a; a.fill(kNever); return a; }();
+  std::array<bool, 16> pedal{};
+  static constexpr double kMoveSec = 0.03;
+  bool keysChanged = false;
+  std::array<std::atomic<uint8_t>, 128> keyMask{};   // keyParts()
   std::array<std::vector<MidiEvent>, kMaxParts> events;
   std::array<int, kMaxParts> drain{};
   std::array<float, kMaxParts> prevL{}, prevR{};
@@ -427,7 +461,7 @@ struct Multi::Impl {
   }
 
   void publish() {
-    slots[static_cast<std::size_t>(back)] = makeRt(layout);
+    slots[static_cast<std::size_t>(back)] = makeRt(layout, sr);
     int old = mid.exchange(back | 8, std::memory_order_acq_rel);
     back = old & 7;
   }
@@ -437,9 +471,11 @@ struct Multi::Impl {
     if (mid.load(std::memory_order_relaxed) & 8) {
       int old = mid.exchange(front, std::memory_order_acq_rel);
       const int before = rt->parts;
+      beforeLayout();
       front = old & 7;
       rt = &slots[static_cast<std::size_t>(front)];
       for (int p = rt->parts; p < before; ++p) retire(p);
+      afterLayout();
     }
   }
 
@@ -454,6 +490,7 @@ struct Multi::Impl {
         if (k.r[static_cast<std::size_t>(i)].part != p) k.r[static_cast<std::size_t>(w++)] = k.r[static_cast<std::size_t>(i)];
       k.count = static_cast<uint8_t>(w);
     }
+    keysChanged = true;
   }
 
   void push(int part, MidiEvent e, int sample) {
@@ -486,14 +523,16 @@ struct Multi::Impl {
         break;
       }
       default:
+        if (e.isCC(64)) pedalMoved(e.channel & 15, e.value >= 0.85f, sample);   // fully down, half pedal or not (engine.cpp, pedalDepth)
+        else if (e.isCC(120) || e.isCC(123)) channelOff(e.channel & 15, sample);
         for (int p = 0; p < rt->parts; ++p)
           if (rt->listens[static_cast<std::size_t>(p)] & (1u << (e.channel & 15))) push(p, e, sample);
     }
   }
 
   void noteOn(const MidiEvent& e, int sample) {
-    const int vel = std::clamp(static_cast<int>(std::lround(e.vel * 127.f)), 1, 127);
     Key& k = key(e);
+    dropGhosts(k, sample, true);   // pressed again while a zone still had its last note
     // The same key again while its routes are held: a real key can't go down
     // twice. Within kDoubledSec it's the same press arriving twice (a keyboard
     // the browser sees as two MIDI inputs): ignored. Later, its note-off never
@@ -502,7 +541,7 @@ struct Multi::Impl {
     // release that does come: a stuck note that pressing the key again can't
     // clear.) Two different keys a scale sends to one note still count twice.
     const uint64_t at = samples + static_cast<uint64_t>(std::max(sample, 0));
-    if (k.count > 0) {
+    if (k.count > 0 || k.fresh) {
       if (static_cast<double>(at - k.lastPress) < kDoubledSec * sr) {
         nDoubled.fetch_add(1, std::memory_order_relaxed);
         log.record(detail::LogKind::Doubled, e.channel, e.note, e.vel, at);
@@ -510,55 +549,148 @@ struct Multi::Impl {
       }
       nRepress.fetch_add(1, std::memory_order_relaxed);
       log.record(detail::LogKind::Repress, e.channel, e.note, e.vel, at);
+      if (k.fresh) flushChord(sample);
       release(k, e, sample, false);
     }
     k.lastPress = at;
-    ++serial;
-    // A route: the part plays `o`; its note-off will follow the note-on there.
-    auto addRoute = [&](int part, const MidiEvent& o) {
-      if (o.keyswitch) {
-        // Not counted with the notes held on the part: the engine doesn't
-        // transpose a keyswitch, so it's never the same note as a key a zone
-        // moved onto that number. (A switch pressed again is a re-press, above.)
-        push(part, o, sample);
-        k.r[k.count++] = Route{static_cast<uint8_t>(part), static_cast<uint8_t>(o.note), serial, true};
-        return;
+    k.serial = ++serial;
+    k.on = e;
+    addLive(k, e);
+    // A keyswitch skips the zones: every part listening on its channel gets
+    // it as it is (as CCs do), at full level.
+    if (e.keyswitch) {
+      for (int p = 0; p < rt->parts && k.count < kMaxRoutes; ++p)
+        if (rt->listens[static_cast<std::size_t>(p)] & (1u << (e.channel & 15))) addRoute(k, p, e, sample);
+      return;
+    }
+    k.down = true;
+    for (int i = 0; i < rt->zoneCount; ++i) {
+      const Rt::Z& rz = rt->zones[static_cast<std::size_t>(i)];
+      if (rz.z.notes != ZoneNotes::All) continue;
+      const float g = zoneGain(rz, e);
+      if (g >= 1e-4f) addRoute(k, rz.z.part, zoneNote(rz.z, e, g), sample);
+    }
+    if (!rt->byNote) return;
+    // The zones that go by the other keys held decide once every key of this
+    // sample is in (a quantized chord), or the chord has had time to arrive.
+    k.fresh = true;
+    if (chordDue == kNever) chordDue = at + rt->chordWait;
+  }
+
+  // How loud a zone plays a key; 0 if it isn't the zone's.
+  float zoneGain(const Rt::Z& rz, const MidiEvent& e) const {
+    const Zone& z = rz.z;
+    if (z.channel >= 0 && z.channel != (e.channel & 15)) return 0;
+    const int vel = std::clamp(static_cast<int>(std::lround(e.vel * 127.f)), 1, 127);
+    return zoneFade(e.note, z.keyLo, z.keyHi, z.keyFadeIn, z.keyFadeOut, z.linearFade) *
+           zoneFade(vel, z.velLo, z.velHi, z.velFadeIn, z.velFadeOut, z.linearFade) * rz.gain;
+  }
+  // The note a zone's part plays for a key.
+  static MidiEvent zoneNote(const Zone& z, const MidiEvent& e, float g) {
+    MidiEvent o = e;
+    o.note = std::clamp(e.note + z.transpose, 0, 127);   // (the part's own transpose and scale are its engine's)
+    o.gain = e.gain * g;
+    return o;
+  }
+
+  // A route: the part plays `o`; its note-off will follow the note-on there.
+  // From a zone that goes by note (zone >= 0), a note this key already plays on
+  // the part goes on as it is: a held key changing zones isn't struck again.
+  void addRoute(Key& k, int part, const MidiEvent& o, int sample, ZoneNotes kind = ZoneNotes::All, int zone = -1) {
+    if (k.count >= kMaxRoutes) return;
+    keysChanged = true;
+    Route r{static_cast<uint8_t>(part), static_cast<uint8_t>(o.note), k.serial, o.keyswitch, kind, static_cast<int8_t>(zone)};
+    if (o.keyswitch) {
+      // Not counted with the notes held on the part: the engine doesn't
+      // transpose a keyswitch, so it's never the same note as a key a zone
+      // moved onto that number. (A switch pressed again is a re-press, above.)
+      push(part, o, sample);
+      k.r[k.count++] = r;
+      return;
+    }
+    uint8_t& h = heldOf(part, o.channel, o.note);
+    bool ours = false;
+    if (zone >= 0)
+      for (int i = 0; i < k.count; ++i) {
+        const Route& q = k.r[static_cast<std::size_t>(i)];
+        ours |= !q.keyswitch && q.part == r.part && q.note == r.note;
       }
-      uint8_t& h = heldOf(part, e.channel, o.note);
+    if (!ours) {
       if (h > 0) {   // already sounding: retrigger
         MidiEvent off = o;
         off.type = MidiEvent::Type::NoteOff;
         push(part, off, sample);
       }
-      if (h < 255) ++h;
       push(part, o, sample);
-      k.r[k.count++] = Route{static_cast<uint8_t>(part), static_cast<uint8_t>(o.note), serial};
-    };
-    // A keyswitch skips the zones: every part listening on its channel gets
-    // it as it is (as CCs do), at full level.
-    if (e.keyswitch) {
-      for (int p = 0; p < rt->parts && k.count < kMaxRoutes; ++p)
-        if (rt->listens[static_cast<std::size_t>(p)] & (1u << (e.channel & 15))) addRoute(p, e);
-      return;
     }
-    for (int i = 0; i < rt->zoneCount; ++i) {
-      const Rt::Z& rz = rt->zones[static_cast<std::size_t>(i)];
-      const Zone& z = rz.z;
-      if (z.channel >= 0 && z.channel != (e.channel & 15)) continue;
-      const float kf = zoneFade(e.note, z.keyLo, z.keyHi, z.keyFadeIn, z.keyFadeOut, z.linearFade);
-      const float vf = zoneFade(vel, z.velLo, z.velHi, z.velFadeIn, z.velFadeOut, z.linearFade);
-      const float g = kf * vf * rz.gain;
-      if (g < 1e-4f || k.count >= kMaxRoutes) continue;
-      MidiEvent o = e;
-      o.note = std::clamp(e.note + z.transpose, 0, 127);   // (the part's own transpose and scale are its engine's)
-      o.gain = e.gain * g;
-      addRoute(z.part, o);
-    }
+    if (h < 255) ++h;
+    k.r[k.count++] = r;
   }
 
-  // Releases the oldest note held on this key: all the parts it started, like
-  // an engine pairing a note-off with its oldest held voice.
-  void noteOff(const MidiEvent& e, int sample) { release(key(e), e, sample, true); }
+  // Ends a route: the part's note-off, unless another key (or another of this
+  // key's zones) still holds the note there. moved: its key is still down, so
+  // the pedals don't hold the note.
+  void endRoute(const Route& r, const MidiEvent& like, float vel, int sample, bool moved) {
+    keysChanged = true;
+    if (!r.keyswitch) {
+      uint8_t& h = heldOf(r.part, like.channel, r.note);
+      if (h > 0) --h;
+      if (h > 0) return;
+    }
+    MidiEvent o = like;
+    o.keyswitch = r.keyswitch;
+    o.type = MidiEvent::Type::NoteOff;
+    o.note = r.note;
+    o.vel = vel;
+    o.moved = moved;
+    push(r.part, o, sample);
+  }
+
+  // Ends the routes of `k` that `which` picks, keeping the others in order.
+  template <class F>
+  void endRoutes(Key& k, const MidiEvent& like, float vel, int sample, bool moved, F which) {
+    int w = 0;
+    for (int i = 0; i < k.count; ++i) {
+      const Route r = k.r[static_cast<std::size_t>(i)];
+      if (which(r)) endRoute(r, like, vel, sample, moved);
+      else k.r[static_cast<std::size_t>(w++)] = r;
+    }
+    k.count = static_cast<uint8_t>(w);
+  }
+
+  // A note-off releases the oldest note held on this key: all the parts it
+  // started, like an engine pairing a note-off with its oldest held voice.
+  void noteOff(const MidiEvent& e, int sample) {
+    Key& k = key(e);
+    if (k.fresh) flushChord(sample);   // let go before its chord was decided: a short note still plays
+    const bool wasDown = k.down;
+    k.down = false;
+    keysChanged = true;
+    // The note a Highest or Lowest zone was playing. Under the pedal the zone
+    // keeps it, so its next note can end it: one note at a time, pedal or not.
+    // Else, with another key held for a following zone to move to, it goes on
+    // for up to kMoveSec, so a chord let go a finger at a time ends on its own
+    // notes instead of running through what's left of it.
+    if (wasDown && rt->byNote)
+      for (int i = 0; i < k.count; ++i) {
+        Route& r = k.r[static_cast<std::size_t>(i)];
+        if (r.zone < 0 || !outer(r.kind)) continue;
+        if (pedal[e.channel & 15]) {
+          r.ghost = r.kept = true;
+          k.offVel = e.vel;
+          continue;
+        }
+        if (!follows(r.zone) || bestKey(r.zone) < 0) continue;
+        r.ghost = true;
+        k.offVel = e.vel;
+        moveDue[static_cast<std::size_t>(r.zone)] = samples + static_cast<uint64_t>(std::max(sample, 0)) + static_cast<uint64_t>(kMoveSec * sr);
+      }
+    release(k, e, sample, true);
+    if (wasDown && rt->byNote)
+      for (int z = 0; z < rt->zoneCount; ++z)
+        if (moveDue[static_cast<std::size_t>(z)] != kNever && bestKey(z) < 0) endGhosts(z, sample);   // the last of the chord: nothing to move to
+    pruneLive();
+  }
 
   // Lets go of a key's routes: the oldest press's (a note-off), or all of them
   // (a re-press, whose earlier note-off never came).
@@ -566,25 +698,216 @@ struct Multi::Impl {
     if (k.count == 0) return;
     uint32_t oldest = k.r[0].serial;
     for (int i = 1; i < k.count; ++i) oldest = std::min(oldest, k.r[static_cast<std::size_t>(i)].serial);
-    int w = 0;
-    for (int i = 0; i < k.count; ++i) {
-      const Route r = k.r[static_cast<std::size_t>(i)];
-      if (!oldestOnly || r.serial == oldest) {
-        if (!r.keyswitch) {
-          uint8_t& h = heldOf(r.part, e.channel, r.note);
-          if (h > 0) --h;
-          if (h > 0) continue;   // another key still holds this note (dropped from the table all the same)
-        }
-        MidiEvent o = e;
-        o.keyswitch = r.keyswitch;
-        o.type = MidiEvent::Type::NoteOff;
-        o.note = r.note;
-        push(r.part, o, sample);
-      } else {
-        k.r[static_cast<std::size_t>(w++)] = r;
+    endRoutes(k, e, e.vel, sample, false, [&](const Route& r) { return !r.ghost && (!oldestOnly || r.serial == oldest); });
+  }
+
+  // ---- zones that go by note (API.md §5b): Highest, Lowest and Rest -----------------
+
+  static bool outer(ZoneNotes n) { return n == ZoneNotes::Highest || n == ZoneNotes::Lowest; }
+  bool follows(int zone) const {
+    const Zone& z = rt->zones[static_cast<std::size_t>(zone)].z;
+    return outer(z.notes) && !z.stay;
+  }
+  static bool plays(const Key& k, int zone) {
+    for (int i = 0; i < k.count; ++i)
+      if (k.r[static_cast<std::size_t>(i)].zone == zone && !k.r[static_cast<std::size_t>(i)].ghost) return true;
+    return false;
+  }
+  void addLive(Key& k, const MidiEvent& e) {
+    if (k.live) return;
+    k.live = true;
+    live.push_back(static_cast<uint16_t>((e.channel & 15) * 128 + (e.note & 127)));   // at most one per key: never grows past its reserve
+  }
+  void pruneLive() {
+    std::size_t w = 0;
+    for (uint16_t i : live) {
+      Key& k = keys[i];
+      if (k.down || k.fresh || k.count > 0) live[w++] = i;
+      else k.live = false;
+    }
+    live.resize(w);
+  }
+
+  // The highest (lowest) key down in a zone's ranges, or -1. Of the same key
+  // on two channels, the one the zone is already playing.
+  int bestKey(int zone) const {
+    const Rt::Z& rz = rt->zones[static_cast<std::size_t>(zone)];
+    int best = -1;
+    for (uint16_t i : live) {
+      const Key& k = keys[i];
+      if (!k.down || zoneGain(rz, k.on) < 1e-4f) continue;
+      if (best >= 0) {
+        const int was = keys[static_cast<std::size_t>(best)].on.note, now = k.on.note;
+        if (now == was ? !plays(k, zone) : (now > was) != (rz.z.notes == ZoneNotes::Highest)) continue;
+      }
+      best = i;
+    }
+    return best;
+  }
+
+  // Decides who plays what after new keys (`fresh`), or when a zone may move to
+  // a key that was held already (`moveZone`). A part's new notes come before
+  // the note-offs of those that moved, so a mono part goes from one to the
+  // next as if the keys had been played legato.
+  void decide(int sample, int moveZone) {
+    for (uint16_t i : live) keys[i].lost = keys[i].took = false;
+    for (int z = 0; z < rt->zoneCount; ++z) {
+      const Rt::Z& rz = rt->zones[static_cast<std::size_t>(z)];
+      if (!outer(rz.z.notes)) continue;
+      const int best = bestKey(z);
+      if (best < 0) continue;
+      Key& k = keys[static_cast<std::size_t>(best)];
+      if (plays(k, z)) continue;
+      if (!k.fresh && (z != moveZone || rz.z.stay || pedal[k.on.channel & 15])) continue;
+      if (k.count >= kMaxRoutes) continue;
+      // Only the pedal had the last note: it ends first, as its key is up and
+      // a legato part should strike the new one.
+      for (uint16_t i : live)
+        endRoutes(keys[i], keys[i].on, keys[i].offVel, sample, true, [&](const Route& r) { return r.zone == z && r.kept; });
+      addRoute(k, rz.z.part, zoneNote(rz.z, k.on, zoneGain(rz, k.on)), sample, rz.z.notes, z);
+      k.took = true;
+      for (uint16_t i : live) {
+        Key& o = keys[i];
+        if (&o == &k) continue;
+        for (int n = 0; n < o.count; ++n)
+          if (o.r[static_cast<std::size_t>(n)].zone == z) o.r[static_cast<std::size_t>(n)].drop = o.lost = true;
+      }
+      moveDue[static_cast<std::size_t>(z)] = kNever;
+    }
+    for (uint16_t i : live) {
+      Key& k = keys[i];
+      if (!k.down) continue;
+      bool taken = false;
+      for (int n = 0; n < k.count; ++n) taken |= outer(k.r[static_cast<std::size_t>(n)].kind) && !k.r[static_cast<std::size_t>(n)].drop;
+      if (taken) {
+        if (k.took)
+          for (int n = 0; n < k.count; ++n)
+            if (k.r[static_cast<std::size_t>(n)].kind == ZoneNotes::Rest) k.r[static_cast<std::size_t>(n)].drop = true;
+        continue;
+      }
+      if (!k.fresh && !k.lost) continue;
+      for (int z = 0; z < rt->zoneCount; ++z) {
+        const Rt::Z& rz = rt->zones[static_cast<std::size_t>(z)];
+        if (rz.z.notes != ZoneNotes::Rest || plays(k, z)) continue;
+        const float g = zoneGain(rz, k.on);
+        if (g >= 1e-4f) addRoute(k, rz.z.part, zoneNote(rz.z, k.on, g), sample, ZoneNotes::Rest, z);
       }
     }
-    k.count = static_cast<uint8_t>(w);
+    for (uint16_t i : live) {
+      Key& k = keys[i];
+      endRoutes(k, k.on, k.down ? 64.f / 127.f : k.offVel, sample, true, [](const Route& r) { return r.drop; });
+    }
+  }
+
+  void flushChord(int sample) {
+    if (chordDue == kNever) return;
+    chordDue = kNever;
+    if (rt->byNote) decide(sample, -1);
+    for (uint16_t i : live) keys[i].fresh = false;
+  }
+
+  // A let-go note a zone was waiting to move from ends as its key-up would have.
+  void dropGhosts(Key& k, int sample, bool moved = false) {
+    endRoutes(k, k.on, k.offVel, sample, moved, [](const Route& r) { return r.ghost; });
+  }
+  // (With the pedal down, it holds the note from here.)
+  void endGhosts(int zone, int sample) {
+    moveDue[static_cast<std::size_t>(zone)] = kNever;
+    for (uint16_t i : live) {
+      Key& k = keys[i];
+      if (!pedal[i / 128]) {
+        endRoutes(k, k.on, k.offVel, sample, false, [&](const Route& r) { return r.ghost && r.zone == zone; });
+        continue;
+      }
+      for (int n = 0; n < k.count; ++n)
+        if (Route& r = k.r[static_cast<std::size_t>(n)]; r.ghost && r.zone == zone) r.kept = true;
+    }
+  }
+
+  // Everything due before `limit` (samples since prepare), in time order: a
+  // chord whose wait is over, then zones moving to a key held already.
+  void runDue(uint64_t limit) {
+    if (!rt->byNote) return;
+    for (;;) {
+      uint64_t due = chordDue;
+      int zone = -1;
+      for (int z = 0; z < rt->zoneCount; ++z) {
+        if (moveDue[static_cast<std::size_t>(z)] < due) { due = moveDue[static_cast<std::size_t>(z)]; zone = z; }
+      }
+      if (due == kNever || due >= limit) return;
+      const int sample = static_cast<int>(due > samples ? due - samples : 0);
+      if (zone < 0) { flushChord(sample); continue; }
+      if (chordDue != kNever) { moveDue[static_cast<std::size_t>(zone)] = chordDue; continue; }   // new keys are on their way: they decide first
+      moveDue[static_cast<std::size_t>(zone)] = kNever;
+      decide(sample, zone);
+      endGhosts(zone, sample);
+      pruneLive();
+    }
+  }
+
+  // The sustain pedal, as Highest and Lowest zones see it: while it's down
+  // they only go to new keys, and keep the note of a key let go. As it comes
+  // up, a following zone moves to what's still held; else that note ends.
+  void pedalMoved(int channel, bool downNow, int sample) {
+    bool& p = pedal[static_cast<std::size_t>(channel)];
+    const bool lifted = p && !downNow;
+    p = downNow;
+    if (!lifted || !rt->byNote) return;
+    for (int z = 0; z < rt->zoneCount; ++z) {
+      if (!outer(rt->zones[static_cast<std::size_t>(z)].z.notes) || moveDue[static_cast<std::size_t>(z)] != kNever) continue;
+      const int best = follows(z) ? bestKey(z) : -1;
+      if (best < 0 || plays(keys[static_cast<std::size_t>(best)], z)) { endGhosts(z, sample); continue; }
+      for (uint16_t i : live)
+        for (int n = 0; n < keys[i].count; ++n)
+          if (Route& r = keys[i].r[static_cast<std::size_t>(n)]; r.zone == z) r.kept = false;   // from here it moves as from any key let go
+      moveDue[static_cast<std::size_t>(z)] = samples + static_cast<uint64_t>(std::max(sample, 0)) + static_cast<uint64_t>(kMoveSec * sr);
+    }
+    pruneLive();
+  }
+
+  // All notes off, or all sound off, on a channel: its keys count as up, so one
+  // whose note-off never comes can't keep a zone.
+  void channelOff(int channel, int sample) {
+    pedal[static_cast<std::size_t>(channel)] = false;
+    for (uint16_t i : live) {
+      if (i / 128 != channel) continue;
+      Key& k = keys[i];
+      k.down = k.fresh = false;
+      dropGhosts(k, sample);
+    }
+    pruneLive();
+  }
+
+  // The layout is about to change, or just has. Routes keep going to the zone
+  // they came from while it's the same kind on the same part (an edge dragged,
+  // say); else they stay where they are until their key is let go.
+  void beforeLayout() {
+    flushChord(0);
+    for (uint16_t i : live) dropGhosts(keys[i], 0);
+  }
+  void afterLayout() {
+    for (uint16_t i : live)
+      for (int n = 0; n < keys[i].count; ++n) {
+        Route& r = keys[i].r[static_cast<std::size_t>(n)];
+        if (r.zone < 0) continue;
+        const Zone& z = rt->zones[static_cast<std::size_t>(r.zone)].z;
+        if (r.zone >= rt->zoneCount || z.part != r.part || z.notes != r.kind) r.zone = -1;
+      }
+    for (int z = 0; z < kMaxZones; ++z)
+      if (z >= rt->zoneCount || !follows(z)) moveDue[static_cast<std::size_t>(z)] = kNever;
+    pruneLive();
+  }
+
+  void publishKeys() {
+    if (!keysChanged) return;
+    keysChanged = false;
+    std::array<uint8_t, 128> now{};
+    for (uint16_t i : live)
+      for (int n = 0; n < keys[i].count; ++n) {
+        const Route& r = keys[i].r[static_cast<std::size_t>(n)];
+        if (!r.keyswitch && keys[i].down) now[i & 127] = static_cast<uint8_t>(now[i & 127] | (1u << r.part));
+      }
+    for (std::size_t n = 0; n < 128; ++n) keyMask[n].store(now[n], std::memory_order_relaxed);
   }
 
   // The shared bus for one chunk: the parts' sends (busL/R) through the
@@ -637,7 +960,12 @@ struct Multi::Impl {
   }
 
   void clearRoutes() {
-    for (Key& k : keys) k.count = 0;
+    for (Key& k : keys) { k.count = 0; k.down = k.live = k.fresh = false; }
+    live.clear();
+    chordDue = kNever;
+    moveDue.fill(kNever);
+    pedal.fill(false);
+    keysChanged = true;
     std::fill(held.begin(), held.end(), uint8_t{0});
   }
 };
@@ -651,7 +979,7 @@ Multi::Multi(const EngineFactory& make, int maxParts) : impl_(std::make_unique<I
   if (!impl_->info.features.multi) fail("synth.json: features.multi is not enabled for '" + impl_->info.id + "'");
   impl_->layout.parts = 1;
   impl_->layout.zones.push_back(Zone{});
-  for (auto& s : impl_->slots) s = makeRt(impl_->layout);
+  for (auto& s : impl_->slots) s = makeRt(impl_->layout, impl_->sr);
   impl_->rt = &impl_->slots[0];
   for (auto& e : impl_->engines) {
     e->setLimiterEnabled(false);
@@ -685,6 +1013,8 @@ bool Multi::applyLinks(int part) {
 void Multi::prepare(double sampleRate, int maxBlock) {
   Impl& m = *impl_;
   m.sr = sampleRate;
+  m.publish();   // the chord wait is in samples
+  m.live.reserve(m.keys.size());
   m.maxBlock = std::max(1, maxBlock);
   m.samples = 0;
   m.samplesNow.store(0, std::memory_order_relaxed);
@@ -749,7 +1079,8 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
     for (int c = 0; c < nOut; ++c) std::memset(outs[c], 0, sizeof(float) * static_cast<std::size_t>(frames));
     return;
   }
-  m.pickLayout();
+  for (auto& v : m.events) v.clear();
+  m.pickLayout();                     // (may end notes: into the first chunk's events)
   const bool stopped = m.reqAllOff.exchange(0) != 0;
   if (m.reqPanic.exchange(0) != 0 || stopped) m.clearRoutes();
 
@@ -763,11 +1094,15 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
     HostTransport t = host;
     if (host.valid && host.playing) t.beat = host.beat + done * bpm / 60.0 / m.sr;
 
-    for (auto& v : m.events) v.clear();
+    if (done > 0) for (auto& v : m.events) v.clear();
     while (ei < nEv && std::max(0, ev[ei].sample) < done + n) {
-      m.route(ev[ei], std::max(0, ev[ei].sample) - done);
+      const int at = std::max(0, ev[ei].sample) - done;
+      // (Keys at the very same sample are one chord: they all go in first.)
+      m.runDue(m.samples + static_cast<uint64_t>(std::max(at, 0)) + (ev[ei].isNoteOn() ? 0 : 1));
+      m.route(ev[ei], at);
       ++ei;
     }
+    m.runDue(m.samples + static_cast<uint64_t>(n));
 
     std::fill(m.mixL.begin(), m.mixL.begin() + n, 0.f);
     std::fill(m.mixR.begin(), m.mixR.begin() + n, 0.f);
@@ -894,6 +1229,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
     m.samplesNow.store(static_cast<uint32_t>(m.samples), std::memory_order_relaxed);
     done += n;
   }
+  m.publishKeys();
   atomicMax(m.statPeak, peak);
   atomicMax(m.statLimDb, m.limiter.takeMaxReductionDb());
   for (int p = 0; p < kMaxParts; ++p) atomicMax(m.statPartPeak[static_cast<std::size_t>(p)], partPeak[static_cast<std::size_t>(p)]);
@@ -907,6 +1243,10 @@ void Multi::takePartPeaks(float* peaks, int count) {
   Impl& m = *impl_;
   for (int p = 0; p < count; ++p)
     peaks[p] = p < kMaxParts ? m.statPartPeak[static_cast<std::size_t>(p)].exchange(0) : 0.f;
+}
+
+void Multi::keyParts(uint8_t* out) const {
+  for (std::size_t n = 0; n < 128; ++n) out[n] = impl_->keyMask[n].load(std::memory_order_relaxed);
 }
 
 std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
@@ -973,8 +1313,10 @@ std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
     z.channel = std::clamp(z.channel, -1, 15);
     z.transpose = std::clamp(z.transpose, -48, 48);
     z.gainDb = std::clamp(std::isfinite(z.gainDb) ? z.gainDb : 0.f, -120.f, 12.f);
+    if (z.notes > ZoneNotes::Rest) z.notes = ZoneNotes::All;
     l.zones.push_back(z);
   }
+  l.chordWaitMs = std::clamp(finite(in.chordWaitMs, 0.f), 0.f, 50.f);
   m.layout = l;
   m.applyLinks(false);
   m.publish();
@@ -1020,6 +1362,9 @@ EngineStats Multi::takeStats() {
 
 namespace {
 
+// A zone's "notes" in a saved multi, by ZoneNotes.
+const char* const kZoneNotes[] = {"all", "highest", "lowest", "rest"};
+
 Json zoneToJson(const Zone& z) {
   Json o = Json::object();
   o["part"] = z.part;
@@ -1031,10 +1376,12 @@ Json zoneToJson(const Zone& z) {
   if (z.channel >= 0) o["channel"] = z.channel;
   if (z.transpose) o["transpose"] = z.transpose;
   if (z.gainDb != 0) o["gain"] = z.gainDb;
+  if (z.notes != ZoneNotes::All) o["notes"] = kZoneNotes[static_cast<int>(z.notes)];
+  if (z.stay) o["held"] = "stay";
   return o;
 }
 
-Zone zoneFromJson(const Json& jz) {
+Zone zoneFromJson(const Json& jz, int index, std::vector<std::string>& bad) {
   Zone z;
   z.part = static_cast<int>(jz["part"].number(0));
   if (jz["key"].isArray()) { z.keyLo = static_cast<int>(jz["key"][0].number(0)); z.keyHi = static_cast<int>(jz["key"][1].number(127)); }
@@ -1045,6 +1392,13 @@ Zone zoneFromJson(const Json& jz) {
   z.channel = jz["channel"].isNumber() ? static_cast<int>(jz["channel"].number(-1)) : -1;
   z.transpose = static_cast<int>(jz["transpose"].number(0));
   z.gainDb = static_cast<float>(jz["gain"].number(0));
+  if (jz.contains("notes")) {
+    int n = 3;
+    while (n >= 0 && jz["notes"].string("") != kZoneNotes[n]) --n;
+    if (n < 0) bad.push_back("zone " + std::to_string(index) + ": \"notes\" must be all, highest, lowest or rest; using all");
+    z.notes = static_cast<ZoneNotes>(std::max(n, 0));
+  }
+  z.stay = jz["held"].string("") == "stay";
   return z;
 }
 
@@ -1168,6 +1522,7 @@ Json Multi::layoutJson() const {
   Json zones = Json::array();
   for (const Zone& z : l.zones) zones.push(zoneToJson(z));
   j["zones"] = zones;
+  if (l.chordWaitMs != 0.f) j["chordWait"] = l.chordWaitMs;
   if (impl_->ui.isObject() && impl_->ui.size() > 0) j["ui"] = impl_->ui;
   return j;
 }
@@ -1243,8 +1598,9 @@ std::vector<std::string> Multi::setLayoutJson(const Json& in) {
     l.master.scaleLock = jm["lock"].boolean(false);
   }
   if (in["ui"].isObject()) impl_->ui = in["ui"];
+  l.chordWaitMs = static_cast<float>(in["chordWait"].number(0));
   if (in["zones"].isArray()) {
-    for (auto& jz : in["zones"].items()) l.zones.push_back(zoneFromJson(jz));
+    for (auto& jz : in["zones"].items()) l.zones.push_back(zoneFromJson(jz, static_cast<int>(l.zones.size()) + 1, bad));
   } else {
     for (int p = 0; p < std::clamp(l.parts, 1, kMaxParts); ++p) { Zone z; z.part = p; l.zones.push_back(z); }   // no zones: every part plays every key
   }
@@ -1269,6 +1625,7 @@ Json Multi::save(const std::string& name) const {
   }
   j["parts"] = parts;
   j["zones"] = lay["zones"];
+  if (lay.contains("chordWait")) j["chordWait"] = lay["chordWait"];
   if (lay.contains("bus")) j["bus"] = lay["bus"];
   if (lay.contains("eq")) j["eq"] = lay["eq"];
   if (lay.contains("master")) j["master"] = lay["master"];

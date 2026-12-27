@@ -3419,6 +3419,11 @@ struct MultiRig {
     }
     return out;
   }
+  // run(), with the events' times from now rather than from the start.
+  std::vector<float> play(long n, std::vector<std::pair<long, MidiEvent>> events = {}) {
+    for (auto& e : events) e.first += pos;
+    return run(n, std::move(events));
+  }
   int active(int p) { return m->part(p).takeStats().activeVoices; }
 };
 
@@ -3569,6 +3574,292 @@ TEST(multi_held_notes_follow_their_note_on) {
   p.run(2000);
   CHECK(p.active(1) == 0);
   p.run(2000, {{0, off(60)}});                                         // a stray off is harmless
+}
+
+// ---- zones that go by note: Highest, Lowest and Rest (API.md §5b)
+
+// The keys each part is playing: "48|60 64|67" for three parts.
+static std::string whoPlays(MultiRig& r, int parts) {
+  uint8_t mask[128];
+  r.m->keyParts(mask);
+  std::string s;
+  for (int p = 0; p < parts; ++p) {
+    if (p) s += "|";
+    bool first = true;
+    for (int n = 0; n < 128; ++n)
+      if ((mask[n] >> p) & 1) { s += (first ? "" : " ") + std::to_string(n); first = false; }
+  }
+  return s;
+}
+static Zone byNote(int part, ZoneNotes notes, int lo = 0, int hi = 127, bool stay = false) {
+  Zone z = zone(part, lo, hi);
+  z.notes = notes;
+  z.stay = stay;
+  return z;
+}
+static std::vector<Zone> bassPadLead(bool stay = false) {
+  return {byNote(0, ZoneNotes::Lowest, 0, 59, stay), byNote(1, ZoneNotes::Rest), byNote(2, ZoneNotes::Highest, 60, 127, stay)};
+}
+#define PLAYS(r, want) do { const std::string got_ = whoPlays(r, 3); if (got_ != want) std::printf("  plays %s, wanted %s\n", got_.c_str(), want); CHECK(got_ == want); } while (0)
+static void quickRelease(MultiRig& r) {
+  for (int p = 0; p < r.m->maxParts(); ++p) r.m->part(p).params().set(r.m->part(p).params().find("env1.release"), 0.002);
+}
+
+TEST(multi_by_note_shares_out_a_chord) {
+  MultiRig r(3);
+  quickRelease(r);
+  r.layout(3, bassPadLead());
+  r.play(2000, {{0, on(48)}, {0, on(60)}, {0, on(64)}, {0, on(67)}});
+  PLAYS(r, "48|60 64|67");
+  CHECK(r.active(0) == 1 && r.active(1) == 2 && r.active(2) == 1);
+  r.play(4800, {{0, on(72)}});                                          // a new highest key: the old one joins the pad
+  PLAYS(r, "48|60 64 67|72");
+  CHECK(r.active(2) == 1);
+  r.play(4800, {{0, off(72)}});                                         // let go: the lead moves back, and the pad gives the note up
+  PLAYS(r, "48|60 64|67");
+  CHECK(r.active(1) == 2 && r.active(2) == 1);
+  r.play(4800, {{0, on(43)}});
+  PLAYS(r, "43|48 60 64|67");
+  r.play(48000, {{0, off(43)}, {0, off(48)}, {0, off(60)}, {0, off(64)}, {0, off(67)}});
+  PLAYS(r, "||");
+  CHECK(r.active(0) == 0 && r.active(1) == 0 && r.active(2) == 0);
+
+  r.play(2000, {{0, on(50)}});                                          // a note on its own: by the zones' ranges
+  PLAYS(r, "50||");
+  r.play(4800, {{0, off(50)}, {0, on(70)}});
+  PLAYS(r, "||70");
+  r.play(4800, {{0, off(70)}});
+
+  // Doubled: the pad plays everything, the outer notes play on their parts too.
+  r.layout(3, {byNote(0, ZoneNotes::Lowest, 0, 59), zone(1, 0, 127), byNote(2, ZoneNotes::Highest, 60, 127)});
+  r.play(2000, {{0, on(48)}, {0, on(60)}, {0, on(67)}});
+  PLAYS(r, "48|48 60 67|67");
+  r.play(48000, {{0, off(48)}, {0, off(60)}, {0, off(67)}});
+  CHECK(r.active(0) + r.active(1) + r.active(2) == 0);
+}
+
+TEST(multi_by_note_same_part) {
+  // One part plays both outer notes, and a key it already plays isn't struck again.
+  MultiRig r(1, kMulti);
+  quickRelease(r);
+  r.layout(1, {byNote(0, ZoneNotes::Lowest), byNote(0, ZoneNotes::Highest)});
+  r.play(2000, {{0, on(60)}});
+  CHECK(r.active(0) == 1);                                             // both zones' note: one voice
+  r.play(4800, {{0, on(64)}, {0, on(67)}});
+  CHECK(r.active(0) == 2);                                             // 60 and 67; not 64
+  r.play(4800, {{0, off(67)}});
+  CHECK(r.active(0) == 2);                                             // 60 and 64
+  r.play(4800, {{0, off(64)}});
+  CHECK(r.active(0) == 1);
+  r.play(48000, {{0, off(60)}});
+  CHECK(r.active(0) == 0);
+}
+
+TEST(multi_by_note_stay) {
+  MultiRig r(3);
+  quickRelease(r);
+  r.layout(3, bassPadLead(true));
+  r.play(2000, {{0, on(48)}, {0, on(60)}, {0, on(64)}, {0, on(67)}});
+  PLAYS(r, "48|60 64|67");
+  r.play(4800, {{0, on(71)}});
+  PLAYS(r, "48|60 64 67|71");                                          // one note at a time: 67 joins the pad
+  CHECK(r.active(2) == 1);
+  r.play(4800, {{0, off(71)}});
+  PLAYS(r, "48|60 64 67|");                                            // a held key doesn't take over…
+  CHECK(r.active(2) == 0);
+  r.play(4800, {{0, on(62)}});
+  PLAYS(r, "48|60 62 64 67|");                                         // …nor does a new one that isn't the highest
+  r.play(4800, {{0, on(69)}});
+  PLAYS(r, "48|60 62 64 67|69");
+  r.play(4800, {{0, on(43)}});
+  PLAYS(r, "43|48 60 62 64 67|69");                                    // the bass too
+  CHECK(r.active(0) == 1);
+}
+
+TEST(multi_by_note_one_note_under_the_pedal) {
+  for (bool stay : {false, true}) {
+    MultiRig r(3);
+    quickRelease(r);
+    r.layout(3, bassPadLead(stay));
+    r.play(4800, {{0, CC{64, 1}}, {100, on(72)}, {2000, off(72)}});
+    CHECK(r.active(2) == 1);                                           // held by the pedal
+    r.play(4800, {{0, on(76)}, {2000, off(76)}});
+    CHECK(r.active(2) == 1);                                           // the next note ends it
+    r.play(4800, {{0, on(65)}, {2000, off(65)}});                      // lower, but the only key down
+    CHECK(r.active(2) == 1);
+    r.play(4800, {{0, on(65)}, {2000, off(65)}});                      // the same key again
+    CHECK(r.active(2) == 1);
+    r.play(4800, {{0, CC{64, 0}}});
+    CHECK(r.active(2) == 0);                                           // up: it ends
+    // Let go just before the pedal goes down, with others held: still one note.
+    r.play(4800, {{0, on(60)}, {0, on(67)}, {2000, off(67)}, {2400, CC{64, 1}}, {2800, off(60)}});
+    r.play(4800, {{0, on(70)}});
+    CHECK(r.active(2) == 1);
+    r.play(9600, {{0, off(70)}, {10, CC{64, 0}}});
+    CHECK(r.active(0) + r.active(1) + r.active(2) == 0);
+  }
+  // A legato lead strikes detached notes under the pedal, as it would on its own.
+  MultiRig r(3, R"(,"multi":true,"voiceModes":["poly","mono","legato"])");
+  quickRelease(r);
+  r.layout(3, bassPadLead());
+  r.m->part(2).params().set(r.m->part(2).params().find("voiceMode"), 2);
+  r.play(4800, {{0, CC{64, 1}}, {0, on(72)}, {2000, off(72)}, {3000, on(74)}});
+  CHECK(r.active(2) == 1);
+  r.play(9600, {{0, off(74)}, {10, CC{64, 0}}});
+  CHECK(r.active(2) == 0);
+}
+
+TEST(multi_by_note_a_chord_let_go_raggedly) {
+  // Fingers leave a chord a few ms apart: the lead ends on its own note.
+  MultiRig r(3);
+  quickRelease(r);
+  r.layout(3, bassPadLead());
+  r.play(4800, {{0, on(48)}, {0, on(60)}, {0, on(64)}, {0, on(67)}});
+  const auto ons = [&] { return static_cast<int>(r.m->part(2).diagnostics()["counts"]["noteOns"].number()); };
+  const int before = ons();
+  CHECK(before > 0);
+  r.play(4800, {{0, off(67)}, {480, off(64)}, {720, off(60)}, {900, off(48)}});
+  CHECK(ons() == before);                                              // nothing else was struck on the lead
+  r.play(48000);
+  CHECK(r.active(0) + r.active(1) + r.active(2) == 0);
+}
+
+TEST(multi_by_note_pedal) {
+  MultiRig r(3);
+  quickRelease(r);
+  r.layout(3, bassPadLead());
+  r.play(2000, {{0, CC{64, 1}}, {0, on(60)}, {0, on(64)}, {0, on(67)}});
+  r.play(9600, {{0, off(67)}});
+  PLAYS(r, "|60 64|");                                                 // the pedal holds 67: the lead stays with it
+  CHECK(r.active(2) == 1);
+  r.play(9600, {{0, CC{64, 0}}});
+  PLAYS(r, "|60|64");                                                  // up: it moves to what's held
+  // A note that moves isn't left ringing by the pedal.
+  r.play(4800, {{0, CC{64, 1}}});
+  r.play(9600, {{0, on(69)}});
+  PLAYS(r, "|60 64|69");
+  CHECK(r.active(2) == 1);
+  r.play(48000, {{0, off(60)}, {0, off(64)}, {0, off(69)}, {10, CC{64, 0}}});
+  CHECK(r.active(0) + r.active(1) + r.active(2) == 0);
+}
+
+TEST(multi_by_note_chord_wait) {
+  MultiRig r(3);
+  quickRelease(r);
+  MultiLayout l;
+  l.parts = 3;
+  l.zones = bassPadLead();
+  l.chordWaitMs = 20;
+  r.m->setLayout(l);
+  const auto ons = [&](int p) { return static_cast<int>(r.m->part(p).diagnostics()["counts"]["noteOns"].number()); };
+  r.play(4800, {{0, on(60)}, {200, on(64)}, {500, on(67)}});            // rolled over 10 ms
+  PLAYS(r, "|60 64|67");
+  CHECK(ons(2) == 1 && ons(1) == 2);                                   // decided once
+  r.play(4800, {{0, off(60)}, {0, off(64)}, {0, off(67)}});
+  const int had = ons(2);
+  r.play(4800, {{0, on(72)}, {100, off(72)}});                          // shorter than the wait: it still plays
+  CHECK(ons(2) == had + 1);
+  r.play(48000);
+  CHECK(r.active(0) + r.active(1) + r.active(2) == 0);
+  // Without a wait a rolled chord moves the lead along it.
+  l.chordWaitMs = 0;
+  r.m->setLayout(l);
+  r.play(4800, {{0, on(60)}, {200, on(64)}, {500, on(67)}});
+  CHECK(ons(2) == had + 4);
+  PLAYS(r, "|60 64|67");
+}
+
+TEST(multi_by_note_layout_edits_and_all_off) {
+  MultiRig r(3);
+  quickRelease(r);
+  r.layout(3, bassPadLead());
+  r.play(4800, {{0, on(48)}, {0, on(60)}, {0, on(67)}});
+  auto zs = bassPadLead();
+  zs[2].keyLo = 62;                                                    // an edge dragged while playing: nothing changes hands
+  r.layout(3, zs);
+  r.play(4800);
+  PLAYS(r, "48|60|67");
+  r.play(4800, {{0, off(67)}});
+  PLAYS(r, "48|60|");                                                  // 60 isn't in the lead's range now
+  r.layout(3, {zone(0, 0, 127)});
+  r.play(4800, {{0, off(48)}, {0, off(60)}});
+  r.play(48000);
+  CHECK(r.active(0) + r.active(1) + r.active(2) == 0);                 // the notes ended where they were
+
+  // A host that stops with all notes off and no note-offs: the keys it left don't keep the lead.
+  r.layout(3, bassPadLead());
+  r.play(4800, {{0, on(96)}});
+  r.play(4800, {{0, CC{123, 0}}});
+  r.play(4800, {{0, on(72)}});
+  CHECK(r.active(2) == 1);
+  r.play(48000, {{0, off(72)}});
+  CHECK(r.active(2) == 0);
+}
+
+TEST(multi_by_note_random_playing_always_ends) {
+  // Random keys, pedal and zone edits: every note ends, whatever the block
+  // size, and the parts play exactly what the held keys say.
+  for (uint32_t seed = 1; seed <= 40; ++seed) {
+    std::string first;
+    for (int block : {256, 37}) {
+      MultiRig r(3, kMulti, block);
+      quickRelease(r);
+      MultiLayout l;
+      l.parts = 3;
+      l.zones = seed % 3 == 0 ? std::vector<Zone>{byNote(0, ZoneNotes::Lowest), zone(1, 0, 127), byNote(2, ZoneNotes::Highest, 0, 127, seed % 2 == 0)} : bassPadLead(seed % 5 == 0);
+      l.chordWaitMs = seed % 4 == 0 ? 15.f : 0.f;
+      r.m->setLayout(l);
+      dsp::Rng rng(seed);
+      std::vector<std::pair<long, MidiEvent>> ev;
+      std::array<bool, 128> down{};
+      long t = 0;
+      for (int i = 0; i < 300; ++i) {
+        t += static_cast<long>(rng.uniform() * 1500);
+        if (rng.uniform() < 0.1) { ev.push_back({t, CC{64, rng.uniform() < 0.5 ? 1.f : 0.f}}); continue; }
+        const int n = 48 + static_cast<int>(rng.uniform() * 24);
+        ev.push_back({t, down[static_cast<std::size_t>(n)] ? off(n) : on(n)});
+        down[static_cast<std::size_t>(n)] = !down[static_cast<std::size_t>(n)];
+      }
+      r.play(t + 9600, ev);
+      // Settled, pedal up: a zone that follows is on the outermost key.
+      r.play(9600, {{0, CC{64, 0}}});
+      CHECK(r.active(2) <= 1 && r.active(0) <= 1);
+      const std::string who = whoPlays(r, 3);
+      if (!l.zones[2].stay) {
+        int top = -1;
+        for (int n = l.zones[2].keyLo; n < 128; ++n) if (down[static_cast<std::size_t>(n)]) top = n;
+        CHECK(who.substr(who.rfind('|') + 1) == (top < 0 ? "" : std::to_string(top)));
+      }
+      // The same notes went to the same parts, whatever the block size.
+      std::string told = who;
+      for (int p = 0; p < 3; ++p) told += "," + std::to_string(static_cast<int>(r.m->part(p).diagnostics()["counts"]["noteOns"].number()));
+      if (first.empty()) first = told;
+      CHECK(told == first);
+      std::vector<std::pair<long, MidiEvent>> end;
+      for (int n = 0; n < 128; ++n) if (down[static_cast<std::size_t>(n)]) end.push_back({1, off(n)});
+      r.play(48000, end);
+      CHECK(whoPlays(r, 3) == "||");
+      CHECK(r.active(0) + r.active(1) + r.active(2) == 0);
+    }
+  }
+}
+
+TEST(multi_by_note_saves_and_loads) {
+  MultiRig a(3), b(3);
+  MultiLayout l;
+  l.parts = 3;
+  l.zones = bassPadLead(true);
+  l.chordWaitMs = 12;
+  a.m->setLayout(l);
+  const Json j = a.m->save("x");
+  CHECK(j["zones"][0]["notes"].string() == "lowest" && j["zones"][1]["notes"].string() == "rest" && j["zones"][2]["held"].string() == "stay");
+  CHECK(!j["zones"][1].contains("held") && j["chordWait"].number() == 12);
+  CHECK(b.m->load(j).warnings.empty() && b.m->save("x") == j);
+  CHECK(b.m->layout().zones[2].notes == ZoneNotes::Highest && b.m->layout().zones[2].stay);
+  a.layout(1, {zone(0, 0, 127)});
+  CHECK(!a.m->save("x").contains("chordWait") && !a.m->save("x")["zones"][0].contains("notes"));   // as before for a zone that plays every key
+  auto w = b.m->setLayoutJson(Json::parse(R"({"parts":[{}],"zones":[{"part":0,"notes":"top"}],"chordWait":900})"));
+  CHECK(w.size() == 1 && b.m->layout().zones[0].notes == ZoneNotes::All && b.m->layout().chordWaitMs == 50);
 }
 
 TEST(multi_scale_snaps_to_nearest) {

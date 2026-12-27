@@ -223,7 +223,7 @@ void Seq::handle(const MidiEvent& e) {
     const int n = std::clamp(e.note, 0, 127);
     if (down_[static_cast<std::size_t>(n)] == 0) return;
     if (--down_[static_cast<std::size_t>(n)] == 0) {
-      if (pedal_) sustained_[static_cast<std::size_t>(n)] = true;
+      if (pedal_ && !e.moved) sustained_[static_cast<std::size_t>(n)] = true;
       else releaseKey(n);
     }
     return;
