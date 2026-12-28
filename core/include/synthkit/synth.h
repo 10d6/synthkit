@@ -81,6 +81,7 @@ class VoiceContext {
   float modwheel() const;
   float aftertouch() const;             // max of channel and poly pressure
   float bend() const;                   // -1…1
+  float bendOffset() const;             // how far an automation curve has bend() from the player's wheel; 0 without one (API.md §4b)
   float cc(int n) const;                // last value of any CC, 0…1
   float pedal() const;                  // sustain pedal depth 0…1 (half pedal, API.md §4)
   bool sostenuto() const;               // sostenuto pedal (CC 66) is down (API.md §4)
@@ -151,6 +152,10 @@ class GlobalContext {
     std::size_t size() const { return static_cast<std::size_t>(e - b); }
   };
   Events events() const { return {eventsBegin_, eventsEnd_}; }
+  // The scale being played (API.md §4c), as this block began: the exact pitch
+  // it gives a key, and whether it moves any note off the piano's pitch.
+  double scalePitch(int key) const;
+  bool retuned() const;
   // Logs a finding of the synth's own into its diagnostics report (API.md §10a).
   void diag(DiagId id, int note = 0, float value = 0, int channel = 0);
   const Transport& transport() const;
@@ -233,6 +238,10 @@ class EventContext {
   Messages messages() const;
   bool post(MessageId m, std::initializer_list<float> values = {});
   const BusInfo& bus() const;                           // the shared effects bus (API.md §5b)
+  // The scale being played (API.md §4c), as this block began: the exact pitch
+  // it gives a key, and whether it moves any note off the piano's pitch.
+  double scalePitch(int key) const;
+  bool retuned() const;
   // Logs a finding of the synth's own into its diagnostics report (API.md §10a).
   void diag(DiagId id, int note = 0, float value = 0, int channel = 0);
 
