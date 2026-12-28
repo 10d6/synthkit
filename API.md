@@ -427,6 +427,12 @@ size (the kit checks this, §10).
   own notes (`ctx.schedule`, a new event through `ctx.out`) still stack.
   Mono and legato already restrike their one voice. Both cases are counted
   and logged for diagnostics (§10a).
+- **Two keys on one note.** A scale that locks its keys (§4c), or two zones of
+  a multi, can bring two keys to the same note. The synth sees one note: the
+  second key sends its note-off, then its note-on, at the same sample, and
+  the note ends with the last of the keys let go. So in `ctx.in()` a second
+  note-on with no note-off before it is always one key pressed again (above),
+  never two keys. (Per channel: the same note on two channels is two notes.)
 - **Unison** voices are spread across `±unisonDetune` cents and panned across
   `unisonSpread`, each at 1/√n gain.
 - **Release velocity.** A note-off's velocity is how quickly the key came
@@ -1481,8 +1487,9 @@ multi of one part, sound exactly like the engine. `MultiLayout::bus`
 (`BusSettings`) holds `on`, `space` (a `kReverbSpaces` index, Hall by
 default), `levelDb` (−120…+6, default −6; 0 dB is a wet gain of `kBusWet`,
 0.25: a clear room, about 10 dB under the dry sound for held notes), `decay`
-(×, 0.25…4), `size` (×, 0.5…2), `damping` (0…100), `predelayMs`, `lowCutHz`
-and `highCutHz`. Each part's `PartSettings` has `sendDb` (−120…+6, default 0:
+(×, 0.25…4, default 1), `size` (×, 0.5…2, default 1), `damping` (0…100,
+default 50), `predelayMs` (0…200, default 0), `lowCutHz` (default 20) and
+`highCutHz` (default 20000). At these the wet gain is about 0.125. Each part's `PartSettings` has `sendDb` (−120…+6, default 0:
 everything) and `ownFx`. Level, send, mute and solo changes ramp over a block.
 After the last note the room rings out and stops, costing nothing. The A/B
 bypass (§8, *Effects*) takes the Room out too: its return fades out over a
@@ -1641,7 +1648,8 @@ take the defaults above.
   `"lowest"` or `"rest"`; left out for all) and `"held": "stay"` for `stay`. A multi with no `zones`
   plays every part from every key.
 - **`chordWait`** (ms, left out at 0), beside `zones`: `chordWaitMs`.
-- **`bus`** (left out at its defaults): `space` is a space's name
+- **`bus`** (left out when every setting is at its default, on/off too; else
+  all of them are written, and one missing from a file takes its default): `space` is a space's name
   (`kReverbSpaces[i].name`; an unknown one warns and plays the Hall).
 - **`eq`** (left out while it's off at its defaults): slopes in dB/oct (12, 24
   or 48; another number warns and takes 24).

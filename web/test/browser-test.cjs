@@ -472,8 +472,15 @@ async function main() {
         if (await lit()) stuck.push("repeated note-on"); await page.evaluate(() => window.synthkit.app.panic());
         await midi([0x91, 65, 100]); await midi([0xb1, 123, 0]);
         if (await lit()) stuck.push("CC 123");
+        // A MIDI key whose release was lost: pressing that key on the page clears it.
+        await page.evaluate(() => window.synthkit.app.panic());
+        const typed = await page.evaluate(() => window.synthkit.app.keyboard.typingOctave);
+        await midi([0x90, typed, 100]);
+        if (!(await lit())) stuck.push("(a MIDI key didn't light)");
+        await page.keyboard.down("KeyA"); await page.keyboard.up("KeyA");
+        if (await lit()) stuck.push("a lost MIDI release, pressed again on the page");
         if (stuck.length) fail(`keyboard: keys stay lit after ${stuck.join(", ")}`);
-        else pass("keyboard: no key stays lit (modifier, text field, repeated note-on, all notes off)");
+        else pass("keyboard: no key stays lit (modifier, text field, repeated note-on, all notes off, lost release)");
       }
 
       // Pedals, mod wheel and knobs on the on-screen keyboard (API.md §9): the
