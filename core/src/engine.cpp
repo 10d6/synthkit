@@ -394,6 +394,15 @@ struct Core {
     }
     if (multiScale) { scale = multiScale; scaleRoot = multiRoot; scaleLock = multiLock; }
   }
+  // Whether that scale puts any of its notes, or its repeat, off the piano's pitch.
+  bool retuned() const {
+    if (scale->n <= 0 || (scale->pianoLayout() && scaleDepth <= 0)) return false;
+    auto off = [](double cents, int key) { return std::fabs(cents - 100.0 * key) > 0.01; };
+    if (off(scale->period, scale->keys)) return true;
+    for (int i = 0; i < scale->n; ++i)
+      if (off(scale->cents[static_cast<std::size_t>(i)], scale->key[static_cast<std::size_t>(i)])) return true;
+    return false;
+  }
   // A note's exact pitch, unless it has one for the note it is now.
   void givePitch(MidiEvent& e) const {
     if (e.pitchNote == e.note) return;
@@ -2111,6 +2120,7 @@ dsp::Rng& VoiceContext::rng() const { return slot_->rng; }
 float VoiceContext::modwheel() const { return slot_->modwheel; }
 float VoiceContext::aftertouch() const { return std::max(core_->aftertouch, slot_->polyAT); }
 float VoiceContext::bend() const { return slot_->bend; }
+float VoiceContext::bendOffset() const { return slot_->bend - core_->bend; }
 float VoiceContext::cc(int n) const { return n == 1 ? slot_->modwheel : core_->ccs[std::clamp(n, 0, 127)]; }
 Beats VoiceContext::noteAge() const { return core_->transport.beat - slot_->startBeat; }
 const Transport& VoiceContext::transport() const { return core_->transport; }
@@ -2189,6 +2199,10 @@ void EventContext::trigger(int shape) {
   core_->mod.trigger(shape - 1, core_->transport, held.data(), static_cast<int>(held.size()));
 }
 double EventContext::sampleRate() const { return core_->sr; }
+double EventContext::scalePitch(int key) const { return sk::scalePitch(*core_->scale, core_->scaleRoot, key, core_->scaleDepth); }
+bool EventContext::retuned() const { return core_->retuned(); }
+double GlobalContext::scalePitch(int key) const { return sk::scalePitch(*core_->scale, core_->scaleRoot, key, core_->scaleDepth); }
+bool GlobalContext::retuned() const { return core_->retuned(); }
 const BusInfo& EventContext::bus() const { return core_->bus; }
 void EventContext::diag(DiagId id, int note, float value, int channel) { core_->diag(id, note, value, channel); }
 void GlobalContext::diag(DiagId id, int note, float value, int channel) { core_->diag(id, note, value, channel); }

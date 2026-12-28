@@ -38,7 +38,7 @@ struct Reg { Reg(const char* n, std::function<void()> f) { registry().emplace_ba
 struct Log {
   struct Start { int note; Beats beat; double pitch; bool legato; bool arp = false; };
   std::vector<Start> starts;
-  struct Mod { Beats beat; float value; int key; double pitch; float wheel = 0, bend = 0; };
+  struct Mod { Beats beat; float value; int key; double pitch; float wheel = 0, bend = 0, bendOffset = 0; };
   std::vector<Mod> mods;  // ctx.get(mod) each block, per voice
 };
 static Log gLog;
@@ -86,6 +86,7 @@ struct TestSynth : Synth {
   double tune(const NoteContext& n) override { return table.read().cents[static_cast<std::size_t>(n.note)] / 100.0; }
   std::vector<MidiEvent> seen;   // what processEvents was given (when reserved)
   void processEvents(EventContext& ctx) override {
+    inEvents = {ctx.retuned(), ctx.scalePitch(64)};
     for (auto& e : ctx.in()) {
       if (seen.size() < seen.capacity()) seen.push_back(e);
       if (!swallowInput) ctx.out(e);
@@ -105,10 +106,13 @@ struct TestSynth : Synth {
   float seenMod = 0;
   float seenWheel = 0;
   bool seenBypass = false;   // the A/B bypass (API.md §8)
+  // The scale, as each context has it (API.md §4c).
+  struct Tuned { bool retuned = false; double e4 = 0; } inEvents, inGlobal;
   void processGlobal(GlobalContext& ctx, Buffer&) override {
     seenBus = ctx.bus();
     seenBypass = ctx.fxBypassed();
     seenMod = ctx.get(modp);
+    inGlobal = {ctx.retuned(), ctx.scalePitch(64)};
     seenWheel = ctx.modwheel();
     if (ownSend) ctx.send();
     for (auto& e : ctx.events())
@@ -135,7 +139,7 @@ struct TestSynth : Synth {
 
 void TestVoice::render(VoiceContext& ctx, Buffer& out) {
   if (pendingLog) { gLog.starts.push_back({ctx.key(), ctx.transport().beat, ctx.pitch(), wasLegato, wasArp}); pendingLog = false; }
-  if (gLog.mods.size() < gLog.mods.capacity()) gLog.mods.push_back({ctx.transport().beat, ctx.get(synth.modp), ctx.key(), ctx.pitch(), ctx.modwheel(), ctx.bend()});
+  if (gLog.mods.size() < gLog.mods.capacity()) gLog.mods.push_back({ctx.transport().beat, ctx.get(synth.modp), ctx.key(), ctx.pitch(), ctx.modwheel(), ctx.bend(), ctx.bendOffset()});
   if (synth.setCustomTo >= 0) ctx.setSource(synth.custom, synth.setCustomTo);
   double inc = ctx.pitchHz() / ctx.sampleRate();
   float g = ctx.get(synth.gain);
@@ -2830,6 +2834,33 @@ static std::vector<std::pair<double, double>> wheelOn(int key, double a, double 
   return v;
 }
 
+// ctx.bendOffset(): the curve's part of the bend, whatever the wheel is doing.
+TEST(automation_bend_offset) {
+  for (bool add : {false, true}) {
+    Harness h(256, kArp);
+    seqOn(h, {{"arp.gate", 100}});
+    automate(h, add ? R"([{"id":1,"target":"sk.bend","mode":"add"}])" : R"([{"id":1,"target":"sk.bend"}])",
+             R"({"steps":2,"notes":[[0,12,2,100]],"auto":{"1":[[0,0.5,1],[1,0.25,1]]}})");
+    MidiEvent w;
+    w.type = MidiEvent::Type::PitchBend;
+    w.value = 0.25f;
+    h.run(11000, {{0, on(60)}, {3000, w}});
+    int key = 0, curve = 0;
+    for (auto& m : gLog.mods) {
+      if (m.key == 60) { ++key; CHECK(m.bendOffset == 0); }              // the player's own key: no curve
+      if (m.key != 72) continue;
+      ++curve;
+      const bool first = m.beat < 0.24, second = m.beat > 0.26 && m.beat < 0.45;
+      if (add && first) CHECK_NEAR(m.bendOffset, 0.5, 0.01);
+      if (add && second) CHECK_NEAR(m.bendOffset, 0.25, 0.01);
+      if (!add && m.beat < 0.12) CHECK_NEAR(m.bendOffset, 0.5, 0.01);     // the wheel at rest
+      if (!add && m.beat > 0.15 && first) CHECK_NEAR(m.bendOffset, 0.25, 0.01);   // moved: the curve stays put
+      if (!add && second) CHECK_NEAR(m.bendOffset, 0, 0.01);
+    }
+    CHECK(key > 20 && curve > 20);
+  }
+}
+
 TEST(automation_stands_in_for_the_wheels) {
   Harness h(256, kArp);
   loadMod(h, R"({"mod":[{"src":"modwheel","dst":"mod","amt":1}]})");
@@ -4341,6 +4372,42 @@ TEST(scale_every_step_arp_and_sequencer) {
   std::vector<double> got;
   for (auto& st : gLog.starts) if (st.arp) got.push_back(st.pitch);
   CHECK(got.size() >= 2 && std::fabs(got[0] - 63.5) < 1e-6 && std::fabs(got[1] - 70) < 1e-6);
+}
+
+// ctx.scalePitch() and ctx.retuned(): the scale, with no note played.
+TEST(scale_as_the_contexts_see_it) {
+  auto is = [](const TestSynth& s, bool retuned, double e4) {
+    return s.inEvents.retuned == retuned && s.inGlobal.retuned == retuned && std::fabs(s.inEvents.e4 - e4) < 1e-6 && std::fabs(s.inGlobal.e4 - e4) < 1e-6;
+  };
+  Harness h;
+  h.run(256);
+  CHECK(is(*h.synth, false, 64));                                  // no scale
+  useScale(*h.eng, "Major");
+  h.run(256);
+  CHECK(is(*h.synth, false, 64));                                  // the piano's own notes
+  useScale(*h.eng, "Bayati", 2);
+  h.run(256);
+  CHECK(is(*h.synth, true, 63.5));
+  h.eng->params().set(h.param("sk.scaleDepth"), 50);
+  h.run(256);
+  CHECK(is(*h.synth, true, 63.75));
+  h.eng->params().set(h.param("sk.scaleDepth"), 0);
+  h.run(256);
+  CHECK(is(*h.synth, false, 64));
+  useScale(*h.eng, "19 equal steps");                              // depth does nothing here
+  h.run(256);
+  CHECK(is(*h.synth, true, scalePitch(scaleOf("19 equal steps"), 0, 64)));
+  // A multi's scale, and a part that isn't tuned.
+  for (bool tuned : {true, false}) {
+    const std::string extra = std::string(kMulti) + (tuned ? "" : R"(,"tuning":false)");
+    MultiRig r(1, extra.c_str());
+    MultiLayout l;
+    l.zones = {zone(0, 0, 127)};
+    l.master.scale = setting("Bayati", 2);
+    r.m->setLayout(l);
+    r.run(256);
+    CHECK(is(static_cast<TestSynth&>(r.m->part(0).synth()), tuned, tuned ? 63.5 : 64));
+  }
 }
 
 TEST(scale_in_a_multi) {

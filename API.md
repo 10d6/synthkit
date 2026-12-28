@@ -392,6 +392,7 @@ void MyVoice::render(VoiceContext& ctx, Buffer& out) {
 | `rng()` | per-voice random stream (same as `rng()` in `start`) |
 | `lfo(n)`, `shape(n)`, `source(s)`, `setSource(s, v)` | modulation sources (§6) |
 | `modwheel()`, `aftertouch()`, `bend()`, `cc(n)` | controller state (aftertouch = max of channel and poly). An automation curve can stand in for the mod wheel (also as `cc(1)`) or the bend, for the notes it moves (§4b) |
+| `bendOffset()` | how far such a curve has `bend()` from the player's wheel, in the same units; 0 without one (§4b) |
 | `noteAge()` | beats since the note started |
 | `transport()`, `sampleRate()`, `frames()` | |
 
@@ -590,7 +591,8 @@ delay, chorus…). `GlobalContext` has `get/choice/on/ramp`, `modwheel()`,
 `cc(n)`, `activeVoices()`, `lfo(n)`, `shape(n)`, `setSource(src, v)` (§6),
 `events()` (what the voices were just given, §4a),
 `post(message, {values})` (§9b), `bus()` and `send()` (a multi's shared
-effects bus, §5b), `fxBypassed()` (the A/B bypass, §8),
+effects bus, §5b), `scalePitch(key)` and `retuned()` (the scale being played,
+§4c), `fxBypassed()` (the A/B bypass, §8),
 `diag(finding, note, value, channel)` (§10a), `transport()`, `sampleRate()`,
 `frames()`.
 
@@ -662,6 +664,7 @@ void processEvents(EventContext& ctx) override {
 | `ctx.setParam(p, value)` | move a parameter: in effect from the start of this block (unlike a `cc()` mapping, which moves at the CC's own sample, §3); the page and the host follow |
 | `ctx.messages()`, `ctx.post(m, {values})` | messages from the page since the last block, and sending one back (§9b) |
 | `ctx.bus()` | a multi's shared effects bus, as this part sees it (§5b) |
+| `ctx.scalePitch(key)`, `ctx.retuned()` | the scale being played (§4c) |
 | `ctx.diag(finding, note, value, channel)` | logs a finding of the synth's own into its diagnostics report (§10a) |
 
 Events are `MidiEvent`s (`type`, `note`, `vel`, `gain` and `moved` (§5b), `cc`, `value`, `channel`,
@@ -963,6 +966,10 @@ curves belong to the pattern, so `arp.pattern` changes them with the notes.
   notes keep the player's. **Set** replaces the wheel, **Add** moves it (−1…1),
   within its ends. No MIDI is sent: `processEvents` sees only what's played,
   and a parameter bound with `.cc(1)` doesn't move (automate it directly).
+  A synth that sounds in `processGlobal` and takes the wheel from its events
+  adds the curve's part: `ctx.bendOffset()` in its voice's `render`, kept by
+  `ctx.key()`. Voices render before `processGlobal` in each control block, so
+  it's there in time.
 - **A mod source,** `arp.auto1`…`arp.auto4` (0…1), for the matrix (§6): one
   curve, any number of destinations, each with its own amount.
 
@@ -1114,10 +1121,18 @@ key (`note`, `ctx.key()`, note-offs, zones), and a synth asks for its pitch:
 | `StartInfo::pitch` | as a voice starts: the scale's pitch and `tune()`, for what depends on how high a note is |
 | `MidiEvent::pitch` | in `ctx.in()` (§4a) and `ctx.events()`: the scale's pitch, for a synth that sounds in `processGlobal`; add `tune()`'s offset yourself if you have one |
 | `NoteContext::pitch` | in `tune()`: the scale's pitch |
+| `scalePitch(key)` | in `EventContext` and `GlobalContext`: the scale's pitch for any key, played or not |
 
 All are fractional MIDI notes (63.5 is E half-flat). A table indexed by how
 high a note is (string gauges, hammer hardness) should use the pitch, rounded:
 in 19 equal steps, key 98 sounds an octave above key 79.
+
+`retuned()`, in the same two contexts, says whether the scale being played (the
+patch's or the multi's, at its depth) puts any of its notes off the piano's
+pitch: true in Bayati, false in Major. One note can't tell, as a scale's root
+is at the piano's pitch. It's for a player that shades its own intonation,
+which should stop when the scale says exactly where each note goes. Both are
+as the block began, and leave out `tune()`, `sk.a4` and a multi's tuning.
 
 `e.setPitch(p)` in `processEvents` gives a note a pitch of its own, which it
 keeps. An event you make, or move to another `note`, gets the scale's.
