@@ -55,6 +55,7 @@ struct SynthInfo {
     bool interval = true;        // sk.interval (and the multi's Key, which counts it)
     bool counter = true;         // sk.counter
     bool echo = true;            // sk.echo… (sk.echoClimb only with interval)
+    bool sustainPedal = true;    // off: CC 64 holds no notes, only the arpeggiator's and sequencer's keys (API.md §4)
   } features;
   // synth.json "scales": the scales the page offers, by name or group (empty: all).
   std::vector<std::string> scales;

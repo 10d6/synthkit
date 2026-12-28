@@ -168,6 +168,7 @@ check the synth against it.
 | `fxBypass` | false | the synth's effects follow the A/B bypass (§8, *Effects*) though its layout has no `power` panels (a synth with its own page, say): the page shows *Bypass FX*. A layout with a `power` panel, or a multi, shows it anyway |
 | `transpose`, `scale`, `interval`, `counter`, `echo` | true (`counter` and `echo` false in the template) | the kit's key settings (§4): `sk.transpose`; the patch's scales (§4c: `sk.scaleSlot`, `sk.scaleLock`, `sk.scaleDepth` and custom state `sk.scale`); `sk.interval`; `sk.counter`; `sk.echo…` (`sk.echoClimb` only with `interval`). `false` leaves those parameters out altogether: not in the host's list, patches or the page. Turning one on later is safe; turning one off once released isn't (patches and projects lose those settings) |
 | `scale` as text | `"simple"` (what `true` means) | how much of §4c a player sees: `"none"` (as `false`: no scale of its own, though it still follows a multi's), `"simple"` (the *Scale* control, with its editor behind *Edit*) or `"full"` (the editor is always on the page too) |
+| `sustainPedal` | true | `false`: an instrument without one (a bowed string, a wind). CC 64 holds no notes (§4) |
 | `tuning` | true | `false`: never tuned by a scale, its own or a multi's (drums, sound effects) |
 | `multi` | false (`true` in the template) | the synth can be played as a Multi: parts, each one patch of the synth, with zones that split, layer and velocity-layer them (§5b). On the page, each part is a voice with its own tab (PAGE.md §5) |
 
@@ -452,6 +453,12 @@ size (the kit checks this, §10).
   With `sk.halfPedal` off, the pedal is down from half way. A synth without
   the amp envelope reads `ctx.pedal()` and `ctx.released()` to do the same
   in its own release.
+- **An instrument without a sustain pedal** says so in `synth.json`:
+  `"features": { "sustainPedal": false }`. CC64 then holds no notes, neither
+  the voices' (`ctx.pedal()` stays 0) nor those of a multi's *Highest* and
+  *Lowest* zones (§5b). It still holds the arpeggiator's and sequencer's keys
+  (§4b), and still arrives as an event, `ctx.cc(64)` and `cc.64`, for a synth
+  that has another use for it. The sostenuto pedal isn't affected.
 - **Sostenuto pedal.** CC66, down from half way (it has no depth). Pressing it
   catches the notes sounding at that moment (keys down, or already held by
   the sustain pedal) and holds them when their keys come up; notes played
@@ -1413,6 +1420,9 @@ to B3 and a lead from C4 never play the same key).
   `MidiEvent::moved` set: its key is still down, but the note is over here, so
   the kit's voices, arpeggiator and sequencer don't let the pedal hold it. A
   synth that sounds in `processGlobal` with a pedal of its own does the same.
+  With `features.sustainPedal` off (§4) these zones ignore the pedal, except on
+  a part whose arpeggiator or sequencer is on: there it holds the keys. Turn
+  that off with the pedal down, and the note only the pedal held ends.
 - **Chords.** Keys at the same sample are decided together. A chord played by
   hand arrives over some milliseconds, and by default (`MultiLayout::chordWaitMs`
   0) each key sounds at once and notes move as the rest arrive. With a wait

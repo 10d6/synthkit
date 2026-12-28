@@ -3743,6 +3743,84 @@ TEST(multi_by_note_pedal) {
   CHECK(r.active(0) + r.active(1) + r.active(2) == 0);
 }
 
+// features.sustainPedal off (API.md §4): the pedal holds no notes.
+TEST(no_sustain_pedal_voices) {
+  Harness h(256, R"(,"sustainPedal":false)");
+  h.eng->params().set(h.param("env1.release"), 0.002);
+  h.run(4800, {{0, CC{64, 1}}, {10, on(60)}, {2000, off(60)}});
+  CHECK(h.eng->takeStats().activeVoices == 0);
+  // Half down, it doesn't stretch the release either.
+  h.run(4800, {{h.pos, CC{64, 0.5f}}, {h.pos + 10, on(60)}, {h.pos + 2000, off(60)}});
+  CHECK(h.eng->takeStats().activeVoices == 0);
+  // The arpeggiator's keys are still held.
+  Harness a(256, R"(,"arp":true,"sustainPedal":false)");
+  arpOn(a);
+  a.run(4800, {{0, CC{64, 1}}, {10, on(60)}, {2000, off(60)}});
+  gLog.starts.clear();
+  a.run(48000);
+  CHECK(gLog.starts.size() >= 4);
+  a.run(12000, {{a.pos, CC{64, 0}}});
+  gLog.starts.clear();
+  a.run(48000);
+  CHECK(gLog.starts.empty());
+}
+
+TEST(no_sustain_pedal_by_note) {
+  const std::string bare = std::string(kMulti) + R"(,"arp":true,"sustainPedal":false)";
+  for (bool stay : {false, true}) {
+    MultiRig r(3, bare.c_str());
+    quickRelease(r);
+    r.layout(3, bassPadLead(stay));
+    // Every part lets go with its keys.
+    r.play(4800, {{0, CC{64, 1}}, {10, on(48)}, {10, on(64)}, {10, on(67)}});
+    CHECK(r.active(0) == 1 && r.active(1) == 1 && r.active(2) == 1);
+    r.play(4800, {{0, off(48)}, {0, off(64)}, {0, off(67)}});
+    CHECK(r.active(0) == 0 && r.active(1) == 0 && r.active(2) == 0);
+    // Pedal down, a following zone still moves to a held key, as with it up.
+    r.play(4800, {{0, on(64)}, {0, on(67)}});
+    r.play(4800, {{0, off(67)}});
+    PLAYS(r, (stay ? "|64|" : "||64"));
+    r.play(4800, {{0, CC{64, 0}}});
+    PLAYS(r, (stay ? "|64|" : "||64"));
+    r.play(4800, {{0, off(64)}});
+    CHECK(r.active(1) == 0 && r.active(2) == 0);
+  }
+  // With the arpeggiator on, a part's zone holds its key under the pedal, and
+  // its next key ends it. The other parts still don't.
+  MultiRig r(3, bare.c_str());
+  quickRelease(r);
+  r.layout(3, bassPadLead());
+  ParamStore& lead = r.m->part(2).params();
+  lead.set(lead.find("arp.on"), 1);
+  auto& s = static_cast<TestSynth&>(r.m->part(2).synth());
+  s.seen.reserve(64);
+  auto told = [&] {
+    std::string t;
+    for (auto& e : s.seen) if (e.isNoteOn() || e.isNoteOff()) t += (e.isNoteOn() ? " on" : " off") + std::to_string(e.note);
+    s.seen.clear();
+    return t;
+  };
+  r.play(4800, {{0, CC{64, 1}}, {10, on(48)}, {10, on(67)}, {2000, off(48)}, {2000, off(67)}});
+  CHECK(r.active(0) == 0 && told() == " on67");
+  r.play(4800, {{0, on(72)}, {2000, off(72)}});
+  CHECK(told() == " off67 on72");
+  // Turned off with the pedal still down: what only the pedal held ends.
+  lead.set(lead.find("arp.on"), 0);
+  r.play(4800);
+  CHECK(told() == " off72" && r.active(2) == 0);
+  r.play(4800, {{0, on(74)}, {2000, off(74)}});
+  CHECK(told() == " on74 off74" && r.active(2) == 0);
+  // The same with a key still held: the zone moves to it.
+  lead.set(lead.find("arp.on"), 1);
+  r.play(4800, {{0, on(65)}, {0, on(74)}, {2000, off(74)}});
+  told();
+  lead.set(lead.find("arp.on"), 0);
+  r.play(4800);
+  CHECK(told() == " on65 off74");
+  r.play(4800, {{0, off(65)}, {10, CC{64, 0}}});
+  CHECK(r.active(1) == 0 && r.active(2) == 0);
+}
+
 TEST(multi_by_note_chord_wait) {
   MultiRig r(3);
   quickRelease(r);
@@ -3802,7 +3880,7 @@ TEST(multi_by_note_random_playing_always_ends) {
   for (uint32_t seed = 1; seed <= 40; ++seed) {
     std::string first;
     for (int block : {256, 37}) {
-      MultiRig r(3, kMulti, block);
+      MultiRig r(3, seed % 2 ? kMulti : R"(,"multi":true,"sustainPedal":false)", block);
       quickRelease(r);
       MultiLayout l;
       l.parts = 3;

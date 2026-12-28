@@ -384,6 +384,14 @@ struct Multi::Impl {
   uint64_t chordDue = kNever;
   std::array<uint64_t, kMaxZones> moveDue = [] { std::array<uint64_t, kMaxZones> a; a.fill(kNever); return a; }();
   std::array<bool, 16> pedal{};
+  // The parts whose Highest and Lowest zones the pedal holds: all of them or,
+  // for an instrument without one (features.sustainPedal off), those with the
+  // arpeggiator or sequencer on, whose keys it still holds (API.md §4b).
+  std::array<bool, kMaxParts> pedalParts{};
+  int pArpOn = -1;
+  bool pedalHolds(int part, int channel) const {
+    return pedal[static_cast<std::size_t>(channel & 15)] && pedalParts[static_cast<std::size_t>(part)];
+  }
   static constexpr double kMoveSec = 0.03;
   bool keysChanged = false;
   std::array<std::atomic<uint8_t>, 128> keyMask{};   // keyParts()
@@ -675,7 +683,7 @@ struct Multi::Impl {
       for (int i = 0; i < k.count; ++i) {
         Route& r = k.r[static_cast<std::size_t>(i)];
         if (r.zone < 0 || !outer(r.kind)) continue;
-        if (pedal[e.channel & 15]) {
+        if (pedalHolds(r.part, e.channel)) {
           r.ghost = r.kept = true;
           k.offVel = e.vel;
           continue;
@@ -758,7 +766,7 @@ struct Multi::Impl {
       if (best < 0) continue;
       Key& k = keys[static_cast<std::size_t>(best)];
       if (plays(k, z)) continue;
-      if (!k.fresh && (z != moveZone || rz.z.stay || pedal[k.on.channel & 15])) continue;
+      if (!k.fresh && (z != moveZone || rz.z.stay || pedalHolds(rz.z.part, k.on.channel))) continue;
       if (k.count >= kMaxRoutes) continue;
       // Only the pedal had the last note: it ends first, as its key is up and
       // a legato part should strike the new one.
@@ -815,7 +823,7 @@ struct Multi::Impl {
     moveDue[static_cast<std::size_t>(zone)] = kNever;
     for (uint16_t i : live) {
       Key& k = keys[i];
-      if (!pedal[i / 128]) {
+      if (!pedalHolds(rt->zones[static_cast<std::size_t>(zone)].z.part, i / 128)) {
         endRoutes(k, k.on, k.offVel, sample, false, [&](const Route& r) { return r.ghost && r.zone == zone; });
         continue;
       }
@@ -853,16 +861,32 @@ struct Multi::Impl {
     const bool lifted = p && !downNow;
     p = downNow;
     if (!lifted || !rt->byNote) return;
-    for (int z = 0; z < rt->zoneCount; ++z) {
-      if (!outer(rt->zones[static_cast<std::size_t>(z)].z.notes) || moveDue[static_cast<std::size_t>(z)] != kNever) continue;
-      const int best = follows(z) ? bestKey(z) : -1;
-      if (best < 0 || plays(keys[static_cast<std::size_t>(best)], z)) { endGhosts(z, sample); continue; }
-      for (uint16_t i : live)
-        for (int n = 0; n < keys[i].count; ++n)
-          if (Route& r = keys[i].r[static_cast<std::size_t>(n)]; r.zone == z) r.kept = false;   // from here it moves as from any key let go
-      moveDue[static_cast<std::size_t>(z)] = samples + static_cast<uint64_t>(std::max(sample, 0)) + static_cast<uint64_t>(kMoveSec * sr);
-    }
+    for (int z = 0; z < rt->zoneCount; ++z)
+      if (pedalParts[static_cast<std::size_t>(rt->zones[static_cast<std::size_t>(z)].z.part)]) pedalLetsGo(z, sample);
     pruneLive();
+  }
+  // The pedal no longer holds this zone.
+  void pedalLetsGo(int z, int sample) {
+    if (!outer(rt->zones[static_cast<std::size_t>(z)].z.notes) || moveDue[static_cast<std::size_t>(z)] != kNever) return;
+    const int best = follows(z) ? bestKey(z) : -1;
+    if (best < 0 || plays(keys[static_cast<std::size_t>(best)], z)) { endGhosts(z, sample); return; }
+    for (uint16_t i : live)
+      for (int n = 0; n < keys[i].count; ++n)
+        if (Route& r = keys[i].r[static_cast<std::size_t>(n)]; r.zone == z) r.kept = false;   // from here it moves as from any key let go
+    moveDue[static_cast<std::size_t>(z)] = samples + static_cast<uint64_t>(std::max(sample, 0)) + static_cast<uint64_t>(kMoveSec * sr);
+  }
+  // Which parts the pedal holds now. One whose arpeggiator has just been turned
+  // off, in an instrument without a pedal, lets go of what only the pedal held.
+  void updatePedalParts() {
+    if (info.features.sustainPedal) return;
+    for (std::size_t p = 0; p < engines.size(); ++p) {
+      const bool was = pedalParts[p], now = pArpOn >= 0 && engines[p]->params().get(pArpOn) >= 0.5f;
+      pedalParts[p] = now;
+      if (!was || now || !rt->byNote) continue;
+      for (int z = 0; z < rt->zoneCount; ++z)
+        if (rt->zones[static_cast<std::size_t>(z)].z.part == static_cast<int>(p)) pedalLetsGo(z, 0);
+      pruneLive();
+    }
   }
 
   // All notes off, or all sound off, on a channel: its keys count as up, so one
@@ -985,8 +1009,10 @@ Multi::Multi(const EngineFactory& make, int maxParts) : impl_(std::make_unique<I
     e->setLimiterEnabled(false);
     e->setKeyswitchMarking(false);   // the router marks them (API.md §4)
   }
-  // Linked controls: synth.json's "links" must name parameters.
   const ParamStore& ps = impl_->engines[0]->params();
+  impl_->pedalParts.fill(impl_->info.features.sustainPedal);
+  impl_->pArpOn = impl_->info.features.arp ? ps.find("arp.on") : -1;
+  // Linked controls: synth.json's "links" must name parameters.
   for (const auto& id : impl_->info.links.params) {
     const int i = ps.find(id);
     if (i < 0) fail("synth.json: \"links\" has \"" + id + "\", which isn't a parameter");
@@ -1083,6 +1109,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
   m.pickLayout();                     // (may end notes: into the first chunk's events)
   const bool stopped = m.reqAllOff.exchange(0) != 0;
   if (m.reqPanic.exchange(0) != 0 || stopped) m.clearRoutes();
+  m.updatePedalParts();
 
   const double bpm = host.bpm > 1 ? host.bpm : 120;
   const int nParts = static_cast<int>(m.engines.size());

@@ -280,6 +280,7 @@ SynthInfo SynthInfo::fromJson(const Json& j) {
   o.interval = f["interval"].boolean(true);
   o.counter = f["counter"].boolean(true);
   o.echo = f["echo"].boolean(true);
+  o.sustainPedal = f["sustainPedal"].boolean(true);
   if (!s.links.params.empty() && !o.multi) fail("synth.json: \"links\" needs features.multi");
   return s;
 }
@@ -1869,8 +1870,10 @@ struct Core {
 
   // CC 64. Fully down holds key-ups (s.sustained); half down lets them fade
   // with a stretched release (releaseScale), which follows the pedal as it
-  // moves; up releases normally.
+  // moves; up releases normally. An instrument without one (features.sustainPedal
+  // off) leaves it up: only the arpeggiator and sequencer see it.
   void setPedal(float raw) {
+    if (!info.features.sustainPedal) return;
     const bool was = sustain;
     pedal = pedalDepth(raw);
     sustain = pedal >= 1.f;
