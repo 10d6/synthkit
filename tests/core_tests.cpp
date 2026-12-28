@@ -4314,6 +4314,44 @@ TEST(scale_events_carry_the_pitch) {
   CHECK(gLog.starts.size() == 1 && std::fabs(gLog.starts[0].pitch - 60.33) < 1e-6);
 }
 
+// API.md §4, "Two keys on one note": a synth can tell two keys locked onto one
+// note (a note-off comes between) from one key pressed again (none does).
+TEST(scale_locked_keys_differ_from_a_repress) {
+  auto told = [](TestSynth& s) {
+    std::string t;
+    for (auto& e : s.seen) t += (e.isNoteOn() ? " on" : " off") + std::to_string(e.note);
+    s.seen.clear();
+    return t;
+  };
+  Harness h;
+  h.synth->seen.reserve(64);
+  useScale(*h.eng, "Major");
+  h.run(4800, {{0, on(60)}, {2400, on(61)}});                      // 61 is locked to 60
+  CHECK(h.synth->seen.size() == 3 && h.synth->seen[1].sample == h.synth->seen[2].sample);
+  CHECK(told(*h.synth) == " on60 off60 on60");
+  h.run(4800, {{h.pos, off(61)}});
+  CHECK(told(*h.synth) == "");                                     // 60 still holds it
+  h.run(4800, {{h.pos, off(60)}});
+  CHECK(told(*h.synth) == " off60");
+  h.run(4800, {{h.pos, on(60)}, {h.pos + 2400, on(60)}});          // its note-off was lost
+  CHECK(told(*h.synth) == " on60 on60");
+
+  // The same with a multi's scale, and with two zones onto one note.
+  for (bool zones : {false, true}) {
+    MultiRig r(1);
+    auto& s = static_cast<TestSynth&>(r.m->part(0).synth());
+    s.seen.reserve(64);
+    MultiLayout l;
+    l.parts = 1;
+    l.zones = {zone(0, 0, 60), zone(0, 61, 127)};
+    if (zones) l.zones[1].transpose = -1;
+    else { l.master.scale = setting("Major"); l.master.scaleLock = true; }
+    r.m->setLayout(l);
+    r.play(4800, {{0, on(60)}, {2400, on(61)}});
+    CHECK(told(s) == " on60 off60 on60");
+  }
+}
+
 TEST(scale_every_step_arp_and_sequencer) {
   // Nineteen keys to the octave: the arpeggiator's second octave is 19 keys up.
   Harness h(256, kArp);
