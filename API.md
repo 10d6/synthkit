@@ -434,7 +434,13 @@ size (the kit checks this, §10).
   second key sends its note-off, then its note-on, at the same sample, and
   the note ends with the last of the keys let go. So in `ctx.in()` a second
   note-on with no note-off before it is always one key pressed again (above),
-  never two keys. (Per channel: the same note on two channels is two notes.)
+  never two keys. The reverse doesn't hold: a multi (§5b) deals with a key
+  pressed again before its parts see it, sending the lost note-off just before
+  the new note-on, which looks the same as two keys. With
+  `features.multi` on, the page and the plugins play every sound through a
+  multi, a single one too, so there a synth can't tell the two apart; the
+  diagnostics report can (`engine.router`, §10a). (Per channel: the same note
+  on two channels is two notes.)
 - **Unison** voices are spread across `±unisonDetune` cents and panned across
   `unisonSpread`, each at 1/√n gain.
 - **Release velocity.** A note-off's velocity is how quickly the key came
