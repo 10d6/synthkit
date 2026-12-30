@@ -251,6 +251,19 @@ async function main() {
   await ev(() => window.synthkit.model.history.undo());
   await ev(() => window.synthkit.model.history.undo());
   await select(0);
+  // Modulate… on another voice's Pan: that voice is selected, and gets the route.
+  {
+    const n = () => ev(() => [0, 1].map((p) => window.synthkit.model.routesOf(p).filter((r) => r.dst === "sk.pan").length));
+    const was = await n();
+    await page.click(`${tab(1)} [data-param="sk.pan"] .knob-dial`, { button: "right" });
+    await page.click('.menu-item:has-text("Modulate")');
+    await page.click('.pick-pop .pick-cat:text-is("LFOs")');
+    await page.click('.pick-pop .pick-item:has-text("LFO 1")');
+    const now = await n();
+    check(now[0] === was[0] && now[1] === was[1] + 1 && await ev(() => window.synthkit.model.part === 1), "Modulate on another voice's Pan selects it and adds the route there", { was, now });
+    await ev(() => window.synthkit.model.history.undo());
+    await select(0);
+  }
 
   // Save as new voice: a copy in your presets under a name not taken (a number after it);
   // the voice itself and the multi don't change.
@@ -1191,6 +1204,30 @@ async function main() {
     const file = si === 0 ? "web-render.f32" : `web-render-${path.basename(scenarioPath, ".json")}.f32`;
     fs.writeFileSync(path.join(outDir, file), buf);
     pass(`multi scenario ${path.basename(scenarioPath)} rendered through the worklet: ${(n / 48000).toFixed(2)} s`);
+  }
+
+  // ---- Pan and Tune are mod destinations, from the voice row's own knobs ------------------------
+  {
+    const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const p2 = await ctx2.newPage();
+    p2.on("pageerror", (e) => errors.push(String(e)));
+    await p2.goto(url);
+    await p2.waitForFunction(() => window.synthkit && window.synthkit.model, null, { timeout: 15000 });
+    for (const [id, name] of [["sk.pan", "Pan"], ["sk.a4", "Tune"]]) {
+      await p2.click(`.single-tab [data-param="${id}"] .knob-dial`, { button: "right" });
+      await p2.click('.menu-item:has-text("Modulate")');
+      await p2.click('.pick-pop .pick-cat:text-is("LFOs")');
+      await p2.click('.pick-pop .pick-item:has-text("LFO 1")');
+      const last = await p2.evaluate(() => window.synthkit.model.routes().pop());
+      const shown = await p2.evaluate(() => [...document.querySelectorAll(".route .pick-btn")].map((b) => b.textContent));
+      check(last && last.dst === id && last.src === "lfo1" && shown.some((t) => t.startsWith(name)), `right-click ${name} → Modulate routes to it`, { last, shown });
+    }
+    await p2.keyboard.down("a");
+    const ringed = await p2.waitForFunction(() => ["sk.pan", "sk.a4"].every((id) => document.querySelector(`.single-tab [data-param="${id}"] .knob-mod`).getAttribute("d")), null, { timeout: 8000 }).then(() => true, () => false);
+    check(ringed, "Pan and Tune show their modulation rings while a note plays");
+    await p2.screenshot({ path: path.join(outDir, "pan-tune-rings.png") });
+    await p2.keyboard.up("a");
+    await ctx2.close();
   }
 
   check(errors.length === 0, "no console errors", errors);

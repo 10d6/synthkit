@@ -883,12 +883,14 @@ function skPickButton(app, { title, groups, value, onchange, none, label }) {
   return btn;
 }
 
+// What a destination is called: A4 as its knob is.
+const skDestinationName = (p) => (p.id === "sk.a4" ? "Tune" : p.name);
 function skDestinationGroups(model) {
   const groups = new Map();
   for (const p of model.modulatable()) {
     const g = p.group || "Sound";
     if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push({ id: p.id, name: p.name });
+    groups.get(g).push({ id: p.id, name: skDestinationName(p) });
   }
   return [...groups].map(([label, items]) => ({ label, items }));
 }

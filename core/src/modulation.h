@@ -140,6 +140,9 @@ class Modulation {
   // Once per control block, before voices: global sources and global values.
   void beginBlock(const float* values, const Transport& t, double seconds, int len,
                   float modwheel, float bend, float aftertouch, const float* ccs, bool ownModwheel = false, bool ownBend = false);   // own: voices may each have their own
+  // One parameter with only what every voice shares applied: no automation, and
+  // no route with a per-voice source (after beginBlock).
+  float sharedParam(int p, const float* values) const;
   const float* globalValues() const { return gvals_.data(); }
   // Global modulation applied to `vals` in place, with the sources as they
   // were at the last control block: for code that runs before this block's

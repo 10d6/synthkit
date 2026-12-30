@@ -1036,6 +1036,74 @@ TEST(pitch_and_level_destinations) {
   CHECK(peak < 1e-6);  // voice level pulled to zero
 }
 
+// 0.5 s of the notes given, all at full velocity: each side's RMS over the last
+// half, and the left's (or right's) upward zero crossings there.
+struct Sides { double l = 0, r = 0; int crossings = 0; };
+static Sides sidesOf(Harness& h, std::initializer_list<int> notes) {
+  std::vector<MidiEvent> ev;
+  for (int n : notes) ev.push_back(on(n, 1.f));
+  Sides s;
+  float l[256], r[256], last = 0;
+  const int blocks = 96;
+  for (int b = 0; b < blocks; ++b) {
+    float* o[2] = {l, r};
+    h.eng->process(o, 2, 256, ev.data(), static_cast<int>(ev.size()), h.ht);
+    ev.clear();
+    if (b < blocks / 2) continue;
+    for (int i = 0; i < 256; ++i) {
+      s.l += l[i] * l[i];
+      s.r += r[i] * r[i];
+      if (last <= 0 && l[i] + r[i] > 0) ++s.crossings;
+      last = l[i] + r[i];
+    }
+  }
+  s.l = std::sqrt(s.l / (blocks / 2 * 256));
+  s.r = std::sqrt(s.r / (blocks / 2 * 256));
+  return s;
+}
+
+TEST(pan_destination) {
+  auto play = [](const char* mod, std::initializer_list<int> notes, double knob = 0) {
+    Harness h(256, kMod);
+    loadMod(h, (std::string(R"({"params":{"sk.pan":)") + std::to_string(knob) + R"(},"mod":[)" + mod + "]}").c_str());
+    return sidesOf(h, notes);
+  };
+  const Sides c = play("", {60});
+  CHECK(c.l > 0.05);
+  CHECK_NEAR(c.l, c.r, 1e-6);
+  // Shared by all voices: at the output.
+  Sides s = play(R"({"src":"const","dst":"sk.pan","amt":0.5})", {60});
+  CHECK(s.l < 1e-6);
+  CHECK_NEAR(s.r, c.r, 1e-5);
+  // Per voice: each key has its own place, with others sounding too.
+  const char* key = R"({"src":"key","dst":"sk.pan","amt":1})";
+  const Sides lo = play(key, {30}), hi = play(key, {90}), both = play(key, {30, 90});
+  CHECK(lo.l > 0.05 && lo.r < 1e-6);
+  CHECK(hi.r > 0.05 && hi.l < 1e-6);
+  CHECK_NEAR(both.l, lo.l, 1e-5);
+  CHECK_NEAR(both.r, hi.r, 1e-5);
+  // From a knob that's off centre: the voice lands where knob + route say.
+  s = play(R"({"src":"velocity","dst":"sk.pan","amt":-0.25})", {60}, 0.5);
+  CHECK_NEAR(s.l, c.l, 1e-4);
+  CHECK_NEAR(s.r, c.r, 1e-4);
+  // A shared and a per-voice route together.
+  s = play(R"({"src":"const","dst":"sk.pan","amt":0.25},{"src":"velocity","dst":"sk.pan","amt":-0.25})", {60});
+  CHECK_NEAR(s.l, c.l, 1e-4);
+  CHECK_NEAR(s.r, c.r, 1e-4);
+}
+
+TEST(tune_destination) {
+  auto crossings = [](const char* mod, int note) {
+    Harness h(256, kMod);
+    loadMod(h, (std::string(R"({"mod":[)") + mod + "]}").c_str());
+    return sidesOf(h, {note}).crossings;   // in 0.256 s
+  };
+  const double sec = 48 * 256 / 48000.0;
+  CHECK_NEAR(crossings("", 93), 1760 * sec, 1.5);
+  CHECK_NEAR(crossings(R"({"src":"const","dst":"sk.a4","amt":0.5})", 93), 1920 * sec, 1.5);      // A4 = 480
+  CHECK_NEAR(crossings(R"({"src":"velocity","dst":"sk.a4","amt":-0.25})", 93), 1680 * sec, 1.5);  // per voice: 420
+}
+
 TEST(mod_patch_round_trip_and_warnings) {
   Harness h(256, kMod);
   Json p = h.eng->savePatch();

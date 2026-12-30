@@ -259,8 +259,8 @@ element.
 | `unison` | `unison: true` | 1…8, integer | 1 |
 | `unisonDetune` | `unison: true` | 0…100 ct | 12 |
 | `unisonSpread` | `unison: true` | 0…1 | 0.5 |
-| `sk.a4` | always | 400…480 Hz | 440 |
-| `sk.pan` | always | −1…1: a balance after `master` (§4) | 0 |
+| `sk.a4` | always | 400…480 Hz; a mod destination (§6) | 440 |
+| `sk.pan` | always | −1…1: a balance after `master` (§4); a mod destination (§6) | 0 |
 | `sk.transpose` | `transpose` (default on) | −48…+48 st, integer: moves every key (below) | 0 |
 | `sk.scaleSlot` | `scale` (default on) | choices A, B, C, D: which of the patch's scales plays (§4c); an empty one is piano tuning, or the multi's scale | 0 (A) |
 | `sk.scaleLock` | `scale` | toggle: a key outside the patch's scale plays the nearest note in it | 1 |
@@ -1756,15 +1756,30 @@ destination's full knob range, in normalised (knob) units, so an amount means
 the same on a log cutoff as on a linear mix. Routes to the same destination
 add, and the result is clamped to the parameter's range.
 
-**Kit destinations,** added with `modSlots`:
+**Kit destinations:**
 
 | ID | Range | Default | |
 |---|---|---|---|
 | `sk.pitch` | −12…+12 st | 0 | pitch offset (vibrato, pitch envelopes). Every voice's `pitch()`/`pitchHz()` includes it. |
 | `sk.level` | 0…1 | 1 | voice level, applied by the kit after the amp envelope (tremolo, gates, pedal pumps) |
+| `sk.a4` | 400…480 Hz | 440 | Tune on the page: `pitchHz()` follows it, each voice its own. The full range is −165…+151 cents, so an amount of 1% is about 3 cents. `pitch()` doesn't include it |
+| `sk.pan` | −1…1 | 0 | pan (below) |
 | `lfoN.rate`, `lfoN.phase`, `lfoN.depth` | | | LFOs modulating LFOs (below) |
 | `shapeN.rate`, `shapeN.offset`, `shapeN.depth` | | | §6a |
 | `arp.gate`, `arp.swing`, `arp.evolve`, `arp.pattern`, `arp.xfade`, `arp.keyLevel`, `arp.seqLevel` | | | with `features.arp` (§4b) |
+
+`sk.pitch` and `sk.level` come with `modSlots`; `sk.a4` and `sk.pan` are always
+there (§3).
+
+**Pan** follows shared sources (a Global LFO, the mod wheel, a Bar shape) at
+the output, so the synth's own effects move with the notes. What is a voice's
+own (velocity, key, random, a Per Voice LFO, its automation) moves that voice
+alone, before `processGlobal`: each note has its own place, and the effects
+hear it there. The two add up with the knob. One limit: a side the knob or a
+shared source has turned down can be raised again by at most 6 dB, so in a part
+panned past about ±67% a voice can't come all the way back, and in one
+panned hard over it stays on that side. A synth that makes its sound in
+`processGlobal` gets only the shared part.
 
 `sk.ageSpan` (1–32 beats, integer, default 4; not modulatable), also added
 with `modSlots`, sets the span of `note.age`.
