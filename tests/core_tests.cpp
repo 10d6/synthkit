@@ -4424,7 +4424,8 @@ TEST(scale_events_carry_the_pitch) {
 }
 
 // API.md §4, "Two keys on one note": a synth can tell two keys locked onto one
-// note (a note-off comes between) from one key pressed again (none does).
+// note (a note-off comes between) from one key pressed again (none does), but
+// not in a multi, whose router sends the lost note-off itself.
 TEST(scale_locked_keys_differ_from_a_repress) {
   auto told = [](TestSynth& s) {
     std::string t;
@@ -4458,6 +4459,11 @@ TEST(scale_locked_keys_differ_from_a_repress) {
     r.m->setLayout(l);
     r.play(4800, {{0, on(60)}, {2400, on(61)}});
     CHECK(told(s) == " on60 off60 on60");
+    r.play(4800, {{0, off(60)}, {0, off(61)}});
+    CHECK(told(s) == " off60");
+    r.play(4800, {{0, on(60)}, {2400, on(60)}});                   // its note-off was lost
+    CHECK(told(s) == " on60 off60 on60");
+    CHECK(r.m->diagnostics()["router"]["represses"].number() == 1);   // only the re-press counts
   }
 }
 
