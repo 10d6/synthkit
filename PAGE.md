@@ -299,6 +299,9 @@ wheel, arrow keys when focused, double-click to reset, clicking the value to
 type one, and right-click for MIDI learn, reset and **Modulate…** (adds a
 matrix route from any source, and opens whatever tab or folded panel hides
 the matrix). Modulated knobs show a live outer ring for the most recent voice.
+A voice's **Pan** and **Tune** knobs, in its tab or row, have *Modulate…* and
+the ring too; in a multi, *Modulate…* on another voice's selects that voice
+first, since the matrix is the selected voice's.
 
 **Info text** (an ⓘ beside a label or panel title, from the layout's `info` or
 `paramInfo`) shows on hover or keyboard focus, and stays up after a click or

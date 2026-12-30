@@ -378,6 +378,21 @@ float Modulation::modulatedParam(int p, const float* values, const float* src) c
   return static_cast<float>(sp.fromNorm(std::clamp(base + off, 0.0, 1.0)));
 }
 
+float Modulation::sharedParam(int p, const float* values) const {
+  float off = 0;
+  bool hit = false;
+  for (const auto& r : matrix_->read().routes) {
+    if (r.dst != p || srcVoice_[static_cast<std::size_t>(r.src)] || (r.via >= 0 && srcVoice_[static_cast<std::size_t>(r.via)])) continue;
+    float v = gsrc_[static_cast<std::size_t>(r.src)] * r.amt;
+    if (r.via >= 0) v *= gsrc_[static_cast<std::size_t>(r.via)];
+    off += v;
+    hit = true;
+  }
+  if (!hit) return values[p];
+  const auto& sp = store_->spec(p);
+  return static_cast<float>(sp.fromNorm(std::clamp(sp.toNorm(values[p]) + off, 0.0, 1.0)));
+}
+
 void Modulation::applyRoutes(const float* src, const float* values, float* out, bool) const {
   const auto& m = matrix_->read();
   auto& off = const_cast<std::vector<float>&>(off_);

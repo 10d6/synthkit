@@ -864,8 +864,19 @@ function skEchoField(rack, part, pm, unsubs) {
 function skPartKnob(rack, papp, part, key, label, unsubs, extra = {}) {
   const prm = rack.model.param(SK_STRIP[key]);
   if (!prm) return null;
+  const { app, model } = rack;
+  if (prm.modulatable && model.mod.slots > 0) {
+    papp = Object.create(papp);
+    papp.paramMenu = (ctl, x, y) => app.menu(x, y, [
+      { label: `Reset to ${ctl.model.format(prm.index, prm.def)}`, run: () => ctl.reset() },
+      // The matrix is the selected voice's: select this one first.
+      { label: "Modulate…", run: () => { if (model.part !== part) rack.select(part); app.modulateMenu(ctl, x, y); } },
+    ]);
+  }
   const k = new StripKnob(papp, prm, { label, size: "small", ...extra });
   unsubs.push(k.unsub);
+  // The live modulation ring: the meters are the selected voice's.
+  if (prm.modulatable) unsubs.push(app.modMeters.on((mm) => k.modulated(mm.active && model.part === part ? mm.param(prm.index) : NaN)));
   return k.root;
 }
 

@@ -339,6 +339,7 @@ struct Slot {
   float keyOn = -1;                           // the sequencer's Key sound switch, faded (-1: not started)
   AutoPlay::Voice automation;                 // where it is along the automation curves
   float modwheel = 0, bend = 0;               // the wheels as it has them (a curve can stand in)
+  float panL = -1, panR = -1;                 // its own pan (voicePan), at the last block's end (-1: not started)
   AutoValues autoValues;                      // and what that makes of its parameters
   bool played = false;                        // started by a key from outside (MidiEvent::input), not arp or synth
   dsp::Adsr arpEnv;                           // its note envelope
@@ -564,6 +565,7 @@ struct Core {
   std::array<std::atomic<float>, Seq::kLanes> seqPos{}, seqKey{}, seqNote{}, seqBend{};
   std::vector<float> arpVals;                 // parameter values the arp/sequencer see this block
   int pPitch = -1, pLevel = -1;
+  float panOut = 0;   // sk.pan at the output, as of the last control block (sub)
   const float* gvals = nullptr;   // globally modulated values this block
   const float* gprev = nullptr;
   bool anyHeld = false;
@@ -667,8 +669,8 @@ struct Core {
       pUniDetune = b.count(); b.addKit("unisonDetune").name("Unison Detune").range(0, 100).def(12).unit("ct").group("Voices");
       pUniSpread = b.count(); b.addKit("unisonSpread").name("Unison Spread").range(0, 1).def(0.5).group("Voices");
     }
-    pA4 = b.count(); b.addKit("sk.a4").name("A4 Tuning").range(400, 480).def(440).unit("Hz").group("Tuning");
-    pPan = b.count(); b.addKit("sk.pan").name("Pan").range(-1, 1).def(0).group("Master");
+    pA4 = b.count(); b.addKit("sk.a4").name("A4 Tuning").range(400, 480).def(440).unit("Hz").modulatable().group("Tuning");
+    pPan = b.count(); b.addKit("sk.pan").name("Pan").range(-1, 1).def(0).modulatable().group("Master");
     if (f.transpose) { pTranspose = b.count(); b.addKit("sk.transpose").name("Transpose").range(-48, 48).integer().def(0).unit("st").group("Tuning"); }
     if (f.scale) {
       pScaleSlot = b.count(); b.addKit("sk.scaleSlot").name("Scale").choices({"A", "B", "C", "D"}).group("Tuning");
@@ -782,6 +784,7 @@ struct Core {
     arpVals.assign(static_cast<std::size_t>(store->size()), 0.f);
     limiter.prepare(static_cast<float>(sr));
     mod.prepare(sr, n, values.data());
+    panOut = std::clamp(values[pPan], -1.f, 1.f);
     for (auto& sl : slots) mod.prepareVoice(sl.mv);
     gvals = values.data();
     gprev = prev.data();
@@ -808,6 +811,7 @@ struct Core {
     s.fade = 1;
     s.level = 0;
     s.quietSamples = 0;
+    s.panL = s.panR = -1;
     s.polyAT = 0;
     s.relVel = 0;
     s.pedalDamp = false;
@@ -1241,6 +1245,10 @@ struct Core {
       gprev = prev.data();
     }
 
+    // The output's pan: the knob and what every voice shares. Voices add what is their own (voicePan).
+    const float pan0 = panOut;
+    panOut = std::clamp(mod.enabled() ? mod.sharedParam(pPan, values.data()) : values[pPan], -1.f, 1.f);
+
     for (auto& s : slots)
       if (s.state != VoicePool::State::Free) renderSlot(s, pos, len);
 
@@ -1254,9 +1262,7 @@ struct Core {
 
     Ramp master{dsp::dbToGain(gprev[pMaster]), dsp::dbToGain(gvals[pMaster]), len};
     // sk.pan: a balance, as a Multi's parts had (centre leaves both sides alone).
-    auto side = [](float pan, bool right) { return (right ? pan < 0 : pan > 0) ? std::cos(std::fabs(pan) * 1.5707963f) : 1.f; };
-    const float pan0 = std::clamp(gprev[pPan], -1.f, 1.f), pan1 = std::clamp(gvals[pPan], -1.f, 1.f);
-    Ramp panL{side(pan0, false), side(pan1, false), len}, panR{side(pan0, true), side(pan1, true), len};
+    Ramp panL{panSide(pan0, false), panSide(panOut, false), len}, panR{panSide(pan0, true), panSide(panOut, true), len};
     float peak = 0;
     const bool limit = limiterOn.load(std::memory_order_relaxed);
     bool clicks = metronome.render(clickL.data(), clickR.data(), len, transport, spb);
@@ -1610,6 +1616,18 @@ struct Core {
     return std::clamp((raw - lo) / (hi - lo), 0.f, 1.f);
   }
 
+  // One side's gain in the balance `pan`.
+  static float panSide(float pan, bool right) { return (right ? pan < 0 : pan > 0) ? std::cos(std::fabs(pan) * 1.5707963f) : 1.f; }
+
+  // A voice whose own sources move sk.pan (velocity, key, a Per Voice LFO, its
+  // automation…): the gain that takes one side from the output's pan, which
+  // comes after it, to the voice's. At most +6 dB, so a part panned hard to
+  // one side stays there.
+  float voicePan(float pan, bool right) const {
+    const float want = panSide(std::clamp(pan, -1.f, 1.f), right), out = panSide(panOut, right);
+    return want == out ? 1.f : std::min(2.f, want / std::max(out, 1e-4f));
+  }
+
   void renderSlot(Slot& s, int pos, int len) {
     using St = VoicePool::State;
     if (s.glideRate > 0) {
@@ -1709,6 +1727,14 @@ struct Core {
       s.keyOn = from + std::clamp(to - from, -most, most);
       keyOn = Ramp{from, s.keyOn, len};
     }
+    Ramp panL{1.f, 1.f, len}, panR{1.f, 1.f, len};
+    if (mod.enabled()) {
+      const float toL = voicePan(vv[pPan], false), toR = voicePan(vv[pPan], true);
+      panL = Ramp{s.panL < 0 ? toL : s.panL, toL, len};
+      panR = Ramp{s.panR < 0 ? toR : s.panR, toR, len};
+      s.panL = toL;
+      s.panR = toR;
+    }
     float peak = 0;
     Ramp noteGain{s.noteGainPrev, s.noteGain, len};
     s.noteGainPrev = s.noteGain;
@@ -1719,8 +1745,8 @@ struct Core {
       if (phrase) env *= phrase[i];
       float g = gain * level.at(i) * seqGain.at(i) * keyOn.at(i) * noteGain.at(i) * env;
       if (s.state == St::Fading) { s.fade = std::max(0.f, s.fade - s.fadeStep); g *= s.fade; }
-      float l = scratchL[static_cast<std::size_t>(i)] * g * gl;
-      float r = scratchR[static_cast<std::size_t>(i)] * g * gr;
+      float l = scratchL[static_cast<std::size_t>(i)] * g * gl * panL.at(i);
+      float r = scratchR[static_cast<std::size_t>(i)] * g * gr * panR.at(i);
       mixL[static_cast<std::size_t>(pos + i)] += l;
       mixR[static_cast<std::size_t>(pos + i)] += r;
       peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));

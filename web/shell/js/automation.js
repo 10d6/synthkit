@@ -231,7 +231,7 @@ class SeqAutomation {
   name(id) {
     if (id === "sk.modwheel") return "Mod wheel";
     if (id === "sk.bend") return "Bend wheel";
-    const p = id && this.m.param(id); return id ? (p ? p.name : id) : "Mod source";
+    const p = id && this.m.param(id); return id ? (p ? skDestinationName(p) : id) : "Mod source";
   }
   // Controls the engine lets a curve move (automation.cpp, autoTargetAllowed).
   targets() {
@@ -435,7 +435,7 @@ class SeqAutomation {
     for (const { l, note } of this.strips.values()) {
       if (this.rec.armed === l.id) {
         const p = l.target && this.m.param(l.target);
-        note.textContent = this.rec.take && this.rec.take.id === l.id ? "Recording" : `Ready: hold a key, then move ${p ? p.name + ", " : ""}Bend or Mod`;
+        note.textContent = this.rec.take && this.rec.take.id === l.id ? "Recording" : `Ready: hold a key, then move ${p ? skDestinationName(p) + ", " : ""}Bend or Mod`;
         continue;
       }
       if (l.target) {
