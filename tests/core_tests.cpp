@@ -1051,8 +1051,8 @@ static Sides sidesOf(Harness& h, std::initializer_list<int> notes) {
     ev.clear();
     if (b < blocks / 2) continue;
     for (int i = 0; i < 256; ++i) {
-      s.l += l[i] * l[i];
-      s.r += r[i] * r[i];
+      s.l += static_cast<double>(l[i]) * l[i];
+      s.r += static_cast<double>(r[i]) * r[i];
       if (last <= 0 && l[i] + r[i] > 0) ++s.crossings;
       last = l[i] + r[i];
     }
