@@ -1757,19 +1757,32 @@ struct Core {
     float peak = 0;
     Ramp noteGain{s.noteGainPrev, s.noteGain, len};
     s.noteGainPrev = s.noteGain;
-    for (int i = 0; i < len; ++i) {
-      const auto si = static_cast<std::size_t>(i);
-      float env = amp && !replace ? s.envBuf[0][si] : 1.f;
-      if (useArpEnv) env *= s.arpBuf[si];
-      if (phrase) env *= phrase[i];
-      float g = gain * level.at(i) * seqGain.at(i) * keyOn.at(i) * noteGain.at(i) * env;
-      if (s.state == St::Fading) { s.fade = std::max(0.f, s.fade - s.fadeStep); g *= s.fade; }
-      float l = scratchL[static_cast<std::size_t>(i)] * g * gl * panL.at(i);
-      float r = scratchR[static_cast<std::size_t>(i)] * g * gr * panR.at(i);
-      mixL[static_cast<std::size_t>(pos + i)] += l;
-      mixR[static_cast<std::size_t>(pos + i)] += r;
-      peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
-    }
+    // The sequencer's level, key sound and the voice's own pan are 1 throughout unless they're in use:
+    // then they stay out of the loop, which every voice runs for every sample (the result is the same).
+    auto mix = [&]<bool plain>() {
+      for (int i = 0; i < len; ++i) {
+        const auto si = static_cast<std::size_t>(i);
+        float env = amp && !replace ? s.envBuf[0][si] : 1.f;
+        if (useArpEnv) env *= s.arpBuf[si];
+        if (phrase) env *= phrase[i];
+        float g = gain * level.at(i);
+        if constexpr (!plain) g = g * seqGain.at(i) * keyOn.at(i);
+        g = g * noteGain.at(i) * env;
+        if (s.state == St::Fading) { s.fade = std::max(0.f, s.fade - s.fadeStep); g *= s.fade; }
+        float l = scratchL[static_cast<std::size_t>(i)] * g * gl;
+        float r = scratchR[static_cast<std::size_t>(i)] * g * gr;
+        if constexpr (!plain) {
+          l *= panL.at(i);
+          r *= panR.at(i);
+        }
+        mixL[static_cast<std::size_t>(pos + i)] += l;
+        mixR[static_cast<std::size_t>(pos + i)] += r;
+        peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+      }
+    };
+    auto unity = [](const Ramp& r) { return r.from == 1.f && r.to == 1.f; };
+    if (unity(seqGain) && unity(keyOn) && unity(panL) && unity(panR)) mix.template operator()<true>();
+    else mix.template operator()<false>();
     s.level = std::max(peak, s.level * 0.9f);
 
     bool done = false;

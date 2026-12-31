@@ -356,23 +356,30 @@ void Modulation::computeShape(ShapeRun& r, int s, const float* values, const flo
 
 float Modulation::modulatedParam(int p, const float* values, const float* src) const {
   const auto& m = matrix_->read();
+  if (m.routes.empty() && (!auto_ || auto_->n == 0)) return values[p];
   const auto& sp = store_->spec(p);
-  double base = sp.toNorm(values[p]);
+  double base = 0;
   float off = 0;
   bool hit = false;
+  // The setting's place in its range (a logarithm, for a rate) only once something moves it: every
+  // LFO of every voice asks each block, and mostly nothing does.
+  auto moved = [&] {
+    if (!hit) base = sp.toNorm(values[p]);
+    hit = true;
+  };
   if (auto_)
     for (int i = 0; i < auto_->n; ++i) {
       const auto& a = auto_->items[static_cast<std::size_t>(i)];
       if (a.param != p) continue;
+      moved();
       if (a.set) base += (a.v - base) * a.w; else off += a.v * a.w;
-      hit = true;
     }
   for (const auto& r : m.routes) {
     if (r.dst != p) continue;
+    moved();
     float v = src[r.src] * r.amt;
     if (r.via >= 0) v *= src[r.via];
     off += v;
-    hit = true;
   }
   if (!hit) return values[p];
   return static_cast<float>(sp.fromNorm(std::clamp(base + off, 0.0, 1.0)));
