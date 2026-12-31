@@ -419,13 +419,13 @@ struct Core {
   // A key held while its echoes are under way: the notes it started and
   // when, so its note-off ends each one as long after as it began.
   struct EchoKey { bool on = false; uint8_t count = 0; std::array<int8_t, kEchoMax + 1> notes{}; std::array<uint32_t, kEchoMax + 1> ids{}; std::array<uint64_t, kEchoMax + 1> delay{}; };
-  std::vector<EchoEv> echoQ = std::vector<EchoEv>(kEchoQueue);
+  std::vector<EchoEv> echoQ;   // (this and the three below get their sizes in makeVoices)
   int echoCount = 0, echoReserved = 0, echoHeld = 0;   // queued; note-offs promised to held keys; held keys
-  std::vector<EchoKey> echoKeys = std::vector<EchoKey>(16 * 128);
-  std::vector<uint32_t> echoOwner = std::vector<uint32_t>(16 * 128, 0);   // which note started the sound on a note (0: none)
+  std::vector<EchoKey> echoKeys;
+  std::vector<uint32_t> echoOwner;   // which note started the sound on a note (0: none)
   uint32_t echoGen = 0;
   std::vector<MidiEvent> echoTmp;
-  std::vector<EchoEv> echoDue = std::vector<EchoEv>(kEchoQueue);
+  std::vector<EchoEv> echoDue;
   uint32_t echoId() { if (++echoGen == 0) ++echoGen; return echoGen; }
   // The patch's transpose and scale (sk.transpose, sk.scaleSlot…),
   // applied to keys as they arrive. Each key remembers the note it started,
@@ -631,13 +631,18 @@ struct Core {
     std::unordered_set<std::string> ids;
     for (auto& c : customs)
       if (!ids.insert(c->id()).second) fail("duplicate custom state id '" + c->id() + "'");
-    queue.resize(static_cast<std::size_t>(info.features.eventQueue));
   }
 
-  // The voices, on the first prepare: an engine that never plays (a multi's part not in use, the
-  // page's own copy of the synth) has its parameters, patch and state without their memory.
+  // The voices, the event queue and Echo's buffers, on the first prepare: an engine that never plays (a multi's
+  // part not in use, the page's own copy of the synth) has its parameters, patch and state without
+  // their memory.
   void makeVoices() {
     if (!slots.empty()) return;
+    queue.resize(static_cast<std::size_t>(info.features.eventQueue));
+    echoQ.resize(kEchoQueue);
+    echoDue.resize(kEchoQueue);
+    echoKeys.resize(16 * 128);
+    echoOwner.resize(16 * 128, 0);
     int nSlots = info.features.voices * 2;  // spares give stolen voices room to fade
     slots.resize(static_cast<std::size_t>(nSlots));
     for (auto& sl : slots) {

@@ -1373,10 +1373,13 @@ state from the start (a plugin host sees them, and a part can be set up before
 it's used), but no voices or buffers: a part's `makeVoice` and `prepare` calls
 wait for the first layout with it in, and it then joins in time with the rest.
 Once made, a part stays until the multi goes, idle at almost no cost.
-`setLayout` and `load` therefore allocate when they bring in a new part: call
-them off the audio thread. In the browser they run between two blocks, so the
-first use of a part can interrupt what's playing for as long as
-one instance takes to prepare: work the parts can share belongs in a table made
+The Room's reverb (below) waits in the same way for the first layout with the
+Room on. `setLayout` and `load` therefore allocate when they bring in a new part
+or first turn the Room on: call them off the audio thread. In the browser they
+run between two blocks, so the first use of a part can interrupt what's playing
+for as long as one instance takes to prepare (and the Room for as long as its
+spaces take to build, unless a part's own `dsp::Reverb` with the same `weightHz`,
+800, has built them already: §8b): work the parts can share belongs in a table made
 once per process, not in each `prepare`. Each part has mute and solo. Its level, pan, transpose and scale are
 its patch's (`master`, `sk.pan`, `sk.transpose`, its scales:
 §3, §4, §4c), so they go with the patch: a preset brings them into the multi, and

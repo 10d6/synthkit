@@ -34,6 +34,7 @@ struct Rt {
   struct Z { Zone z; float gain = 1; };
   int parts = 1;
   uint32_t built = 0;               // the parts that are prepared (bit p): the audio thread leaves the others alone
+  bool room = false;                // the shared reverb is prepared: likewise
   int zoneCount = 0;
   bool byNote = false;              // a zone plays only some of its keys (ZoneNotes)
   uint64_t chordWait = 0;           // samples
@@ -361,6 +362,9 @@ struct Multi::Impl {
   // the rest of it is most of an instrument's memory and start-up, so it
   // waits for the first layout with the part in it. Once made it stays.
   uint32_t built = 0;
+  // The shared reverb likewise waits for the first layout with the Room on:
+  // most multis, and every single voice, never use it.
+  bool roomBuilt = false;
   detail::Mutex buildLock;          // prepare and setLayout may come from different threads (never the audio thread)
   double sr = 48000;
   int maxBlock = 512;
@@ -475,7 +479,7 @@ struct Multi::Impl {
     return changed;
   }
 
-  // Prepares the parts the layout uses and hasn't before. Not on the audio
+  // Prepares the parts the layout uses and hasn't before, and the Room once it's on. Not on the audio
   // thread (in the browser, between two blocks); publish() after it.
   void buildParts() {
     for (int p = 0; p < std::clamp(layout.parts, 1, static_cast<int>(engines.size())); ++p) {
@@ -483,11 +487,16 @@ struct Multi::Impl {
       engines[static_cast<std::size_t>(p)]->prepare(sr, maxBlock);
       built |= 1u << p;
     }
+    if (layout.bus.on && !roomBuilt) {
+      reverb.prepare(static_cast<float>(sr));
+      roomBuilt = true;
+    }
   }
 
   void publish() {
     slots[static_cast<std::size_t>(back)] = makeRt(layout, sr);
     slots[static_cast<std::size_t>(back)].built = built;
+    slots[static_cast<std::size_t>(back)].room = roomBuilt;
     int old = mid.exchange(back | 8, std::memory_order_acq_rel);
     back = old & 7;
   }
@@ -963,7 +972,7 @@ struct Multi::Impl {
   // nothing feeds it: it rings out unheard and stops.
   void runBus(int n, bool fed, bool bypassed) {
     const float target = bypassed ? 0.f : rt->busGain;
-    if (!fed && !busRinging) { prevBusGain = target; return; }
+    if (!rt->room || (!fed && !busRinging)) { prevBusGain = target; return; }
     const BusSettings& b = rt->busSet;
     float wetL[kControlBlock], wetR[kControlBlock];
     const float g0 = prevBusGain, g1 = target, inv = 1.f / static_cast<float>(n);
@@ -1064,6 +1073,7 @@ void Multi::prepare(double sampleRate, int maxBlock) {
   m.maxBlock = std::max(1, maxBlock);
   for (int p = 0; p < maxParts(); ++p)
     if ((m.built >> p) & 1u) m.engines[static_cast<std::size_t>(p)]->prepare(sampleRate, m.maxBlock);
+  m.roomBuilt = false;   // at this sample rate: again if the Room is on
   m.buildParts();
   m.publish();   // the chord wait is in samples
   m.live.reserve(m.keys.size());
@@ -1082,7 +1092,6 @@ void Multi::prepare(double sampleRate, int maxBlock) {
   m.sendR.assign(n, 0.f);
   m.busL.assign(n, 0.f);
   m.busR.assign(n, 0.f);
-  m.reverb.prepare(static_cast<float>(sampleRate));   // allocates: here only
   m.busRinging = false;
   for (auto& v : m.events) { v.clear(); v.reserve(kEventsPerPart); }
   m.limiter.prepare(static_cast<float>(sampleRate));
