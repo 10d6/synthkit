@@ -1368,8 +1368,16 @@ multi->process(outs, 2, frames, events, nEvents, transport);   // as Engine::pro
 arpeggiator and clock, reached with `multi->part(i)` (an `Engine`: load a
 patch, set parameters, custom state). Voices aren't shared, so a part's
 `voices` is its own limit and a busy part never steals from another. The
-parts in use are `layout().parts`; the others are idle and cost almost
-nothing. Each part has mute and solo. Its level, pan, transpose and scale are
+parts in use are `layout().parts`. The others have their parameters, patch and
+state from the start (a plugin host sees them, and a part can be set up before
+it's used), but no voices or buffers: a part's `makeVoice` and `prepare` calls
+wait for the first layout with it in, and it then joins in time with the rest.
+Once made, a part stays until the multi goes, idle at almost no cost.
+`setLayout` and `load` therefore allocate when they bring in a new part: call
+them off the audio thread. In the browser they run between two blocks, so the
+first use of a part can interrupt what's playing for as long as
+one instance takes to prepare: work the parts can share belongs in a table made
+once per process, not in each `prepare`. Each part has mute and solo. Its level, pan, transpose and scale are
 its patch's (`master`, `sk.pan`, `sk.transpose`, its scales:
 §3, §4, §4c), so they go with the patch: a preset brings them into the multi, and
 a part saved as a preset keeps them. Zones still match the key played, not the

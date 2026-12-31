@@ -4021,6 +4021,91 @@ TEST(multi_by_note_random_playing_always_ends) {
   }
 }
 
+// A part's voices and buffers are made when a layout first uses it; its patch and parameters are there before.
+struct CountingSynth : TestSynth {
+  int &voices, &prepares;
+  CountingSynth(int& v, int& p) : voices(v), prepares(p) {}
+  std::unique_ptr<Voice> makeVoice() override { ++voices; return TestSynth::makeVoice(); }
+  void prepare(const PrepareInfo& i) override { ++prepares; TestSynth::prepare(i); }
+};
+
+TEST(multi_parts_are_made_when_used) {
+  int voices[4] = {}, prepares[4] = {}, made = 0;
+  Multi m([&] { const int p = made++; return std::make_unique<Engine>(std::make_unique<CountingSynth>(voices[p], prepares[p]), testInfo(kMulti)); }, 4);
+  auto use = [&](int parts) {
+    MultiLayout l;
+    l.parts = parts;
+    for (int p = 0; p < parts; ++p) l.zones.push_back(zone(p, 0, 127));
+    m.setLayout(l);
+  };
+  std::vector<float> l(256), r(256);
+  float* o[2] = {l.data(), r.data()};
+  HostTransport ht;
+  auto block = [&](std::vector<MidiEvent> ev = {}) { m.process(o, 2, 256, ev.data(), static_cast<int>(ev.size()), ht); };
+  CHECK(made == 4 && voices[0] == 0);                        // nothing until prepare
+  const int gain = m.part(2).params().find("gain");
+  m.part(2).params().set(gain, 0.25);                        // a part not in use can be edited
+  m.prepare(48000, 256);
+  const int all = voices[0];
+  CHECK(all > 0 && voices[1] == 0 && voices[2] == 0 && voices[3] == 0);
+  m.allNotesOff();
+  m.panic();
+  block();
+  use(3);
+  CHECK(voices[1] == all && voices[2] == all && voices[3] == 0 && prepares[3] == 0);
+  CHECK_NEAR(m.part(2).params().get(gain), 0.25, 1e-6);
+  block();                                                   // (the panic from before it was in use)
+  block({on(60)});
+  CHECK(m.part(1).takeStats().activeVoices == 1 && m.part(2).takeStats().activeVoices == 1);
+  use(1);
+  block();
+  use(3);                                                    // back again: kept, not made anew
+  CHECK(voices[1] == all && prepares[1] == 1);
+  m.prepare(44100, 256);                                     // a new rate reaches every part that has been used, and no other
+  CHECK(prepares[0] == 2 && prepares[1] == 2 && prepares[2] == 2 && prepares[3] == 0 && voices[1] == all);
+  m.releaseResources();
+  use(4);                                                    // while stopped: at the next prepare
+  CHECK(prepares[3] == 0);
+  m.prepare(48000, 256);
+  CHECK(prepares[3] == 1 && voices[3] == all);
+}
+
+// A part first used in the middle of playing sounds exactly as one that has been there, idle, all along.
+TEST(multi_new_part_is_in_time) {
+  const std::string extra = std::string(kMulti) + R"(,"arp":true)";
+  for (const bool playing : {false, true}) {
+    MultiRig fresh(2, extra.c_str()), kept(2, extra.c_str());
+    const auto both = std::vector<Zone>{zone(0, 0, 59), zone(1, 60, 127)};
+    kept.layout(2, both);
+    kept.layout(1, {zone(0, 0, 127)});
+    std::vector<float> a, b;
+    for (MultiRig* r : {&fresh, &kept}) {
+      auto& out = r == &fresh ? a : b;
+      r->ht.playing = playing;
+      r->ht.bpm = 97;
+      Engine& e = r->m->part(1);
+      e.params().set(e.params().find("arp.on"), 1);
+      auto beats = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i) {
+          auto x = r->run(256);
+          out.insert(out.end(), x.begin(), x.end());
+          r->ht.beat += 256 * 97 / 60.0 / 48000;
+        }
+      };
+      beats(333);
+      r->layout(2, both);
+      auto x = r->play(256, {{0, on(64)}});
+      out.insert(out.end(), x.begin(), x.end());
+      r->ht.beat += 256 * 97 / 60.0 / 48000;
+      beats(400);
+      CHECK_NEAR(e.transport().beat, r->m->part(0).transport().beat, 0);
+    }
+    double sum = 0;
+    for (float v : a) sum += std::fabs(v);
+    CHECK(sum > 1 && a == b);
+  }
+}
+
 TEST(multi_by_note_saves_and_loads) {
   MultiRig a(3), b(3);
   MultiLayout l;
