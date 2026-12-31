@@ -631,13 +631,14 @@ struct Core {
     std::unordered_set<std::string> ids;
     for (auto& c : customs)
       if (!ids.insert(c->id()).second) fail("duplicate custom state id '" + c->id() + "'");
-    queue.resize(static_cast<std::size_t>(info.features.eventQueue));
   }
 
-  // The voices, on the first prepare: an engine that never plays (a multi's part not in use, the
-  // page's own copy of the synth) has its parameters, patch and state without their memory.
+  // The voices and the event queue, on the first prepare: an engine that never plays (a multi's
+  // part not in use, the page's own copy of the synth) has its parameters, patch and state without
+  // their memory.
   void makeVoices() {
     if (!slots.empty()) return;
+    queue.resize(static_cast<std::size_t>(info.features.eventQueue));
     int nSlots = info.features.voices * 2;  // spares give stolen voices room to fade
     slots.resize(static_cast<std::size_t>(nSlots));
     for (auto& sl : slots) {

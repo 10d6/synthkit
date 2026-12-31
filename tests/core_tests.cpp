@@ -5229,6 +5229,40 @@ TEST(multi_bus_adds_a_room_that_rings_out) {
   CHECK(finite);
 }
 
+// The Room's reverb is made when the Room is first on. First on in the middle of playing, it sounds
+// exactly as one made before the start.
+TEST(multi_bus_made_when_first_on) {
+  auto run = [](bool before, double again) {
+    MultiRig r(2);
+    MultiLayout dry = r.m->layout(), wet = dry;
+    wet.bus.on = true;
+    wet.bus.space = 2;
+    wet.bus.levelDb = 0;
+    if (before) {
+      r.m->setLayout(wet);
+      r.m->prepare(48000, 256);
+      r.run(256);
+      r.m->setLayout(dry);
+    }
+    if (again > 0) r.m->prepare(again, 256);   // (a new rate, the Room off: made again at that rate when it's next on)
+    auto out = r.play(4800, {{0, on(60)}});
+    r.m->setLayout(wet);
+    auto x = r.run(24000);
+    out.insert(out.end(), x.begin(), x.end());
+    r.m->setLayout(dry);                       // off while it rings, then on again
+    x = r.run(4800);
+    out.insert(out.end(), x.begin(), x.end());
+    r.m->setLayout(wet);
+    x = r.play(48000, {{0, off(60)}});
+    out.insert(out.end(), x.begin(), x.end());
+    return out;
+  };
+  const auto a = run(false, 0);
+  CHECK(rmsDb(a, 60000, 80000) > -70);         // the Room rings after the note
+  CHECK(a == run(true, 48000));
+  CHECK(run(false, 44100) == run(true, 44100));
+}
+
 TEST(multi_bus_send_level_and_mute) {
   // The room alone: the render minus the same render with the bus off (part 1 sends nothing).
   auto room = [](float send, bool mute) {
