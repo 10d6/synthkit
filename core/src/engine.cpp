@@ -631,7 +631,13 @@ struct Core {
     std::unordered_set<std::string> ids;
     for (auto& c : customs)
       if (!ids.insert(c->id()).second) fail("duplicate custom state id '" + c->id() + "'");
+    queue.resize(static_cast<std::size_t>(info.features.eventQueue));
+  }
 
+  // The voices, on the first prepare: an engine that never plays (a multi's part not in use, the
+  // page's own copy of the synth) has its parameters, patch and state without their memory.
+  void makeVoices() {
+    if (!slots.empty()) return;
     int nSlots = info.features.voices * 2;  // spares give stolen voices room to fade
     slots.resize(static_cast<std::size_t>(nSlots));
     for (auto& sl : slots) {
@@ -641,7 +647,6 @@ struct Core {
       sl.envs.resize(static_cast<std::size_t>(info.features.standardEnvelopes));
       sl.envBuf.resize(sl.envs.size());
     }
-    queue.resize(static_cast<std::size_t>(info.features.eventQueue));
     heldScratch.reserve(slots.size());
   }
 
@@ -743,6 +748,7 @@ struct Core {
     samplesDone = 0;
     samplesNow.store(0, std::memory_order_relaxed);
     maxBlock = std::max(block, 1);
+    makeVoices();
     PrepareInfo pi{sr, maxBlock, store.get()};
     synth->prepare(pi);
     int n = store->size();
@@ -873,6 +879,19 @@ struct Core {
       done += n;
     }
     samplesDone += static_cast<uint64_t>(total);
+    samplesNow.store(static_cast<uint32_t>(samplesDone), std::memory_order_relaxed);
+  }
+
+  // A part of a Multi coming into use: the time is what it would be had it run all along.
+  void takeClock(const Core& o) {
+    transport = o.transport;
+    clock = o.clock;
+    clockStarted = o.clockStarted;
+    lastPlaying = o.lastPlaying;
+    blockStart = o.blockStart;
+    blockEnd = o.blockEnd;
+    spb = o.spb;
+    samplesDone = o.samplesDone;
     samplesNow.store(static_cast<uint32_t>(samplesDone), std::memory_order_relaxed);
   }
 
@@ -2329,6 +2348,7 @@ void Engine::setClickOutput(float* left, float* right) { core_->clickOutL = left
 void Engine::setLimiterEnabled(bool on) { core_->limiterOn.store(on, std::memory_order_relaxed); }
 void Engine::setKeyswitchMarking(bool on) { core_->ksMark.store(on, std::memory_order_relaxed); }
 void Engine::advanceClock(int frames, const HostTransport& transport) { core_->advanceClock(frames, transport); }
+void Engine::takeClock(const Engine& from) { core_->takeClock(*from.core_); }
 void Engine::panic() { core_->reqPanic.store(1); }
 PatchMeta& Engine::patchMeta() { return core_->meta; }
 const Transport& Engine::transport() const { return core_->transport; }

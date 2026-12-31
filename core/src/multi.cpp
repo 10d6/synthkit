@@ -33,6 +33,7 @@ void atomicMax(std::atomic<float>& a, float v) {
 struct Rt {
   struct Z { Zone z; float gain = 1; };
   int parts = 1;
+  uint32_t built = 0;               // the parts that are prepared (bit p): the audio thread leaves the others alone
   int zoneCount = 0;
   bool byNote = false;              // a zone plays only some of its keys (ZoneNotes)
   uint64_t chordWait = 0;           // samples
@@ -355,6 +356,12 @@ struct Multi::Impl {
   std::vector<std::unique_ptr<Engine>> engines;
   SynthInfo info;
   bool prepared = false;
+  // The parts that have been in use, so have their voices and buffers (prepare,
+  // setLayout). A part has its parameters, patch and state from the start, but
+  // the rest of it is most of an instrument's memory and start-up, so it
+  // waits for the first layout with the part in it. Once made it stays.
+  uint32_t built = 0;
+  detail::Mutex buildLock;          // prepare and setLayout may come from different threads (never the audio thread)
   double sr = 48000;
   int maxBlock = 512;
 
@@ -468,8 +475,19 @@ struct Multi::Impl {
     return changed;
   }
 
+  // Prepares the parts the layout uses and hasn't before. Not on the audio
+  // thread (in the browser, between two blocks); publish() after it.
+  void buildParts() {
+    for (int p = 0; p < std::clamp(layout.parts, 1, static_cast<int>(engines.size())); ++p) {
+      if ((built >> p) & 1u) continue;
+      engines[static_cast<std::size_t>(p)]->prepare(sr, maxBlock);
+      built |= 1u << p;
+    }
+  }
+
   void publish() {
     slots[static_cast<std::size_t>(back)] = makeRt(layout, sr);
+    slots[static_cast<std::size_t>(back)].built = built;
     int old = mid.exchange(back | 8, std::memory_order_acq_rel);
     back = old & 7;
   }
@@ -479,9 +497,12 @@ struct Multi::Impl {
     if (mid.load(std::memory_order_relaxed) & 8) {
       int old = mid.exchange(front, std::memory_order_acq_rel);
       const int before = rt->parts;
+      const uint32_t had = rt->built;
       beforeLayout();
       front = old & 7;
       rt = &slots[static_cast<std::size_t>(front)];
+      for (std::size_t p = 1; p < engines.size(); ++p)   // new: in time with the others (part 1 always runs)
+        if ((rt->built & ~had) >> p & 1u) engines[p]->takeClock(*engines[0]);
       for (int p = rt->parts; p < before; ++p) retire(p);
       afterLayout();
     }
@@ -1038,15 +1059,18 @@ bool Multi::applyLinks(int part) {
 
 void Multi::prepare(double sampleRate, int maxBlock) {
   Impl& m = *impl_;
+  detail::Lock lock(m.buildLock);
   m.sr = sampleRate;
+  m.maxBlock = std::max(1, maxBlock);
+  for (int p = 0; p < maxParts(); ++p)
+    if ((m.built >> p) & 1u) m.engines[static_cast<std::size_t>(p)]->prepare(sampleRate, m.maxBlock);
+  m.buildParts();
   m.publish();   // the chord wait is in samples
   m.live.reserve(m.keys.size());
-  m.maxBlock = std::max(1, maxBlock);
   m.samples = 0;
   m.samplesNow.store(0, std::memory_order_relaxed);
   m.log.clear();
   m.clearRoutes();
-  for (auto& e : m.engines) e->prepare(sampleRate, m.maxBlock);
   const std::size_t n = static_cast<std::size_t>(m.maxBlock);
   m.partL.assign(n, 0.f);
   m.partR.assign(n, 0.f);
@@ -1082,6 +1106,7 @@ void Multi::prepare(double sampleRate, int maxBlock) {
 }
 
 void Multi::releaseResources() {
+  detail::Lock lock(impl_->buildLock);
   impl_->prepared = false;
   for (auto& e : impl_->engines) e->releaseResources();
 }
@@ -1138,6 +1163,7 @@ void Multi::process(float* const* outs, int nOut, int frames, const MidiEvent* e
     bool busFed = false;
     const bool bypassed = m.fxBypass.load(std::memory_order_relaxed);
     for (int p = 0; p < nParts; ++p) {
+      if (!((m.rt->built >> p) & 1u)) continue;       // never used: another thread may be preparing it
       Engine& e = *m.engines[static_cast<std::size_t>(p)];
       const auto sp = static_cast<std::size_t>(p);
       e.setBus(p < m.rt->parts ? m.rt->bus[sp] : BusInfo{});
@@ -1344,8 +1370,10 @@ std::vector<std::string> Multi::setLayout(const MultiLayout& in) {
     l.zones.push_back(z);
   }
   l.chordWaitMs = std::clamp(finite(in.chordWaitMs, 0.f), 0.f, 50.f);
+  detail::Lock lock(m.buildLock);
   m.layout = l;
   m.applyLinks(false);
+  if (m.prepared) m.buildParts();
   m.publish();
   return warnings;
 }

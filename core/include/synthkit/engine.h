@@ -120,6 +120,9 @@ class Engine {
   // the parts see them: the engine's own marking off (thread-safe; on by default).
   void setKeyswitchMarking(bool on);
   void advanceClock(int frames, const HostTransport& transport);
+  // For a Multi's part coming into use for the first time: the same time as
+  // `from`, as if it had run beside it all along (audio thread).
+  void takeClock(const Engine& from);
   // The shared effects bus (API.md §5b), audio thread, before process: what
   // the synth's contexts report, and process with `sends` (two channels of
   // `frames`) also writes the part's send there: the synth's ctx.send(), or
