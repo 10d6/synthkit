@@ -1,0 +1,5 @@
+{
+  "theme": { "accent": "#b4472e" },
+  "sections": [ { "title": "Hits", "controls": [ { "param": "level", "size": "large" }, { "param": "tune" } ] } ],
+  "keyboard": true
+}

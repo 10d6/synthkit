@@ -226,8 +226,11 @@ int main(int argc, char** argv) {
           "parts 2…" + juce::String(parts) + " have their own parameters (\"P2 …\"), after part 1's", "prefixed part parameters missing or out of order");
     check(find("P1 Mute") >= 0 && find("P" + juce::String(parts) + " Solo") >= 0 && find("P1 Level") < 0,
           "each part has mute and solo parameters (its level and pan are its patch's)", "mix parameters missing, or the old level/pan still there");
-    check(find("P2 Pan") >= 0 && find("P2 Transpose") >= 0, "a part's pan and transpose are host parameters (P2 Pan, P2 Transpose)",
-          "P2 Pan / P2 Transpose missing");
+    // (A synth can leave transpose out: features.transpose, API.md §2.)
+    const bool transposes = sk::makeEngine()->info().features.transpose;
+    check(find("P2 Pan") >= 0 && (find("P2 Transpose") >= 0) == transposes,
+          transposes ? "a part's pan and transpose are host parameters (P2 Pan, P2 Transpose)" : "a part's pan is a host parameter (P2 Pan), and there's no transpose",
+          "P2 Pan missing, or P2 Transpose not as features.transpose says");
 
     int nMultis = 0;
     const auto* multis = sk::embeddedMultis(nMultis);

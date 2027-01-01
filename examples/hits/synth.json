@@ -1,0 +1,23 @@
+{
+  "id": "synthkit-hits",
+  "name": "synthkit Hits",
+  "vendor": "10d6",
+  "version": "0.1.0",
+  "pluginCode": "Skht",
+  "vendorCode": "Tend",
+  "patchVersion": 1,
+  "features": {
+    "voices": 16,
+    "voiceModes": ["poly"],
+    "standardEnvelopes": 0,
+    "ampEnv": false,
+    "multi": true,
+    "tuning": false,
+    "scale": "none",
+    "transpose": false,
+    "interval": false,
+    "counter": false,
+    "echo": false,
+    "sustainPedal": false
+  }
+}

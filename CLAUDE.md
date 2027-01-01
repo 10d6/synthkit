@@ -53,7 +53,8 @@ core/include/synthkit/   public headers
   engine.h                 what adapters use (Engine, SynthInfo)
   multi.h                  Multi: parts, zones, bus, links (API.md §5b)
   params.h, patch.h, custom.h, json.h, messages.h (page <-> engine, §9b),
-  midi.h, transport.h, metronome.h (§7), error.h (sk::fail)
+  midi.h, transport.h, metronome.h (§7), error.h (sk::fail),
+  pack.h (sk::pack, the sample pack, §5c)
   dsp/…                    sk::dsp blocks (§8); dsp/eq.h is the EQ (§8c)
   reverb.h                 dsp::Reverb (§8b, from 10d6/piano)
   webaudio/…               sk::wa: Web Audio's nodes (§8a)
@@ -75,7 +76,7 @@ web/wasm/                C API exported to JavaScript
 web/shell/               the page: template.html, style.css, worklet.js,
                          recorder-worklet.js (stamps a take's audio and MIDI), js/:
   app.js                   boot, header, the bridge for a synth's own page (§9a)
-  model.js, audio.js, host.js (plugin bridge), wasi.js
+  model.js, audio.js, host.js (plugin bridge), wasi.js, pack.js (loads the sample pack)
   controls.js, panels.js, modulation.js, reset.js, history.js (undo), dialog.js
   scales.js                the Scale control, picker, editor, Scala files, the keyboard's marks
   arp.js                   the piano roll and pattern generator
@@ -89,18 +90,20 @@ web/shell/               the page: template.html, style.css, worklet.js,
   recorder.js              Record and its takes (WAV, MIDI, sound)
   spectrum.js, diagnostics.js
 web/pack.py              inlines everything into one <synth>.html (and joins a
-                         synth's ui/page.js modules into one scope)
+                         synth's ui/page.js modules into one scope); writes a
+                         sample pack's parts beside it
 web/test/                headless Chromium: browser-test.cjs (the page),
                          plugin-ui-test.cjs (the page in plugin mode),
                          multi-test.cjs (sound menu, rack, zones), page-test.cjs
                          (a synth's own page), record-test.cjs (recording),
-                         webaudio-parity.cjs,
+                         pack-test.cjs (a sample pack), webaudio-parity.cjs,
                          bench-web.cjs (browser speed); compare.py (browser vs native)
 
 plugin/                  JUCE adapter: Processor (engine, params, state,
                          transport), Editor (web view + page bridge), Settings
                          (shared store), test/PluginCheck (DAW-style check)
-cmake/                   synthkit_add_synth() + preset embedding; plugin.cmake
+cmake/                   synthkit_add_synth() + preset and sample-pack embedding
+                         (pack-coff.py: for Visual Studio); plugin.cmake
                          (JUCE, pinned, and the <name>_plugin targets)
 
 tools/render/            <synth>_render: scenarios, generic checks, WAV output
@@ -117,6 +120,7 @@ examples/basic/          subtractive synth exercising the whole API; a few sound
                          multis with (what only tests play is in tests/sounds, tests/multis)
 examples/reed/           pump organ with its own page (ui/page.*), messages
                          (treadles) and sk::wa blocks
+examples/hits/           three drum sounds from a sample pack (make-pack.py makes it)
 template/                a new synth repo ({{PLACEHOLDERS}}), filled in by
                          tools/new-synth.py
 ```
@@ -209,6 +213,14 @@ node web/test/browser-test.cjs build-web/web/reed.html build-web/test-reed examp
 python3 web/test/compare.py build-web/test-reed/web-render.f32 build-web/test-reed/native.wav
 ```
 
+A sample pack (API.md §5c), with examples/hits:
+
+```
+./build/examples/hits/hits_render --check examples/hits
+node web/test/browser-test.cjs build-web/web/hits.html build-web/test-hits examples/hits/tests/beat.json
+node web/test/pack-test.cjs build-web/web/hits.html build-web/test-hits
+```
+
 Plugins (needs the page built first; `tools/ci/deps.sh plugin`):
 
 ```
@@ -272,7 +284,7 @@ the plugin zips and release notes need that notice too. No license chosen yet.
 
 The repo is public, with GitHub Pages serving the `gh-pages` branch: CI
 publishes `main` at https://10d6.github.io/synthkit/ and each PR at
-`/pr/<number>/` (with examples/reed at `…/reed.html`), and comments the link
+`/pr/<number>/` (with examples/reed at `…/reed.html` and examples/hits at `…/hits.html`), and comments the link
 on the PR. On every PR: Linux build + tests (release and sanitizers, both
 examples' `--check` and `tools/ci/random-playing.sh`; the sanitizers run as two
 jobs side by side), the browser build (the "Page" job, whose files every later job uses), the kit's page,

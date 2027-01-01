@@ -13,6 +13,7 @@
 #include "synthkit/messages.h"
 #include "synthkit/midi.h"
 #include "synthkit/modulation.h"
+#include "synthkit/pack.h"
 #include "synthkit/params.h"
 #include "synthkit/patch.h"
 #include "synthkit/transport.h"

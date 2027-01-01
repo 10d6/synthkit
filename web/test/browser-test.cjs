@@ -1357,8 +1357,9 @@ async function main() {
       await midiBtn.click();
       await page.waitForTimeout(300);
       await page.evaluate(() => window.__midi(0x90, 60, 100));
-      await page.waitForTimeout(500);
-      const voices = await page.evaluate(() => window.synthkit.app.voices.textContent);
+      // Watched, not read once: a drum's hit may be over in a fraction of a second.
+      await page.waitForFunction(() => /^[1-9]/.test(window.__heard = window.synthkit.app.voices.textContent), null, { timeout: 1500, polling: 15 }).catch(() => {});
+      const voices = await page.evaluate(() => window.__heard);
       if (!/^[1-9]/.test(voices)) fail(`a MIDI keyboard's note didn't start a voice ("${voices}")`); else pass(`a MIDI keyboard plays (${voices})`);
       await page.evaluate(() => window.__midi(0x80, 60, 0));
       // Mapped controllers (ParamDef::cc) move their parameter, and the page follows.

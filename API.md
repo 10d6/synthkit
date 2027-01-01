@@ -17,7 +17,7 @@ and how the kit behaves around it.
 |---|---|
 | Setting up | §1 the synth repo · §2 `synth.json` · §3 parameters |
 | The engine | §4 voices and global processing · §4a events in musical time · §4b arpeggiator and step sequencer |
-| Sounds | §5 patches and categories · §5a custom state · §5b multis |
+| Sounds | §5 patches and categories · §5a custom state · §5b multis · §5c sample packs |
 | Modulation and time | §6 modulation · §6a shapes · §7 tempo and metronome |
 | DSP | §8 building blocks and effects · §8a Web Audio blocks · §8b reverb · §8c EQ |
 | The page | §9 layout · §9a a synth's own page · §9b messages |
@@ -54,6 +54,7 @@ my-synth/
   presets/*.json       factory patches (embedded into the build); a
   presets/<cat>/*.json subfolder is a category (§5)
   multis/*.json        optional: factory multis (§5b)
+  <file>               optional: a sample pack, named in CMakeLists.txt (§5c)
   tests/*.json         render scenarios run in CI
   CMakeLists.txt
   .github/workflows/ci.yml
@@ -1734,6 +1735,62 @@ linkable control are host parameters (§12).
 
 **Not here yet.** Program change, round-robin and per-part outputs.
 
+## 5c. Sample packs
+
+A synth that plays recordings ships them as one file, its **pack**, in a
+format of its own (whatever its voices read best). Name it in
+`CMakeLists.txt`, relative to that file; it may be made by the build:
+
+```cmake
+synthkit_add_synth(drums SOURCES src/Synth.cpp PACK samples/drums.pack)
+```
+
+and read it from `prepare` on:
+
+```cpp
+void prepare(const PrepareInfo&) override {
+  const sk::Pack p = sk::pack();             // data (16-byte aligned) and size
+  if (p.empty() || !index.read(p)) return;   // no samples: voices stay silent
+}
+```
+
+- **One copy, read-only, shared.** Every part of a multi (and every instance of
+  a plugin) reads the same bytes, which never move: keep pointers into the
+  pack rather than copies. Reading it is real-time safe. A compressed pack is
+  best decoded as the voice plays: decoded in `prepare`, each part would hold
+  its own.
+- **`pack()` is empty before `prepare`**, and in the page's silent copies of the
+  synth (its parameters, presets and resets), which are never prepared. So
+  parameters, presets and custom state can't depend on what's in the pack, and
+  a synth without its samples must be silent, not fail.
+- **Check what you read.** Sizes and offsets in the file are input: a pack from
+  another version should give silence, not a crash. Numbers in it are
+  little-endian on every target.
+- **Native and plugin builds** have it inside the binary. Nothing else to
+  install.
+- **The browser page** has it beside it, in `<name>-pack/`: parts of
+  `SYNTHKIT_PACK_PART_BYTES` (12 MB) that load as the page opens, so usually
+  before the first click; a click before then shows how far along it is
+  (PAGE.md §1). It still works from a double-click, as long as the folder
+  stays beside the page. The names carry the pack's hash, and a page in
+  `pr/<number>/` also looks at the site's root, so the template's CI keeps one
+  copy of each pack for all its previews. (GitHub takes no file over 100 MB,
+  and asks for sites under 1 GB.)
+- **Size.** About 60 MB is comfortable: measured in Chromium, the sound starts
+  0.4 s after the click once the pack is there, and the page takes about
+  0.4 GB more memory.
+
+[examples/hits](examples/hits) is the smallest synth with one: three drum
+sounds, one-shot voices, hats that end each other, and the quietest voice
+stolen first.
+
+**One-shot sounds** (drums) need no kit feature, only settings: `"ampEnv":
+false` and `"standardEnvelopes": 0` so that a key let go changes nothing,
+`active()` to end the voice with its sample, and an `allocateVoice` (§4) of
+their own, because the kit's steals the oldest note let go: for drums, the
+cymbal still ringing. `tools/stress.py` (§10) needs a `--tail` longer than the
+longest sample.
+
 ## 6. Modulation
 
 Turned on by `features`: `modSlots` (matrix routes), `standardLfos` and
@@ -2754,7 +2811,8 @@ cmake --build build-web          # → build-web/web/<name>.html
 This needs clang 18+, `lld` and the wasm32 sysroot (Linux only). On Ubuntu,
 `synthkit/tools/ci/deps.sh web` installs them, as CI does.
 
-The result is **one self-contained HTML file** with the synth (WebAssembly),
+The result is **one self-contained HTML file** (and a folder beside it with the
+sample pack, for a synth that has one: §5c) with the synth (WebAssembly),
 the UI, the layout, `ui/style.css`, the synth's own page if it has one (§9a)
 and the presets inside. It runs from a double-click (`file://`), from GitHub
 Pages, or from anywhere else, with no server. What the page offers a player

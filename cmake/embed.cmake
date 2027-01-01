@@ -49,6 +49,35 @@ string(APPEND src "const EmbeddedPreset* embeddedPresets(int& count) { count = $
 string(APPEND src "const EmbeddedPreset* embeddedMultis(int& count) { count = ${multiCount}; return kMultis; }\n")
 string(APPEND src "}  // namespace sk\n")
 
+# The sample pack (API.md §5c). PACK_MODE says how this build carries it:
+#   incbin  the assembler includes the file (GCC, Clang)
+#   object  a separate object holds it (cmake/pack-coff.py, for Visual Studio)
+#   page    the page hands it over (browser); only its setter is here
+# The hash is there so a pack that changes recompiles this file.
+string(APPEND src "\n#include \"synthkit/pack.h\"\n")
+if(PACK_MODE STREQUAL "page")
+  string(APPEND src "namespace { sk::Pack gPack; }\nnamespace sk {\nPack pack() { return gPack; }\nvoid setPack(Pack p) { gPack = p; }\n}  // namespace sk\n")
+elseif(PACK)
+  file(SIZE "${PACK}" packSize)
+  file(SHA256 "${PACK}" packHash)
+  if(packSize EQUAL 0)
+    message(FATAL_ERROR "the sample pack ${PACK} is empty")
+  endif()
+  string(APPEND src "// ${packHash}\n")
+  if(PACK_MODE STREQUAL "incbin")
+    string(REPLACE "\\" "/" packPath "${PACK}")
+    # Hidden, so two synths in one host never see each other's.
+    string(APPEND src "#if defined(__APPLE__)\n"
+      "__asm__(\".const\\n.private_extern _sk_pack_begin\\n.globl _sk_pack_begin\\n.p2align 4\\n_sk_pack_begin:\\n.incbin \\\"${packPath}\\\"\\n.text\\n\");\n"
+      "#else\n"
+      "__asm__(\".pushsection .rodata.sk_pack,\\\"a\\\"\\n.globl sk_pack_begin\\n.hidden sk_pack_begin\\n.balign 16\\nsk_pack_begin:\\n.incbin \\\"${packPath}\\\"\\n.popsection\\n\");\n"
+      "#endif\n")
+  endif()
+  string(APPEND src "extern \"C\" const unsigned char sk_pack_begin[];\nnamespace sk { Pack pack() { return {sk_pack_begin, ${packSize}u}; } }\n")
+else()
+  string(APPEND src "namespace sk { Pack pack() { return {}; } }\n")
+endif()
+
 # Only rewrite when content changes, so builds stay incremental.
 if(EXISTS "${OUT}")
   file(READ "${OUT}" old)

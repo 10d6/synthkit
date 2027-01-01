@@ -13,6 +13,11 @@ class SynthkitProcessor extends AudioWorkletProcessor {
     memory = inst.exports.memory;
     this.w = new SkWasm(inst);
     this.x = this.w.x;
+    if (o.pack) {   // the sample pack (API.md §5c), before prepare
+      const at = this.x.sk_pack_alloc(o.pack.byteLength);
+      if (!at) throw new Error("not enough memory for the samples");
+      new Uint8Array(memory.buffer, at, o.pack.byteLength).set(new Uint8Array(o.pack));
+    }
     // Load the sound before prepare, so parameters start at their values
     // instead of gliding there from the defaults.
     // (The patch includes the mod matrix and shapes.)

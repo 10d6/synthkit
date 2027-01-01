@@ -5,6 +5,7 @@
 // strings stay valid until the next call that returns a string.
 #include <synthkit/engine.h>
 #include <synthkit/multi.h>
+#include <synthkit/pack.h>
 
 #include <algorithm>
 #include <cmath>
@@ -104,6 +105,15 @@ SK_EXPORT(sk_init) int sk_init() {
 
 SK_EXPORT(sk_alloc) void* sk_alloc(int n) { return std::malloc(static_cast<std::size_t>(n > 0 ? n : 1)); }
 SK_EXPORT(sk_free) void sk_free(void* p) { std::free(p); }
+
+// The sample pack (API.md §5c): room for it, which the caller fills before
+// sk_prepare. Once, for the copy that makes the sound. Null: no memory.
+SK_EXPORT(sk_pack_alloc) void* sk_pack_alloc(int n) {
+  if (n <= 0 || !sk::pack().empty()) return nullptr;
+  void* p = std::aligned_alloc(16, (static_cast<std::size_t>(n) + 15) & ~std::size_t{15});
+  if (p) sk::setPack({static_cast<const unsigned char*>(p), static_cast<std::size_t>(n)});
+  return p;
+}
 
 // Everything the UI needs to build itself: synth identity, parameter specs,
 // factory presets and custom-state ids.

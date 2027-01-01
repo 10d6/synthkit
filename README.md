@@ -34,7 +34,8 @@ CI publishes `main` at <https://10d6.github.io/synthkit/> and each PR at
 `…/reed.html`), and links the preview on the PR. Each PR's CI run also has a
 **web-basic** artifact with the same pages as files: unzip and double-click
 `basic.html` or `reed.html`. Each is the whole synth in one file, with no
-server needed.
+server needed. (`hits.html`, an example that plays samples, needs the
+`hits-pack` folder beside it.)
 
 Click once to start the sound, then play with the mouse, your computer
 keyboard (A–K), or a MIDI keyboard (**Connect MIDI**). [`PAGE.md`](PAGE.md)
