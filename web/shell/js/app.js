@@ -1,13 +1,19 @@
 // Boot and glue: header (presets, tempo, MIDI, output), panels, keyboard,
 // toasts and menus.
 
+const START_TEXT = "Sound is off. Click here, or anywhere, to start it.";
+
 class App {
-  constructor(model, wasmBytes, layout) {
+  constructor(model, wasmBytes, layout, packInfo) {
     this.model = model;
     this.wasm = wasmBytes;
     this.layout = layout || {};
     this.host = skHost;          // set when running inside the plugin
-    this.audio = skHost ? new HostAudio() : new Audio(wasmBytes);
+    // The sample pack (API.md §5c), loading from now on. (A failure is told
+    // when the sound is started, which tries again.)
+    this.pack = packInfo && !skHost ? new SamplePack(packInfo) : null;
+    if (this.pack) this.pack.load().catch((err) => console.warn("sample pack:", err.message));
+    this.audio = skHost ? new HostAudio() : new Audio(wasmBytes, this.pack);
     this.controls = [];
     this.widgets = new Map();
     this.enable = new SkEnable(this);   // greying out controls that do nothing right now (controls.js)
@@ -67,7 +73,7 @@ class App {
     this.toasts = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
     this.banner = h("button", { type: "button", class: "start-banner", onclick: () => this.startAudio() },
       h("span", { class: "start-dot", "aria-hidden": "true" }),
-      "Sound is off. Click here, or anywhere, to start it.");
+      this.bannerText = h("span", { text: START_TEXT }));
 
     // A synth with ui/page.js brings its own page (API.md §9a); otherwise the
     // kit builds the standard one from layout.json.
@@ -233,6 +239,7 @@ class App {
   async startAudio() {
     if (this.audio.running) return;
     try {
+      if (this.pack && !this.pack.bytes) this.showPackProgress();
       await this.audio.start(this.model, this.transport);
       this.model.sink = this.audio.sink(() => this.model.part);
       this.banner.hidden = true;
@@ -242,8 +249,15 @@ class App {
       if (this.automation) this.automation.rec.sync(true);
     } catch (err) {
       console.error(err);
+      this.bannerText.textContent = START_TEXT;
       this.toast(`Audio couldn't start: ${err.message}`, "error");
     }
+  }
+
+  // The samples are still coming (API.md §5c): the banner says how far along.
+  showPackProgress() {
+    this.pack.onProgress = (f) => { this.bannerText.textContent = `Loading the samples: ${Math.round(f * 100)}%`; };
+    this.pack.onProgress(this.pack.progress);
   }
 
   // Messages from the plugin (see host.js).
@@ -882,7 +896,7 @@ class App {
     const bytes = skBase64ToBytes(data.wasm);
     const model = await Model.create(bytes);
     document.title = model.info.synth.name;
-    const app = new App(model, bytes, data.layout);
+    const app = new App(model, bytes, data.layout, data.pack);
     app.boot(root);
     window.synthkit = {
       app,
@@ -890,9 +904,12 @@ class App {
       prefs: skPrefs,   // (Preferences, for tests)
       evalCurve: skEvalCurve,
       // A multi renders as it is (every part and the zones); otherwise the one patch.
-      renderOffline: (opts = {}) => Audio.renderOffline(bytes, model.multi
-        ? { multi: JSON.stringify(model.multiSave()), ...opts }
-        : { patch: JSON.stringify(model.savePatch()), custom: model.customSnapshot(), ...opts }),
+      renderOffline: async (opts = {}) => {
+        const pack = app.pack ? await app.pack.load() : undefined;
+        return Audio.renderOffline(bytes, model.multi
+          ? { pack, multi: JSON.stringify(model.multiSave()), ...opts }
+          : { pack, patch: JSON.stringify(model.savePatch()), custom: model.customSnapshot(), ...opts });
+      },
     };
   } catch (err) {
     console.error(err);

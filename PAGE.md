@@ -29,7 +29,9 @@ own page (API.md §9a) shows whichever of these parts it mounts.
 Browsers only start audio during a click or key press, so the page shows a
 prompt until the sound is running and starts it on the first click or key.
 Messages and MIDI sent before then (a MIDI keyboard played first, say) wait
-and are delivered once it starts.
+and are delivered once it starts. A synth with recorded samples loads them as
+the page opens; a click before they're all there shows how far along they are,
+and the sound starts when they are.
 
 Play with the mouse or touch, the computer keyboard (A–K play; Z / X shift
 the octave, C / V change velocity; B / N / M are the pedals, §8), or a MIDI

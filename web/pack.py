@@ -8,9 +8,16 @@ module (base64) and the synth's ui/ folder (layout.json, custom.js, style.css,
 and for a synth with its own page, page.html, page.js and page/*.js), so it
 runs from a double-click (file://), GitHub Pages, or anywhere else, with no
 server.
+
+A synth with a sample pack (API.md §5c) also gets <name>-pack/ beside the
+page: the pack in parts, which the page loads as it opens. They're scripts
+holding base64, because a page opened from disk can load a script from beside
+it but can't fetch a file. Their names carry the pack's hash, so a site with
+many versions of the page needs each pack only once.
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -20,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SHELL = os.path.join(HERE, "shell")
 
 # Page scripts, concatenated in this order into one module script.
-PAGE_JS = ["wasi.js", "model.js", "history.js", "audio.js", "host.js", "controls.js", "dialog.js", "panels.js",
+PAGE_JS = ["wasi.js", "pack.js", "model.js", "history.js", "audio.js", "host.js", "controls.js", "dialog.js", "panels.js",
            "reset.js", "modulation.js", "sidekeys.js", "arp.js", "automation.js", "autorecord.js", "presets.js", "controllers.js", "keyboard.js", "midi.js", "clock.js", "multi.js", "bus.js", "links.js", "eq.js", "scales.js", "rack.js", "sound.js", "diagnostics.js", "spectrum.js", "metronome.js", "recorder.js", "app.js"]
 
 
@@ -151,11 +158,37 @@ def page_bundle(ui_dir):
     return ("(function () {\n\"use strict\";\n%s\nreturn typeof mount === 'function' ? mount : null;\n})()" % "\n".join(parts))
 
 
+def write_pack(path, html_out, part_bytes):
+    """Write the pack's parts beside the page; returns what the page needs to find them."""
+    with open(path, "rb") as f:
+        blob = f.read()
+    if part_bytes < 1:
+        sys.exit("pack.py: --pack-part-bytes must be at least 1")
+    digest = hashlib.sha256(blob).hexdigest()[:16]
+    folder = os.path.splitext(os.path.basename(html_out))[0] + "-pack"
+    out_dir = os.path.join(os.path.dirname(os.path.abspath(html_out)), folder)
+    os.makedirs(out_dir, exist_ok=True)
+    for old in os.listdir(out_dir):
+        if old.endswith(".js"):
+            os.remove(os.path.join(out_dir, old))
+    names = []
+    for i, at in enumerate(range(0, len(blob), part_bytes)):
+        name = "%s-%d.js" % (digest, i)
+        with open(os.path.join(out_dir, name), "w", encoding="ascii") as f:
+            f.write('skPackPart("%s",%d,"%s");\n' % (digest, i, base64.b64encode(blob[at:at + part_bytes]).decode("ascii")))
+        names.append(name)
+    print("wrote %s (%d part(s), %d KB of samples)" % (out_dir, len(names), len(blob) // 1024))
+    # Beside the page, or at the site's root for a preview in pr/<number>/.
+    return {"id": digest, "bytes": len(blob), "parts": names, "dirs": [folder + "/", "../../" + folder + "/"]}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--wasm", required=True)
     ap.add_argument("--synth-dir", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--pack", help="the synth's sample pack (API.md §5c)")
+    ap.add_argument("--pack-part-bytes", type=int, default=12000000)
     a = ap.parse_args()
 
     synth = json.loads(read(os.path.join(a.synth_dir, "synth.json")))
@@ -174,6 +207,8 @@ def main():
     synth_css = read(os.path.join(ui, "style.css")) if os.path.exists(os.path.join(ui, "style.css")) else ""
     worklet = read(os.path.join(SHELL, "js", "wasi.js")) + "\n" + read(os.path.join(SHELL, "recorder-worklet.js")) + "\n" + read(os.path.join(SHELL, "worklet.js"))
     data = {"wasm": wasm, "layout": layout}
+    if a.pack:
+        data["pack"] = write_pack(a.pack, a.out, a.pack_part_bytes)
 
     html = read(os.path.join(SHELL, "template.html"))
     for key, value in {

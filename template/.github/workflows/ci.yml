@@ -80,6 +80,7 @@ jobs:
           name: web
           path: |
             build-web/web/${{ env.SYNTH }}.html
+            build-web/web/${{ env.SYNTH }}-pack/*
             web-test/*.png
           if-no-files-found: ignore
           retention-days: 30
@@ -179,6 +180,16 @@ jobs:
             if git fetch -q --depth 1 origin gh-pages; then git checkout -q -B gh-pages FETCH_HEAD; else git checkout -q --orphan gh-pages; fi
             mkdir -p "$dest"
             cp "../page/build-web/web/${SYNTH}.html" "$dest/index.html"
+            # A sample pack goes at the root, once for every preview (API.md §5c);
+            # packs that no page here uses any more go.
+            for d in ../page/build-web/web/*-pack; do
+              [ -d "$d" ] || continue
+              mkdir -p "$(basename "$d")" && cp "$d"/*.js "$(basename "$d")/"
+            done
+            for f in *-pack/*.js; do
+              [ -e "$f" ] || continue
+              grep -rqF --include='*.html' "$(basename "$f")" . || rm "$f"
+            done
             touch .nojekyll
             git add -A
             git commit -q -m "Preview for $what (${{ github.sha }})" || exit 0   # unchanged

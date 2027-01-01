@@ -14,8 +14,9 @@ function skWorkletUrl() {
 }
 
 class Audio {
-  constructor(wasmBytes) {
+  constructor(wasmBytes, pack) {
     this.wasm = wasmBytes;
+    this.pack = pack;         // the sample pack's loader (pack.js), or null
     this.ctx = null;
     this.node = null;
     this.onMeter = null;
@@ -42,6 +43,7 @@ class Audio {
     const attempt = (async () => {
       this.ctx = new AudioContext({ latencyHint: "interactive" });
       await this.ctx.audioWorklet.addModule(skWorkletUrl());
+      const pack = this.pack ? await this.pack.load() : null;
       this.node = new AudioWorkletNode(this.ctx, "synthkit", {
         numberOfInputs: 0,
         numberOfOutputs: 2,   // the sound, and the metronome (so Record can leave it out)
@@ -49,6 +51,7 @@ class Audio {
         processorOptions: {
           separateClick: true,
           wasm: this.wasm.slice().buffer,
+          pack: pack ? pack.buffer : undefined,
           // A multi carries every part's patch; otherwise the one patch.
           patch: model.multi ? undefined : JSON.stringify(model.savePatch()),
           custom: model.multi ? undefined : model.customSnapshot(),
@@ -130,7 +133,7 @@ class Audio {
 
   // Render offline through the same worklet (used by tests, and handy for
   // bouncing a phrase). events: [{t: seconds, d: [status, d1, d2]}].
-  static async renderOffline(wasmBytes, { patch, custom, multi, events = [], seconds = 2, sampleRate = 48000, transport, metronome }) {
+  static async renderOffline(wasmBytes, { pack, patch, custom, multi, events = [], seconds = 2, sampleRate = 48000, transport, metronome }) {
     const len = Math.ceil(seconds * sampleRate);
     const ctx = new OfflineAudioContext(2, len, sampleRate);
     await ctx.audioWorklet.addModule(skWorkletUrl());
@@ -146,7 +149,7 @@ class Audio {
       numberOfInputs: 0,
       numberOfOutputs: 1,
       outputChannelCount: [2],
-      processorOptions: { wasm: wasmBytes.slice().buffer, patch, custom, multi, schedule, transport, metronome, meters: false },
+      processorOptions: { wasm: wasmBytes.slice().buffer, pack: pack ? pack.buffer : undefined, patch, custom, multi, schedule, transport, metronome, meters: false },
     });
     node.connect(ctx.destination);
     const buf = await ctx.startRendering();
